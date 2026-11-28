@@ -225,6 +225,97 @@ describe.sequential('Element.prototype.insertAdjacentElement under the dynamic a
     expect(order()).toEqual(['c', 's0', 'b', 's1', 'a']);
   });
 
+  it('restores a stylesheet inserted before a replayed link ahead of that link', async () => {
+    const { container, head, controller, sandboxDocument } = createController();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'data:text/css,';
+    link.dataset.name = 'a';
+    head.appendChild(link);
+    const order = () =>
+      Array.from(container.querySelector('qiankun-head')!.children).map((child) => (child as HTMLElement).dataset.name);
+
+    container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(controller.instance, container);
+    // the app reaches the fresh head through its document, which patches it
+    const replayedLink = (sandboxDocument.head as HTMLHeadElement).querySelector('link')!;
+    expect(replayedLink).not.toBe(link);
+
+    const style = document.createElement('style');
+    style.dataset.name = 'b';
+    replayedLink.insertAdjacentElement('beforebegin', style);
+    expect(order()).toEqual(['b', 'a']);
+
+    container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(controller.instance, container);
+
+    expect(order()).toEqual(['b', 'a']);
+  });
+
+  it('orders an insertion into a detached head past a stylesheet that fell back to the document', async () => {
+    const { container, head, controller } = createController();
+    const [a, b, c] = ['a', 'b', 'c'].map((name) => {
+      const style = document.createElement('style');
+      style.dataset.name = name;
+      return style;
+    });
+    const order = () =>
+      Array.from(container.querySelector('qiankun-head')!.children).map((child) => (child as HTMLElement).dataset.name);
+    head.appendChild(a);
+    container.remove();
+
+    head.appendChild(c);
+    expect(c.parentNode).toBe(document.head);
+    a.insertAdjacentElement('beforebegin', b);
+    expect(order()).toEqual(['b', 'a']);
+
+    // the host mounts the container again with a fresh head
+    container.innerHTML = '<qiankun-head></qiankun-head>';
+    document.body.appendChild(container);
+    await reattachDynamicStylesheets(controller.instance, container);
+
+    expect(order()).toEqual(['b', 'a', 'c']);
+  });
+
+  it('settles a replayed link once its clone is removed', async () => {
+    const { container, head, controller, sandboxDocument } = createController();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'data:text/css,';
+    head.appendChild(link);
+    container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(controller.instance, container);
+
+    const replayedHead = sandboxDocument.head as HTMLHeadElement;
+    replayedHead.removeChild(replayedHead.querySelector('link')!);
+    container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(controller.instance, container);
+
+    expect(container.querySelector('link')).toBeNull();
+  });
+
+  it('hands a replayed link moved into another sandbox over to that sandbox', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const first = createController();
+    const second = createController();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'data:text/css,';
+    first.head.appendChild(link);
+    first.container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(first.controller.instance, first.container);
+
+    second.head.appendChild(first.container.querySelector('link')!);
+    first.container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(first.controller.instance, first.container);
+    second.container.innerHTML = '<qiankun-head></qiankun-head>';
+    await reattachDynamicStylesheets(second.controller.instance, second.container);
+
+    expect(first.container.querySelector('link')).toBeNull();
+    expect(second.container.querySelectorAll('qiankun-head > link')).toHaveLength(1);
+    warnSpy.mockRestore();
+  });
+
   it('hands a stylesheet moved into another sandbox over to that sandbox', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const first = createController();

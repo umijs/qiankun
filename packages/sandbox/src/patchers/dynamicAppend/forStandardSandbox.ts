@@ -11,12 +11,16 @@ import { type Free, type IsolationPluginContext } from '../types';
 import {
   getContainerBodyElement,
   getContainerHeadElement,
+  getCurrentStylesheet,
   getNewRemoveChild,
   getOverwrittenAppendChildOrInsertBefore,
   getStaticChildNode,
   isHijackingTag,
   rebuildCSSRules,
   recordStyledComponentsCSSRules,
+  releaseReplayedStylesheet,
+  type ReplayedStylesheets,
+  setReplayedStylesheet,
   styleElementRefNodeNo,
   styleElementTargetSymbol,
 } from './common';
@@ -85,6 +89,8 @@ interface DynamicAppendSharedState {
   insertAdjacentElementPatch?: InsertAdjacentElementPatchState;
   cssomPatch?: CSSOMPatchState;
   styleTextPatch?: StyleTextPatchState;
+  // Absent from the state created by a qiankun copy that predates it, thus set up lazily.
+  replayedStylesheets?: ReplayedStylesheets;
 }
 
 /**
@@ -112,6 +118,10 @@ const sharedState = (() => {
 })();
 
 const { containerOwners, elementConfigs, sandboxConfigs } = sharedState;
+const replayedStylesheets = (sharedState.replayedStylesheets ??= {
+  clones: new WeakMap(),
+  recordedElements: new WeakMap(),
+});
 // Scripts may retain a document proxy across remounts; its getter must use the active installation.
 const activeHeadPatchers = new WeakMap<PluginCompartment, (headElement: HTMLHeadElement) => void>();
 
@@ -307,14 +317,21 @@ function patchDocumentHeadAndBodyMethods(
   };
 
   const patchedHeadMethods = {
-    appendChild: getOverwrittenAppendChildOrInsertBefore(nativeAppendChild, getSandboxConfig, 'head', setSandboxConfig),
+    appendChild: getOverwrittenAppendChildOrInsertBefore(
+      nativeAppendChild,
+      getSandboxConfig,
+      'head',
+      setSandboxConfig,
+      replayedStylesheets,
+    ),
     insertBefore: getOverwrittenAppendChildOrInsertBefore(
       nativeInsertBefore,
       getSandboxConfig,
       'head',
       setSandboxConfig,
+      replayedStylesheets,
     ),
-    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig),
+    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig, replayedStylesheets),
   };
   const patchedHeads = new Set<HTMLHeadElement>();
   let released = false;
@@ -344,14 +361,21 @@ function patchDocumentHeadAndBodyMethods(
   const containerBodyElement = container;
   tagMountPoint(containerBodyElement);
   const patchedBodyMethods = {
-    appendChild: getOverwrittenAppendChildOrInsertBefore(nativeAppendChild, getSandboxConfig, 'body', setSandboxConfig),
+    appendChild: getOverwrittenAppendChildOrInsertBefore(
+      nativeAppendChild,
+      getSandboxConfig,
+      'body',
+      setSandboxConfig,
+      replayedStylesheets,
+    ),
     insertBefore: getOverwrittenAppendChildOrInsertBefore(
       nativeInsertBefore,
       getSandboxConfig,
       'body',
       setSandboxConfig,
+      replayedStylesheets,
     ),
-    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig),
+    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig, replayedStylesheets),
   };
   Object.assign(containerBodyElement, patchedBodyMethods);
 
@@ -676,6 +700,7 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
   sandboxConfigs.delete(compartment);
   config.documentView?.revoke();
   config.documentView = undefined;
+  config.dynamicStyleSheetElements.forEach((element) => releaseReplayedStylesheet(replayedStylesheets, element));
   config.dynamicStyleSheetElements.length = 0;
   config.dynamicExternalSyncScriptDeferredList.length = 0;
   // Retained DOM elements may still reference this config through weak ownership metadata.
@@ -691,19 +716,25 @@ async function attachRecordedStylesheets(
   dynamicStyleSheetElements: SandboxConfig['dynamicStyleSheetElements'],
   container: HTMLElement,
 ): Promise<void> {
-  const isElementExisted = (element: HTMLStyleElement | HTMLLinkElement) => {
-    if (container.contains(element)) return true;
+  // the node still representing a recorded stylesheet in the container, if any
+  const getRetainedNode = (element: HTMLStyleElement | HTMLLinkElement): Element | null => {
+    const currentNode = getCurrentStylesheet(replayedStylesheets, element);
+    if (container.contains(currentNode)) return currentNode;
     if ('rel' in element && element.rel === 'stylesheet' && element.href)
-      return !!container.querySelector(`link[rel=stylesheet][href="${element.href}"]`);
-    return false;
+      return container.querySelector(`link[rel=stylesheet][href="${element.href}"]`);
+    return null;
   };
 
   // The ledger is kept in document order, so every replayed stylesheet must follow the previous
-  // one replayed into the same parent, wherever its position among the static nodes points to.
+  // one replayed into (or retained in) the same parent, wherever its position among the static
+  // nodes points to.
   const lastReplayedElements = new Map<Node, Node>();
   await Promise.all(
     rebuildCSSRules(dynamicStyleSheetElements, async (stylesheetElement) => {
-      if (!isElementExisted(stylesheetElement)) {
+      const retainedNode = getRetainedNode(stylesheetElement);
+      // a retained stylesheet stays where it is, but the ones replayed after it must follow it
+      if (retainedNode?.parentNode) lastReplayedElements.set(retainedNode.parentNode, retainedNode);
+      if (!retainedNode) {
         const mountDom =
           stylesheetElement[styleElementTargetSymbol] === 'head'
             ? (() => {
@@ -725,9 +756,11 @@ async function attachRecordedStylesheets(
           // micro app rendering should wait unit the rebuilding link element is loaded, otherwise it may cause style blink
           // As one external link element will just trigger loaded event once, although we append it multiple times, we need to clone it before every appending
           styleElement = styleElement.cloneNode(true) as HTMLLinkElement;
-          // the clone stands in for the recorded element, so it must not pass for a static node
+          // the clone stands in for the recorded element: it must not pass for a static node, and
+          // removing or moving it settles the recorded entry
           const ownerConfig = getSandboxConfig(stylesheetElement);
           if (ownerConfig) setSandboxConfig(styleElement, ownerConfig);
+          setReplayedStylesheet(replayedStylesheets, stylesheetElement, styleElement);
           styleElement.onload = () => deferred.resolve(true);
           styleElement.onerror = () => deferred.resolve(false);
         } else {

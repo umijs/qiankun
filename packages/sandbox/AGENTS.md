@@ -95,6 +95,7 @@ if (free) {
 - `sandboxConfigs` — per-Compartment dynamic-append config.
 - `elementConfigs` — which Compartment owns each dynamically appended DOM node.
 - `containerOwners` — which Compartment currently patches a micro-app container.
+- `replayedStylesheets` — which recorded stylesheet a `<link>` clone replayed on remount stands in for, and back.
 
 ## ANTI-PATTERNS
 

@@ -132,12 +132,69 @@ export function getStaticChildNode(
 }
 
 /**
+ * A remount replays a recorded `<link>` as a clone, as a link element loads only once. The ledger
+ * keeps the recorded element while the DOM, and thus every later insertion or removal, meets the
+ * clone. Both directions live in the realm-shared state, so that any qiankun copy resolves a clone
+ * the same way, e.g. when it moves into a sandbox of another copy.
+ */
+export type ReplayedStylesheets = {
+  /** recorded element → the clone standing in for it */
+  clones: WeakMap<HTMLElement, HTMLElement>;
+  /** clone → the recorded element it stands in for */
+  recordedElements: WeakMap<HTMLElement, HTMLElement>;
+};
+
+/** The node a ledger entry is currently represented by in the DOM. */
+export function getCurrentStylesheet(replayedStylesheets: ReplayedStylesheets, element: HTMLElement): HTMLElement {
+  return replayedStylesheets.clones.get(element) ?? element;
+}
+
+/** Let a replayed clone stand in for the recorded element, in place of a clone replayed before. */
+export function setReplayedStylesheet(
+  replayedStylesheets: ReplayedStylesheets,
+  element: HTMLElement,
+  clone: HTMLElement,
+): void {
+  const previousClone = replayedStylesheets.clones.get(element);
+  if (previousClone) replayedStylesheets.recordedElements.delete(previousClone);
+  replayedStylesheets.clones.set(element, clone);
+  replayedStylesheets.recordedElements.set(clone, element);
+}
+
+/** Forget the clone standing in for a recorded element. */
+export function releaseReplayedStylesheet(replayedStylesheets: ReplayedStylesheets, element: HTMLElement): void {
+  const clone = replayedStylesheets.clones.get(element);
+  if (clone) {
+    replayedStylesheets.recordedElements.delete(clone);
+    replayedStylesheets.clones.delete(element);
+  }
+}
+
+/**
+ * Drop the ledger entry of a stylesheet, which is the recorded element a replayed clone stands in
+ * for. A clone that is inserted again stands for itself from then on.
+ */
+function settleDynamicStyleSheetElement(
+  dynamicStyleSheetElements: SandboxConfig['dynamicStyleSheetElements'],
+  stylesheetElement: HTMLElement,
+  replayedStylesheets: ReplayedStylesheets,
+): void {
+  const recordedElement = replayedStylesheets.recordedElements.get(stylesheetElement) ?? stylesheetElement;
+  const recordedIndex = dynamicStyleSheetElements.indexOf(recordedElement as HTMLLinkElement | HTMLStyleElement);
+  if (recordedIndex !== -1) {
+    dynamicStyleSheetElements.splice(recordedIndex, 1);
+  }
+  releaseReplayedStylesheet(replayedStylesheets, recordedElement);
+}
+
+/**
  * Record a stylesheet in the ledger at its document position, thus remounts replay the
  * stylesheets in the order they had at last, wherever they have been moved to in between.
  */
 function recordDynamicStyleSheetElement(
   dynamicStyleSheetElements: SandboxConfig['dynamicStyleSheetElements'],
   stylesheetElement: HTMLLinkElement | HTMLStyleElement,
+  replayedStylesheets: ReplayedStylesheets,
 ): void {
   // moving an already recorded element updates its entry instead of recording it twice,
   // otherwise a single removal would leave a stale entry that remounts replay
@@ -146,13 +203,19 @@ function recordDynamicStyleSheetElement(
     dynamicStyleSheetElements.splice(recordedIndex, 1);
   }
 
-  // appending is the common case, so look for the position from the end of the ledger
+  // Appending is the common case, so look for the position from the end of the ledger: the element
+  // goes before the earliest entry following it, down to the first one preceding it. The order of
+  // an entry living in another tree (e.g. a cleared container, or the global document an insertion
+  // into a detached container fell back to) is unknown, so it is skipped rather than ending the search.
   let index = dynamicStyleSheetElements.length;
-  while (index > 0) {
-    const position = stylesheetElement.compareDocumentPosition(dynamicStyleSheetElements[index - 1]);
-    // the order of elements living in different trees (e.g. a cleared container) is unknown
-    if (position & Node.DOCUMENT_POSITION_DISCONNECTED || !(position & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-    index -= 1;
+  for (let entryIndex = index - 1; entryIndex >= 0; entryIndex -= 1) {
+    const position = stylesheetElement.compareDocumentPosition(
+      getCurrentStylesheet(replayedStylesheets, dynamicStyleSheetElements[entryIndex]),
+    );
+    if (!(position & Node.DOCUMENT_POSITION_DISCONNECTED)) {
+      if (!(position & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+      index = entryIndex;
+    }
   }
   dynamicStyleSheetElements.splice(index, 0, stylesheetElement);
 }
@@ -160,8 +223,9 @@ function recordDynamicStyleSheetElement(
 export function getOverwrittenAppendChildOrInsertBefore(
   nativeFn: typeof HTMLElement.prototype.appendChild | typeof HTMLElement.prototype.insertBefore,
   getSandboxConfig: (element: HTMLElement) => SandboxConfig | undefined,
-  target: DynamicDomMutationTarget = 'body',
-  setSandboxConfig?: (element: HTMLElement, config: SandboxConfig) => void,
+  target: DynamicDomMutationTarget,
+  setSandboxConfig: (element: HTMLElement, config: SandboxConfig) => void,
+  replayedStylesheets: ReplayedStylesheets,
 ) {
   /**
    * @param anchorNode the node the insertion is positioned against, which is the reference node
@@ -216,7 +280,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
         `Element ${element.tagName.toLowerCase()} previously owned by ${previousConfig.appName} is re-attributed to ${sandboxConfig.appName} as it is inserted into the latter's container`,
       );
     }
-    setSandboxConfig?.(element, sandboxConfig);
+    setSandboxConfig(element, sandboxConfig);
 
     if (element.tagName) {
       switch (element.tagName) {
@@ -255,7 +319,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
             styleIsolation,
           });
 
-          if (transpiledStyleSheetElement !== stylesheetElement && setSandboxConfig) {
+          if (transpiledStyleSheetElement !== stylesheetElement) {
             setSandboxConfig(transpiledStyleSheetElement as HTMLElement, sandboxConfig);
           }
 
@@ -286,15 +350,21 @@ export function getOverwrittenAppendChildOrInsertBefore(
             // a moved element must not keep the position it was recorded at before
             Reflect.deleteProperty(transpiledStyleSheetElement, styleElementRefNodeNo);
           }
-          // the previous owner must not replay an element that moved into another sandbox
-          if (previousConfig && previousConfig !== sandboxConfig) {
-            const previousIndex = previousConfig.dynamicStyleSheetElements.indexOf(transpiledStyleSheetElement);
-            if (previousIndex !== -1) {
-              previousConfig.dynamicStyleSheetElements.splice(previousIndex, 1);
-            }
+          // settle the entry the inserted element was recorded under, so that its previous owner,
+          // which may be another sandbox, no longer replays it at its former position
+          if (previousConfig) {
+            settleDynamicStyleSheetElement(
+              previousConfig.dynamicStyleSheetElements,
+              stylesheetElement,
+              replayedStylesheets,
+            );
           }
           // record dynamic style elements after insert succeed
-          recordDynamicStyleSheetElement(sandboxConfig.dynamicStyleSheetElements, transpiledStyleSheetElement);
+          recordDynamicStyleSheetElement(
+            sandboxConfig.dynamicStyleSheetElements,
+            transpiledStyleSheetElement,
+            replayedStylesheets,
+          );
 
           return result as T;
         }
@@ -370,6 +440,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
 export function getNewRemoveChild(
   nativeFn: typeof HTMLElement.prototype.removeChild,
   containerConfigGetter: (element: HTMLElement) => SandboxConfig | undefined,
+  replayedStylesheets: ReplayedStylesheets,
 ) {
   function removeChildInSandbox<T extends Node>(this: HTMLHeadElement | HTMLBodyElement, child: T): T {
     const removeChild = nativeFn;
@@ -389,12 +460,7 @@ export function getNewRemoveChild(
         case STYLE_TAG_NAME:
         case LINK_TAG_NAME: {
           // try to remove the dynamic style sheet
-          const dynamicElementIndex = dynamicStyleSheetElements.indexOf(
-            childElement as HTMLLinkElement | HTMLStyleElement,
-          );
-          if (dynamicElementIndex !== -1) {
-            dynamicStyleSheetElements.splice(dynamicElementIndex, 1);
-          }
+          settleDynamicStyleSheetElement(dynamicStyleSheetElements, childElement, replayedStylesheets);
 
           break;
         }
