@@ -8,10 +8,14 @@ interface Token {
 
 const nameStart = /[a-zA-Z_\-\u0080-\uFFFF\\]/;
 const nameChar = /[\w\-\u0080-\uFFFF\\]/;
+const cssWhitespace = /[\t\n\f\r ]/;
+const numberToken = /[+-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?/y;
+const hexEscape = /[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/y;
 const cssWide = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer']);
 
 function escapeEnd(css: string, start: number): number {
-  const hex = /^[\da-fA-F]{1,6}(?:\r\n|[\t\n\f\r ])?/.exec(css.slice(start + 1));
+  hexEscape.lastIndex = start + 1;
+  const hex = hexEscape.exec(css);
   return hex ? start + 1 + hex[0].length : Math.min(start + 2, css.length);
 }
 
@@ -37,8 +41,8 @@ function tokenize(css: string): Token[] {
     const start = index;
     const char = css[index];
     let kind: Token['kind'] = 'delimiter';
-    if (/\s/.test(char)) {
-      while (index < css.length && /\s/.test(css[index])) index += 1;
+    if (cssWhitespace.test(char)) {
+      while (index < css.length && cssWhitespace.test(css[index])) index += 1;
       kind = 'trivia';
     } else if (css.startsWith('/*', index)) {
       const end = css.indexOf('*/', index + 2);
@@ -52,7 +56,8 @@ function tokenize(css: string): Token[] {
       if (index < css.length) index += 1;
       kind = 'string';
     } else {
-      const number = /^[+-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?/.exec(css.slice(index));
+      numberToken.lastIndex = index;
+      const number = numberToken.exec(css);
       if (number) {
         index += number[0].length;
         while (index < css.length && (nameChar.test(css[index]) || css[index] === '%')) {
@@ -221,6 +226,22 @@ export function namespaceAnimations(css: string, appName: string): string {
   return tokens.map((token) => token.text).join('');
 }
 
+function matchesScopeRoot(token: Token | undefined, scopeRoot: string): boolean {
+  if (token?.value !== '(' || !token.text.endsWith(')')) return false;
+  const selector = tokenize(token.text.slice(1, -1));
+  // Only boundary trivia is insignificant: selector combinators and quoted spaces must survive.
+  const first = selector.findIndex((part) => part.kind !== 'trivia');
+  let last = selector.length - 1;
+  while (last >= first && selector[last]?.kind === 'trivia') last -= 1;
+  return (
+    first !== -1 &&
+    selector
+      .slice(first, last + 1)
+      .map((part) => part.text)
+      .join('') === scopeRoot
+  );
+}
+
 /** Only skip wrapping when every top-level rule is already in this exact scope. */
 export function isScopedStyleText(css: string, scopeRoot: string): boolean {
   if (!css.includes('@scope')) return false;
@@ -232,7 +253,7 @@ export function isScopedStyleText(css: string, scopeRoot: string): boolean {
       if (
         token.text !== '@' ||
         tokens[i + 1]?.value !== 'scope' ||
-        tokens[i + 2]?.text !== `(${scopeRoot})` ||
+        !matchesScopeRoot(tokens[i + 2], scopeRoot) ||
         tokens[i + 3]?.text !== '{'
       )
         return false;

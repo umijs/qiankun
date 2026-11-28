@@ -25,7 +25,7 @@ The app remains in the host document; it is not moved into Shadow DOM. Existing 
 | Runtime `CSSStyleSheet.insertRule` | Rules associated with the app are scoped as they are inserted. |
 | Whole-content assignments to a mounted `<style>` through `innerHTML` / `textContent` | CSS is transformed synchronously before replacement, including filling an empty style or assigning the same source again. |
 
-Relative asset URLs in external stylesheets are resolved against that stylesheet's URL. Inline `<style>` content is not rewritten against the micro-app entry, so use absolute URLs when the host and micro-app documents have different base URLs. If a stylesheet cannot be safely scoped, qiankun does not fall back to applying the unscoped CSS globally.
+Relative asset URLs in external stylesheets are resolved against that stylesheet's URL. Relative `url(...)` and `@import` URLs in inline `<style>` content resolve against the micro-app `entry`, both on initial insertion and on whole-content updates. Standalone `createSandbox` uses `assetBaseURI` when configured, otherwise the document base URI at transformation time. If a stylesheet cannot be safely scoped, qiankun does not fall back to applying the unscoped CSS globally.
 
 ## A one-way boundary
 

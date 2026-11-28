@@ -595,7 +595,7 @@ function patchStyleText(): Unpatch {
 
 export function patchStandardSandbox(context: IsolationPluginContext): Free {
   const { appName, compartment, getContainer, config } = context;
-  const { nodeTransformer, fetch, styleIsolation } = config;
+  const { nodeTransformer, fetch, styleIsolation, getAssetBaseURI = () => nativeDocument.baseURI } = config;
   let sandboxConfig = sandboxConfigs.get(compartment);
   if (!sandboxConfig) {
     sandboxConfig = {
@@ -607,7 +607,8 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
       // The realm-wide setter can belong to another bundled qiankun copy. Keep the writer on
       // the owner so it uses the same shared asset scope that this controller will dispose.
       updateStyleText: styleIsolation
-        ? (style, cssText) => transpileStyleContent(style, cssText, { compartment, fetch, styleIsolation })
+        ? (style, cssText) =>
+            transpileStyleContent(style, cssText, getAssetBaseURI(), { compartment, fetch, styleIsolation })
         : undefined,
       dynamicStyleSheetElements: [],
       dynamicExternalSyncScriptDeferredList: [],

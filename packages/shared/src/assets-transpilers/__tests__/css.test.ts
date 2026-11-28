@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { namespaceAnimations } from '../css';
+import { isScopedStyleText, namespaceAnimations } from '../css';
 import { transpileStyleRule, transpileStyleText } from '../style';
 
 describe('animation namespaces', () => {
@@ -84,5 +84,43 @@ describe('animation namespaces', () => {
     const opts = { appName: 'app', scopeRoot: '.app', fetch: globalThis.fetch };
     const css = '@scope (.app) { .a { color: red } } .outside { color: red }';
     expect(await transpileStyleText(css, opts)).toBe(`@scope (.app) {\n${css}\n}`);
+  });
+});
+
+describe('existing scope boundaries', () => {
+  const root = '[data-name="app"]';
+
+  it.each(['', ' \t\n\r\f ', '/* leading */', ' /* a */ /* b */ '])(
+    'ignores boundary trivia %j while preserving an already scoped sheet',
+    async (trivia) => {
+      const css = `@scope (${trivia}${root}${trivia}) { .a { color: red } }`;
+      expect(isScopedStyleText(css, root)).toBe(true);
+      expect(await transpileStyleText(css, { appName: 'app', scopeRoot: root, fetch: globalThis.fetch })).toBe(css);
+    },
+  );
+
+  it.each([
+    '@scope ([data-name="other"]) { .a { color: red } }',
+    '@scope ([data-name="app"]) to (.limit) { .a { color: red } }',
+    '@scope ([data-name="app"]) { .a { color: red } } .outside { color: red }',
+    '@scope ([data-name="app"]) { .a { color: red }',
+    '@scope ([data-name="app"]) { .a { color: red } }}',
+    '@scope (/* unfinished [data-name="app"]) { .a { color: red } }',
+    '@scope (\u00a0[data-name="app"]) { .a { color: red } }',
+  ])('does not accept a different or incomplete scope: %s', (css) => {
+    expect(isScopedStyleText(css, root)).toBe(false);
+  });
+
+  it('preserves selector-internal whitespace and comment-like string contents', () => {
+    expect(isScopedStyleText('@scope ( .a .b ) { .x {} }', '.a .b')).toBe(true);
+    expect(isScopedStyleText('@scope ( .a .b ) { .x {} }', '.a.b')).toBe(false);
+    expect(isScopedStyleText('@scope ( [title="a /* x */ b"] ) { .x {} }', '[title="a /* x */ b"]')).toBe(true);
+    expect(isScopedStyleText('@scope ([title="a b"]) { .x {} }', '[title="ab"]')).toBe(false);
+    expect(isScopedStyleText('@scope (.a/**/.b) { .x {} }', '.a.b')).toBe(false);
+  });
+
+  it('checks every top-level scope block', () => {
+    expect(isScopedStyleText('@scope (.app) { .a {} } @scope ( /* ok */ .app ) { .b {} }', '.app')).toBe(true);
+    expect(isScopedStyleText('@scope (.app) { .a {} } @scope (.other) { .b {} }', '.app')).toBe(false);
   });
 });

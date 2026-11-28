@@ -102,34 +102,31 @@ async function inlineImports(
   return result;
 }
 
+function hasStyleImports(cssText: string): boolean {
+  const hasImports = IMPORT_URL_RE.test(cssText) || IMPORT_STRING_RE.test(cssText);
+  IMPORT_URL_RE.lastIndex = 0;
+  IMPORT_STRING_RE.lastIndex = 0;
+  return hasImports;
+}
+
 export function transpileStyleText(cssText: string, opts: StyleTranspilerOpts): string | Promise<string> {
   const trimmed = cssText.trim();
   if (!trimmed) return '';
-
-  const hasImports = IMPORT_URL_RE.test(trimmed) || IMPORT_STRING_RE.test(trimmed);
-  IMPORT_URL_RE.lastIndex = 0;
-  IMPORT_STRING_RE.lastIndex = 0;
-
-  if (hasImports) {
-    return transpileStyleTextAsync(trimmed, opts);
-  }
-
-  const resolved = opts.baseURL ? resolveRelativeCSSUrls(trimmed, opts.baseURL) : trimmed;
-  return transpileStyleTextSync(resolved, opts);
+  return hasStyleImports(trimmed) ? transpileStyleTextAsync(trimmed, opts) : transpileStyleTextSync(trimmed, opts);
 }
 
 async function transpileStyleTextAsync(cssText: string, opts: StyleTranspilerOpts): Promise<string> {
   const visited = new Set<string>();
   if (opts.baseURL) visited.add(opts.baseURL);
   const inlined = await inlineImports(cssText, opts.fetch, opts.baseURL, visited, opts.signal);
-  const resolved = opts.baseURL ? resolveRelativeCSSUrls(inlined, opts.baseURL) : inlined;
-  return transpileStyleTextSync(resolved, opts);
+  return transpileStyleTextSync(inlined, opts);
 }
 
 function transpileStyleTextSync(cssText: string, opts: StyleTranspilerOpts): string {
   const { appName, scopeRoot } = opts;
 
-  const { extracted: fontFaces, remaining: afterFontFace } = extractAtRules(cssText, FONT_FACE_RE);
+  const resolved = opts.baseURL ? resolveRelativeCSSUrls(cssText, opts.baseURL) : cssText;
+  const { extracted: fontFaces, remaining: afterFontFace } = extractAtRules(resolved, FONT_FACE_RE);
   const { extracted: namespaces, remaining: afterNamespace } = extractAtRules(afterFontFace, NAMESPACE_RE);
 
   let scopedContent = namespaceAnimations(afterNamespace, appName);
@@ -195,34 +192,36 @@ export function setStyleText(style: HTMLStyleElement, cssText: string, opts: Sty
     pending?.controller.abort();
   }
 
+  const trimmed = cssText.trim();
+  if (!hasStyleImports(trimmed)) {
+    const result = trimmed ? transpileStyleTextSync(trimmed, opts) : '';
+    if (result) style.replaceChildren(style.ownerDocument.createTextNode(result));
+    else style.replaceChildren();
+    return;
+  }
+
   const controller = new AbortController();
   const signal = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
   const fetch: typeof globalThis.fetch = (input, init) => {
     signal.throwIfAborted();
     return opts.fetch(input, { ...init, signal });
   };
-  const result = transpileStyleText(cssText, { ...opts, fetch, signal });
-  if (result === '') {
-    style.replaceChildren();
-    return;
-  }
-  // Preserve a Text node even while imports are pending: the loader transfers it to the live host.
-  const text: StyleText = style.ownerDocument.createTextNode(typeof result === 'string' ? result : '');
+  const result = transpileStyleTextAsync(trimmed, { ...opts, fetch, signal });
+  // Preserve a Text node while imports are pending: the loader transfers it to the live host.
+  const text: StyleText = style.ownerDocument.createTextNode('');
   style.replaceChildren(text);
-  if (typeof result !== 'string') {
-    const update = { controller };
-    text[pendingUpdateSymbol] = update;
-    void result
-      .then((transformed) => {
-        if (!signal.aborted && text.parentNode && text[pendingUpdateSymbol] === update) text.data = transformed;
-      })
-      .catch(() => {
-        if (!signal.aborted) warn('Failed to transform updated style content.');
-      })
-      .finally(() => {
-        if (text[pendingUpdateSymbol] === update) delete text[pendingUpdateSymbol];
-      });
-  }
+  const update = { controller };
+  text[pendingUpdateSymbol] = update;
+  void result
+    .then((transformed) => {
+      if (!signal.aborted && text.parentNode && text[pendingUpdateSymbol] === update) text.data = transformed;
+    })
+    .catch(() => {
+      if (!signal.aborted) warn('Failed to transform updated style content.');
+    })
+    .finally(() => {
+      if (text[pendingUpdateSymbol] === update) delete text[pendingUpdateSymbol];
+    });
 }
 
 export default function transpileStyle(

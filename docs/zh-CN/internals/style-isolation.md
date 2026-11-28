@@ -25,9 +25,10 @@ flowchart TD
   A["微应用 CSS"] --> B{"styleIsolation?"}
   B -- 关闭 --> C["保持原样，全局生效"]
   B -- 开启 --> D["使用 @scope 包装<br/>data-name=appName"]
-  D --> E["内联 style：改写 textContent"]
+  D --> E["插入内联 style：转换样式内容"]
   D --> F["外链 link：替换为 blob URL"]
   D --> G["运行时 insertRule：为规则添加 scope"]
+  D --> H["已挂载 style：重写 innerHTML / textContent"]
 ```
 
 样式隔离默认关闭。未设置 `sandbox.styleIsolation` 时，`<style>` 和 `<link>` 节点不经过作用域改写。
@@ -38,8 +39,8 @@ flowchart TD
 
 - **将 `@font-face` 和 `@namespace` 移到 `@scope` 外部。** `@font-face` 位于作用域内时会导致字体加载失败，`@namespace` 则必须在文档级声明，因此两者保留在样式表顶部并全局生效。
 - **重命名动画名称。** qiankun 按 CSS token 和声明语义识别 `@keyframes`（含常见厂商前缀）、`animation-name` 及 `animation` 简写中的名称，为定义和静态引用统一添加 `__qk_<appName>_<name>` 前缀。转换不依赖当前样式表是否含有定义，因此支持跨表引用和两种加载顺序。引号、转义、逗号列表和简写关键字会分别处理；例如 `animation: linear 1s linear` 只改写后一个作为名称的 `linear`。CSS `@scope` 本身不能隔离全局关键帧名称。
-- **不重新解析 `url(...)` 中的相对路径。** 当前内联样式处理不会向转换器传入样式表的基准 URL。主应用与微应用的文档基准不同时，应使用绝对 URL、`data:` URL 或 `blob:` URL。
-- **递归内联 `@import`。** 导入的样式表通过应用增强后的 `fetch` 获取，执行相同转换后内联，并使用已访问集合避免重复处理。内联样式中的导入地址不会相对微应用入口解析，因此应使用绝对 URL。
+- **统一解析相对资源地址。** 首次插入内联样式与后续 `innerHTML` / `textContent` 更新，都以微应用 `entry` 为基准解析相对 `url(...)`。独立使用 `createSandbox` 时，可通过 `assetBaseURI` 指定基准；未配置时使用转换当下的文档基准地址。自定义 `nodeTransformer` 应使用相同基准。
+- **递归内联 `@import`。** 导入的样式表通过应用增强后的 `fetch` 获取，执行相同转换后内联，并使用已访问集合避免重复处理。内联样式中的相对导入地址使用上述基准；导入文件内部的相对资源地址和嵌套导入地址，则以各自样式表的 URL 为基准。
 
 由于内联 `@import` 可能产生网络请求，qiankun 会先同步清空 `<style>` 的 `textContent`，等待转换完成后再写入已限定作用域的 CSS，避免未隔离的原始样式在请求期间短暂生效。
 

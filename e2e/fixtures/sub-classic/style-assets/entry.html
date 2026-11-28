@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Relative inline style resources</title>
+    <style data-testid="resource-style">
+      @import './nested/theme.css?phase=initial';
+      .resource-probe {
+        background-image: url('./icon.svg?phase=initial');
+      }
+    </style>
+  </head>
+  <body>
+    <p class="resource-probe" data-testid="resource-probe">Relative resources</p>
+    <script entry>
+      window['sub-style-base'] = {
+        bootstrap: async () => {},
+        mount: async () => {},
+        unmount: async () => {},
+      };
+    </script>
+  </body>
+</html>

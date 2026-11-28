@@ -40,6 +40,43 @@ describe.sequential('owned style content updates', () => {
     },
   );
 
+  it.each([undefined, 'https://micro.example/app/index.html'])(
+    'shares the resource base between insertion and updates (assetBaseURI=%s)',
+    async (assetBaseURI) => {
+      const base = document.createElement('base');
+      base.href = 'https://host.example/shell/index.html';
+      document.head.appendChild(base);
+      const fetch = vi
+        .fn<typeof window.fetch>()
+        .mockImplementation(() => Promise.resolve(new Response('.imported {}')));
+      try {
+        const { container, controller } = createController({ assetBaseURI, fetch });
+        await controller.mount();
+        const style = document.createElement('style');
+        const css = '.icon { background: url("./icon.svg") }';
+        style.textContent = css;
+        container.querySelector('qiankun-head')!.appendChild(style);
+        expect(style.textContent).toContain(new URL('./icon.svg', assetBaseURI ?? base.href).href);
+        base.href = 'https://host.example/changed/index.html';
+        for (const property of ['innerHTML', 'textContent'] as const) {
+          style[property] = css;
+          expect(style.textContent).toContain(new URL('./icon.svg', assetBaseURI ?? base.href).href);
+          style[property] = '@import "./theme.css";';
+          await vi.waitFor(() => expect(style.textContent).toContain('.imported'));
+          expect(fetch).toHaveBeenLastCalledWith(new URL('./theme.css', assetBaseURI ?? base.href).href, {
+            signal: expect.any(AbortSignal),
+          });
+        }
+        const empty = document.createElement('style');
+        container.querySelector('qiankun-head')!.appendChild(empty);
+        empty.textContent = css;
+        expect(empty.textContent).toContain(new URL('./icon.svg', assetBaseURI ?? base.href).href);
+      } finally {
+        base.remove();
+      }
+    },
+  );
+
   it('uses the live DOM owner for styles that did not pass through dynamic insertion', async () => {
     const { container, controller, name } = createController();
     await controller.mount();

@@ -59,11 +59,16 @@ export function transpileAssets<T extends Node>(node: T, baseURI: string, opts: 
 export type * from './types';
 
 /** Update an owned live style with the same isolation and terminal lifetime as inserted assets. */
-export function transpileStyleContent(style: HTMLStyleElement, cssText: string, opts: AssetsTranspilerOpts): void {
+export function transpileStyleContent(
+  style: HTMLStyleElement,
+  cssText: string,
+  baseURI: string,
+  opts: AssetsTranspilerOpts,
+): void {
   if (opts.styleIsolation) {
     setStyleText(style, cssText, {
       ...opts.styleIsolation,
-      baseURL: style.baseURI,
+      baseURL: baseURI,
       fetch: opts.fetch,
       signal: getAssetScope(opts.compartment ?? opts.fetch).controller.signal,
     });

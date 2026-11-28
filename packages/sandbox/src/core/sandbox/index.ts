@@ -56,6 +56,11 @@ export interface CreateSandboxOptions {
    * it unless `compartmentOptions.moduleHost.fetch` is provided. Defaults to the native fetch.
    */
   fetch?: typeof window.fetch;
+  /**
+   * Base URL for dynamic assets and inline style updates. Defaults to the current document base URI.
+   * A custom nodeTransformer must use the same base when resolving relative asset URLs.
+   */
+  assetBaseURI?: string;
   nodeTransformer?: NodeTransformer;
   /**
    * Lower-level Compartment host configuration. Promoted top-level options take precedence
@@ -226,6 +231,7 @@ export function createSandbox(appName: string, opts: CreateSandboxOptions = {}):
 
 function createSandboxController(appName: string, opts: CreateSandboxOptions): SandboxController {
   const {
+    assetBaseURI,
     compartmentOptions = {},
     container: containerOption,
     fetch: configuredFetch,
@@ -310,9 +316,9 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
 
   const classicScriptTransformer = (source: string, sourceURL?: string) =>
     sandbox.transformClassicScript(source, sourceURL);
+  const getAssetBaseURI = () => assetBaseURI ?? nativeDocument.baseURI;
   const baseNodeTransformer: NodeTransformer =
-    configuredNodeTransformer ??
-    ((node, transformerOpts) => transpileAssets(node, nativeDocument.baseURI, transformerOpts));
+    configuredNodeTransformer ?? ((node, transformerOpts) => transpileAssets(node, getAssetBaseURI(), transformerOpts));
   const transformNode: NodeTransformer = (node, transformerOpts) => {
     // The JS-only preset owns no container contract, even when a mount received one.
     const container = hasContainer ? getConfiguredContainer() : undefined;
@@ -346,6 +352,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     config: {
       fetch,
       nodeTransformer: transformNode,
+      getAssetBaseURI,
       styleIsolation,
     },
   };

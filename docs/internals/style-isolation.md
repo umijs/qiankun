@@ -25,9 +25,10 @@ flowchart TD
   A["Micro-app CSS"] --> B{"styleIsolation?"}
   B -- off --> C["Applied globally, unchanged"]
   B -- on --> D["Wrapped in @scope<br/>data-name=appName"]
-  D --> E["inline style: rewrite textContent"]
+  D --> E["inserted inline style: transform content"]
   D --> F["external link: blob URL swap"]
   D --> G["runtime insertRule: scoped rule"]
+  D --> H["mounted style: rewrite innerHTML / textContent"]
 ```
 
 Style isolation is off by default. Without `sandbox.styleIsolation`, `<style>` and `<link>` nodes receive no scope rewriting; other asset transformations may still apply.
@@ -38,8 +39,8 @@ For an inline `<style>` element, qiankun reads its `textContent`, transforms it,
 
 - **`@font-face` and `@namespace` are hoisted out** of the `@scope` block and kept global. Scoping a `@font-face` breaks font loading, and `@namespace` must be document-level, so both are lifted back to the top of the sheet.
 - **Animation names are renamed.** CSS tokens and declaration semantics identify `@keyframes` (including common vendor prefixes), `animation-name`, and names within the `animation` shorthand. Definitions and literal references receive the same `__qk_<appName>_<name>` prefix without requiring a definition in the current sheet, so cross-sheet references work in either loading order. Strings, escapes, comma lists, and shorthand keywords are handled separately: in `animation: linear 1s linear`, only the second `linear`, the name, is rewritten. Native `@scope` does not isolate global keyframe names.
-- **Relative `url(...)` values are not rebased for inline styles.** The current inline-style path does not pass a stylesheet base URL to the transformer. Use absolute, `data:`, or `blob:` URLs when the host and micro-app do not share the same document base.
-- **`@import` is recursively inlined.** Each imported sheet is fetched through the app's decorated `fetch`, transformed the same way, and spliced in, deduplicated against a visited set. Use absolute import URLs in inline styles because this path does not resolve them against the micro-app entry.
+- **Relative asset URLs use a consistent base.** Initial inline-style insertion and subsequent `innerHTML` / `textContent` updates resolve relative `url(...)` values against the micro-app `entry`. Standalone `createSandbox` users can set `assetBaseURI`; when omitted, the document base URI at transformation time is used. A custom `nodeTransformer` should use the same base.
+- **`@import` is recursively inlined.** Each imported sheet is fetched through the app's decorated `fetch`, transformed the same way, and spliced in, deduplicated against a visited set. Relative inline-style imports use the base described above; relative assets and nested imports inside imported sheets resolve against each sheet’s own URL.
 
 Because inlining `@import` can require network round-trips, qiankun clears the `<style>`'s `textContent` synchronously first, then fills in the scoped CSS once everything resolves. That prevents the unscoped source from applying globally during the fetch window.
 

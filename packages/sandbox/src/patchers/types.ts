@@ -11,6 +11,7 @@ export type Patch = () => Free;
 
 export type IsolationPluginConfig = BaseLoaderOpts & {
   nodeTransformer: NodeTransformer;
+  getAssetBaseURI?: () => string;
   styleIsolation?: StyleIsolationOpts;
 };
 

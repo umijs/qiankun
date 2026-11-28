@@ -11,6 +11,8 @@ export const FIREFOX_ESM_LIMITATION =
 
 export type E2EWindow = Window & {
   __E2E__: {
+    createStyleSandbox(assetBaseURI?: string): Promise<void>;
+    disposeStyleSandbox(): Promise<void>;
     load(
       name: string,
       configuration?: Record<string, unknown>,

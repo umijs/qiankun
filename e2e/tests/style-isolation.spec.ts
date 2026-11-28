@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { SUB_APP_ENTRIES } from '../ports';
 import { type E2EWindow, loadApp, unmountApp } from './helpers';
 
 const BLUE = 'rgb(0, 0, 255)';
@@ -9,6 +10,117 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('runtime style isolation (@scope)', () => {
+  test('inline resources keep the entry base across streaming, insertion and mounted updates', async ({ page }) => {
+    const entry = SUB_APP_ENTRIES['sub-style-base'];
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/style-assets/')) requests.push(request.url());
+    });
+    await loadApp(page, 'sub-style-base', { sandbox: { styleIsolation: true } });
+    const target = page.getByTestId('resource-probe');
+    for (const phase of ['initial', 'inserted', 'empty', 'innerHTML', 'textContent'] as const) {
+      if (phase !== 'initial') {
+        await page.evaluate((phase) => {
+          const head = document.querySelector('[data-name="sub-style-base"] qiankun-head')!;
+          let style = head.querySelector<HTMLStyleElement>('[data-testid="resource-style"]')!;
+          const css = `@import './nested/theme.css?phase=${phase}'; .resource-probe { background-image: url('./icon.svg?phase=${phase}') }`;
+          if (phase === 'inserted' || phase === 'empty') {
+            style.remove();
+            style = document.createElement('style');
+            style.dataset.testid = 'resource-style';
+            if (phase === 'inserted') style.textContent = css;
+            head.appendChild(style);
+            if (phase === 'empty') style.textContent = css;
+          } else {
+            style[phase] = css;
+          }
+        }, phase);
+      }
+      const icon = new URL(`./icon.svg?phase=${phase}`, entry).href;
+      const imported = new URL('./nested/imported.svg', entry).href;
+      await expect(target).toHaveCSS('background-image', `url("${icon}")`);
+      await expect(target).toHaveCSS('mask-image', `url("${imported}")`);
+      await expect(target).toHaveCSS('color', 'rgb(31, 47, 63)');
+      expect(requests).toContain(new URL(`./nested/theme.css?phase=${phase}`, entry).href);
+      await expect.poll(() => requests.includes(icon)).toBe(true);
+    }
+    expect(requests.every((url) => new URL(url).origin === new URL(entry).origin)).toBe(true);
+    await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.unload('sub-style-base'));
+  });
+
+  for (const explicit of [false, true]) {
+    test(`standalone inline resources use ${explicit ? 'explicit assetBaseURI' : 'the current document base'}`, async ({
+      page,
+    }) => {
+      const requests: string[] = [];
+      await page.route('**/standalone-base/**', async (route) => {
+        requests.push(route.request().url());
+        const css = '.standalone-probe { color: rgb(31, 47, 63); mask-image: url("./imported.svg") }';
+        await route.fulfill({
+          contentType: route.request().url().includes('.css') ? 'text/css' : 'image/svg+xml',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: route.request().url().includes('.css')
+            ? css
+            : '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+        });
+      });
+      const hostBase = new URL('/standalone-base/first/index.html', page.url()).href;
+      const changedBase = new URL('/standalone-base/changed/index.html', page.url()).href;
+      const assetBaseURI = explicit
+        ? new URL('/standalone-base/micro/index.html', SUB_APP_ENTRIES['sub-classic']).href
+        : undefined;
+      await page.evaluate(
+        async ({ hostBase, assetBaseURI }) => {
+          const base = document.createElement('base');
+          base.href = hostBase;
+          document.head.appendChild(base);
+          await (window as unknown as E2EWindow).__E2E__.createStyleSandbox(assetBaseURI);
+          const target = document.createElement('p');
+          target.className = 'standalone-probe';
+          target.textContent = 'Standalone resources';
+          document.querySelector('[data-name="style-sandbox"]')!.appendChild(target);
+        },
+        { hostBase, assetBaseURI },
+      );
+      try {
+        for (const phase of ['inserted', 'empty', 'innerHTML', 'textContent'] as const) {
+          const baseURI = assetBaseURI ?? (phase === 'inserted' ? hostBase : changedBase);
+          await page.evaluate(
+            ({ phase, changedBase }) => {
+              if (phase !== 'inserted') document.querySelector('base')!.href = changedBase;
+              const head = document.querySelector('[data-name="style-sandbox"] qiankun-head')!;
+              let style = head.querySelector('style');
+              const css = `@import './nested/theme.css?phase=${phase}'; .standalone-probe { background-image: url('./icon.svg?phase=${phase}') }`;
+              if (phase === 'inserted' || phase === 'empty') {
+                style?.remove();
+                style = document.createElement('style');
+                if (phase === 'inserted') style.textContent = css;
+                head.appendChild(style);
+                if (phase === 'empty') style.textContent = css;
+              } else {
+                style![phase] = css;
+              }
+            },
+            { phase, changedBase },
+          );
+          const target = page.locator('.standalone-probe');
+          await expect(target).toHaveCSS(
+            'background-image',
+            `url("${new URL(`./icon.svg?phase=${phase}`, baseURI).href}")`,
+          );
+          await expect(target).toHaveCSS('mask-image', `url("${new URL('./nested/imported.svg', baseURI).href}")`);
+          await expect(target).toHaveCSS('color', 'rgb(31, 47, 63)');
+          expect(requests).toContain(new URL(`./nested/theme.css?phase=${phase}`, baseURI).href);
+        }
+      } finally {
+        await page.evaluate(async () => {
+          await (window as unknown as E2EWindow).__E2E__.disposeStyleSandbox();
+          document.querySelector('base')!.remove();
+        });
+      }
+    });
+  }
+
   test('keyword, quoted and escaped names retain native animation semantics', async ({ page }) => {
     await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
     const names = await page.evaluate(() => {

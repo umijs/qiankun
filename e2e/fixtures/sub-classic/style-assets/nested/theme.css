@@ -1,0 +1,4 @@
+.resource-probe {
+  color: rgb(31, 47, 63);
+  mask-image: url('./imported.svg');
+}
