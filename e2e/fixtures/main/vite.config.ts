@@ -10,6 +10,7 @@ export default defineConfig({
     // point directly at workspace built dist & linked peer deps so e2e tests the built packages
     dedupe: ['qiankun', 'react', 'react-dom', 'vue'],
     alias: {
+      '@qiankunjs/sandbox': fromRepo('packages/sandbox/dist/esm/index.js'),
       '@qiankunjs/shared': fromRepo('packages/shared/dist/esm/index.js'),
       '@qiankunjs/react': fromRepo('packages/ui-bindings/react/dist/esm/index.js'),
       '@qiankunjs/vue': fromRepo('packages/ui-bindings/vue/dist/esm/index.js'),

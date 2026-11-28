@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import transpileStyle, { transpileStyleText, transpileStyleRule } from '../style';
-import type { StyleTranspilerOpts } from '../style';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import transpileStyle, { transpileStyleText, transpileStyleRule, setStyleText } from '../style';
+import { type StyleTranspilerOpts } from '../style';
 
 const defaultOpts: StyleTranspilerOpts = {
   appName: 'test-app',
@@ -438,7 +438,9 @@ describe('transpileStyle (default export)', () => {
     await vi.waitFor(() => {
       expect(style.textContent).toContain('.rel { color: green; }');
     });
-    expect(mockFetch).toHaveBeenCalledWith('https://sub.example/nested/imported.css');
+    expect(mockFetch).toHaveBeenCalledWith('https://sub.example/nested/imported.css', {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('prefers explicit opts.baseURL over baseURI when resolving @import URLs', async () => {
@@ -455,6 +457,52 @@ describe('transpileStyle (default export)', () => {
     await vi.waitFor(() => {
       expect(style.textContent).toContain('.explicit { color: blue; }');
     });
-    expect(mockFetch).toHaveBeenCalledWith('https://explicit.example/sub/imported.css');
+    expect(mockFetch).toHaveBeenCalledWith('https://explicit.example/sub/imported.css', {
+      signal: expect.any(AbortSignal),
+    });
+  });
+});
+
+describe('style update cancellation', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('does not allocate cancellation contexts for synchronous or empty updates', () => {
+    const signal = new AbortController().signal;
+    const controller = vi.spyOn(globalThis, 'AbortController');
+    const any = vi.spyOn(AbortSignal, 'any');
+    const fetch = vi.fn();
+    const style = document.createElement('style');
+    for (const css of ['.a { color: red }', '', ' \n ']) {
+      setStyleText(style, css, { ...defaultOpts, fetch, signal });
+    }
+    expect(controller).not.toHaveBeenCalled();
+    expect(any).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(style.childNodes).toHaveLength(0);
+  });
+
+  it.each(['.new { color: blue }', ''])('cancels a pending import before writing %j', async (css) => {
+    let finish: (response: Response) => void = () => {};
+    const response = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    let requestSignal: AbortSignal | null | undefined;
+    const fetch: typeof globalThis.fetch = vi.fn((_url, init) => {
+      requestSignal = init?.signal;
+      return response;
+    });
+    const opts = { ...defaultOpts, fetch, signal: new AbortController().signal };
+    const style = document.createElement('style');
+    setStyleText(style, '@import "https://example.com/old.css";', opts);
+    const pendingText = style.firstChild!;
+    expect(requestSignal?.aborted).toBe(false);
+    expect(style.textContent).toBe('');
+    setStyleText(style, css, opts);
+    expect(requestSignal?.aborted).toBe(true);
+    const current = style.textContent;
+    expect(current).toBe(css ? `@scope (${opts.scopeRoot}) {\n${css}\n}` : '');
+    finish(new Response('.old { color: red }'));
+    await vi.waitFor(() => expect(Reflect.has(pendingText, Symbol.for('qiankun.style.pendingUpdate'))).toBe(false));
+    expect(style.textContent).toBe(current);
   });
 });

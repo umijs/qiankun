@@ -33,13 +33,17 @@ React 和 Vue 的 `<MicroApp>` 组件通过 `settings` 属性接收相同配置�
 
 ## 隔离覆盖范围
 
-启用后，qiankun 会限制微应用入口中的内联样式、外链样式以及运行时动态插入的样式规则，使这些规则仅在应用容器内生效。
+启用后，qiankun 会限制微应用入口中的内联样式、外链样式以及经沙箱插入的样式规则，使这些规则仅在应用容器内生效。已挂载的受管 `<style>` 可通过 `innerHTML` 或 `textContent` 整体更新，空样式元素后续填充也会同步转换。
+
+关键帧定义和静态引用可以位于不同的 `<style>` 或 `<link>` 中，也可以分次通过 `insertRule` 插入；应用需要自行声明所引用的关键帧。
 
 以下情况不在样式隔离范围内：
 
 - 主应用的全局选择器仍可能命中微应用中的元素。
 - 渲染到应用容器之外的 Portal 不在样式作用域内。
 - `@font-face` 等文档级规则仍可能在应用之间产生命名冲突。
+- 动画中的 `var()` / `env()` 值和直接通过 JavaScript 设置的内联动画名不做名称改写。
+- 对已挂载样式执行 `appendChild(Text)`、`Text.data` 等增量修改，以及使用 `adoptedStyleSheets`，均不保证隔离；请整体更新受管样式内容。
 - 应用仍应避免依赖过于宽泛的全局选择器。
 
 具体机制见[样式隔离](/zh-CN/concepts/style-isolation)；实现流程见[样式隔离实现](/zh-CN/internals/style-isolation)。

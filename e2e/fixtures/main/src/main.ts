@@ -1,3 +1,4 @@
+import { createSandbox, type SandboxController } from '@qiankunjs/sandbox';
 import type { AppConfiguration, MicroApp } from 'qiankun';
 import { LoadAppTimeoutError, QiankunError, loadMicroApp, precompileModuleSource, unloadMicroApp } from 'qiankun';
 import { SUB_APP_ENTRIES } from '../../../ports';
@@ -6,6 +7,7 @@ import { createLocalStoragePrefixPlugin } from './localStoragePrefixPlugin';
 // A global the sub apps read through the sandbox, to assert main-realm values stay visible inside it
 (window as unknown as Record<string, unknown>).__MAIN_GLOBAL__ = 'value-from-main';
 
+let styleSandbox: SandboxController | undefined;
 const instances = new Map<string, MicroApp>();
 const hookMetrics = new Map<string, { hookCalls: number; moduleFetches: number }>();
 const entryStreamClosers = new Map<string, () => void>();
@@ -59,6 +61,17 @@ function resolveContainer(containerKey: string): HTMLElement {
 
 // Imperative test API driven by playwright via page.evaluate
 const testAPI = {
+  async createStyleSandbox(assetBaseURI?: string): Promise<void> {
+    const container = resolveContainer('style-sandbox');
+    styleSandbox = createSandbox('style-sandbox', { container, styleIsolation: true, assetBaseURI });
+    await styleSandbox.mount();
+  },
+
+  async disposeStyleSandbox(): Promise<void> {
+    await styleSandbox?.dispose();
+    styleSandbox = undefined;
+  },
+
   /**
    * Load a sub app into a dedicated container. `key` allows multiple instances of the same app;
    * `containerKey` targets another key's container to drive cross-app shared-container scenarios.

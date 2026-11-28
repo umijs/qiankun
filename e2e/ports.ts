@@ -12,6 +12,7 @@ export const PORTS = {
 
 export const SUB_APP_ENTRIES = {
   'sub-classic': `http://localhost:${PORTS['sub-classic']}`,
+  'sub-style-base': `http://localhost:${PORTS['sub-classic']}/style-assets/entry.html`,
   // same server, dedicated pages exercising classic script streaming semantics
   'sub-classic-multiscript': `http://localhost:${PORTS['sub-classic']}/multiscript.html`,
   // explicit <head>, intentionally no <body>: exercises the fragment parsing + sandbox body facade

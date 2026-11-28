@@ -11,6 +11,7 @@
     "jsx": "react-jsx",
     "types": ["node"],
     "paths": {
+      "@qiankunjs/sandbox": ["../packages/sandbox/dist/esm/index.d.ts"],
       "@qiankunjs/shared": ["../packages/shared/dist/esm/index.d.ts"],
       "@qiankunjs/react": ["../packages/ui-bindings/react/dist/esm/index.d.ts"],
       "@qiankunjs/vue": ["../packages/ui-bindings/vue/dist/esm/index.d.ts"],

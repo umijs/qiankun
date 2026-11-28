@@ -25,9 +25,10 @@ flowchart TD
   A["微应用 CSS"] --> B{"styleIsolation?"}
   B -- 关闭 --> C["保持原样，全局生效"]
   B -- 开启 --> D["使用 @scope 包装<br/>data-name=appName"]
-  D --> E["内联 style：改写 textContent"]
+  D --> E["插入内联 style：转换样式内容"]
   D --> F["外链 link：替换为 blob URL"]
   D --> G["运行时 insertRule：为规则添加 scope"]
+  D --> H["已挂载 style：重写 innerHTML / textContent"]
 ```
 
 样式隔离默认关闭。未设置 `sandbox.styleIsolation` 时，`<style>` 和 `<link>` 节点不经过作用域改写。
@@ -37,9 +38,9 @@ flowchart TD
 处理内联 `<style>` 时，qiankun 读取元素的 `textContent`，完成转换后再将结果写回原节点。除添加 `@scope` 外，转换还会执行以下处理：
 
 - **将 `@font-face` 和 `@namespace` 移到 `@scope` 外部。** `@font-face` 位于作用域内时会导致字体加载失败，`@namespace` 则必须在文档级声明，因此两者保留在样式表顶部并全局生效。
-- **重命名 `@keyframes`。** qiankun 为关键帧名称添加应用级前缀 `__qk_<appName>_<name>`，并同步改写 `animation` 和 `animation-name` 中的引用，避免不同应用使用同名关键帧。CSS `@scope` 只能限制选择器，无法隔离全局关键帧名称。
-- **不重新解析 `url(...)` 中的相对路径。** 当前内联样式处理不会向转换器传入样式表的基准 URL。主应用与微应用的文档基准不同时，应使用绝对 URL、`data:` URL 或 `blob:` URL。
-- **递归内联 `@import`。** 导入的样式表通过应用增强后的 `fetch` 获取，执行相同转换后内联，并使用已访问集合避免重复处理。内联样式中的导入地址不会相对微应用入口解析，因此应使用绝对 URL。
+- **重命名动画名称。** qiankun 按 CSS token 和声明语义识别 `@keyframes`（含常见厂商前缀）、`animation-name` 及 `animation` 简写中的名称，为定义和静态引用统一添加 `__qk_<appName>_<name>` 前缀。转换不依赖当前样式表是否含有定义，因此支持跨表引用和两种加载顺序。引号、转义、逗号列表和简写关键字会分别处理；例如 `animation: linear 1s linear` 只改写后一个作为名称的 `linear`。CSS `@scope` 本身不能隔离全局关键帧名称。
+- **统一解析相对资源地址。** 首次插入内联样式与后续 `innerHTML` / `textContent` 更新，都以微应用 `entry` 为基准解析相对 `url(...)`。独立使用 `createSandbox` 时，可通过 `assetBaseURI` 指定基准；未配置时使用转换当下的文档基准地址。自定义 `nodeTransformer` 应使用相同基准。
+- **递归内联 `@import`。** 导入的样式表通过应用增强后的 `fetch` 获取，执行相同转换后内联，并使用已访问集合避免重复处理。内联样式中的相对导入地址使用上述基准；导入文件内部的相对资源地址和嵌套导入地址，则以各自样式表的 URL 为基准。
 
 由于内联 `@import` 可能产生网络请求，qiankun 会先同步清空 `<style>` 的 `textContent`，等待转换完成后再写入已限定作用域的 CSS，避免未隔离的原始样式在请求期间短暂生效。
 
@@ -63,7 +64,13 @@ flowchart TD
 
 通过 JavaScript 在运行时插入的样式不会经过 HTML 加载器，因此 qiankun 会在 CSSOM 层进行拦截。存在已启用样式隔离的应用时，`CSSStyleSheet.prototype.insertRule` 会安装带引用计数的补丁；最后一个此类应用卸载后，补丁会被移除。
 
-如果样式表所属节点启用了隔离，传入 `insertRule` 的规则会先经过作用域包装和关键帧重命名，再交给原生实现。同步转换会跳过已经包含 `@scope` 的规则，并保持 `@font-face` 和 `@namespace` 全局生效。该机制适用于在运行时构造样式表的 CSS-in-JS 库和框架。
+如果样式表所属节点启用了隔离，传入 `insertRule` 的规则会先经过作用域包装和关键帧重命名，再交给原生实现。同步转换会跳过已经包含 `@scope` 的规则，并保持 `@font-face` 和 `@namespace` 全局生效。因此，定义和引用分次插入时仍会使用相同的动画名称。
+
+## 已挂载样式的整体重写
+
+沙箱在 `HTMLStyleElement.prototype` 上为 `innerHTML` 和 `textContent` 安装带引用计数的访问器。仅当节点属于已启用隔离的应用时，赋值内容才经过 shared 层的同一转换器；主应用和未隔离应用继续使用原生访问器。空样式元素也按插入位置归属，静态入口样式则可按真实 live 节点的容器解析归属，无需修改流式解析器。
+
+转换结果通过内部文本提交路径写入，不再次调用这两个访问器。重复写入原始 CSS 不会嵌套 `@scope`，并且仍会整体替换已有 CSSOM 修改。含 `@import` 的更新先同步清空；待写入的 Text 节点同时作为更新令牌，随 loader 从临时转换节点移动到 live 节点。新写入会取消旧请求，旧转换结果不得覆盖新内容；终止销毁也会取消待处理更新。普通卸载保留可重挂载的资源，最后一个隔离应用卸载后恢复访问器，重挂载时重新安装。
 
 ## 预加载改写
 
@@ -83,7 +90,9 @@ flowchart TD
 
 ::: info 已知限制
 - **`@font-face` 冲突。** `@font-face` 需要保持全局生效，因此不同应用使用相同 `font-family` 名称时仍可能冲突。建议为每个应用使用不同的字体名称。
-- **动态生成的关键帧名称。** 关键帧重命名属于静态文本转换。通过 JavaScript 字符串动态生成的动画名称不会同步改写，可能无法匹配转换后的关键帧。
+- **宿主动画引用。** 静态名称引用不等待定义出现，应用必须自行提供对应关键帧，不能隐式消费仅由主应用定义的原名动画。
+- **动态动画值。** 包含 `var()` / `env()` 的动画列表项保持原样，不改写 custom property。通过 `element.style` 或已有 CSSOM 声明直接赋值的名称也不经过转换；生成完整 CSS 文本并经支持的入口提交则会转换。
+- **其他写入入口。** 已挂载样式的增量 Text 操作、constructed stylesheet 和 `adoptedStyleSheets` 不保证隔离。应通过 `innerHTML` / `textContent` 整体更新受管样式；不能仅凭文本包含 `@scope` 判断追加规则是否安全。
 :::
 
 ::: tip 与 qiankun 2.x 的区别
