@@ -33,7 +33,7 @@ describe(`multiple-lifecycle-functions app`, () => {
       expect(myApp.mount3Called()).toEqual(true);
 
       location.hash = '#not-multiple-lifecycle-functions';
-      singleSpa.triggerAppChange().then(() => {
+      return singleSpa.triggerAppChange().then(() => {
         expect(myApp.unmountsCalledOutOfOrder()).toEqual(undefined);
         expect(myApp.unmount1Called()).toEqual(true);
         expect(myApp.unmount2Called()).toEqual(true);
