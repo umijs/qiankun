@@ -204,16 +204,17 @@ function recordDynamicStyleSheetElement(
   }
 
   // Appending is the common case, so look for the position from the end of the ledger: the element
-  // goes before the earliest entry following it, down to the first one preceding it. The order of
-  // an entry living in another tree (e.g. a cleared container, or the global document an insertion
-  // into a detached container fell back to) is unknown, so it is skipped rather than ending the search.
+  // goes before the earliest entry following it, down to the first one preceding it. Only entries
+  // sharing its parent are compared, as the replay keeps the order within a parent: the position of
+  // an entry living elsewhere (e.g. a cleared container, or the global document an insertion into a
+  // detached container fell back to, even once the container is attached again) says nothing about
+  // where it is replayed, so it is skipped rather than ending the search.
+  const { parentNode } = stylesheetElement;
   let index = dynamicStyleSheetElements.length;
   for (let entryIndex = index - 1; entryIndex >= 0; entryIndex -= 1) {
-    const position = stylesheetElement.compareDocumentPosition(
-      getCurrentStylesheet(replayedStylesheets, dynamicStyleSheetElements[entryIndex]),
-    );
-    if (!(position & Node.DOCUMENT_POSITION_DISCONNECTED)) {
-      if (!(position & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+    const entryNode = getCurrentStylesheet(replayedStylesheets, dynamicStyleSheetElements[entryIndex]);
+    if (entryNode.parentNode === parentNode) {
+      if (!(stylesheetElement.compareDocumentPosition(entryNode) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
       index = entryIndex;
     }
   }
@@ -454,25 +455,15 @@ export function getNewRemoveChild(
     }
 
     try {
-      const { dynamicStyleSheetElements } = containerConfig;
-
-      switch (tagName) {
-        case STYLE_TAG_NAME:
-        case LINK_TAG_NAME: {
-          // try to remove the dynamic style sheet
-          settleDynamicStyleSheetElement(dynamicStyleSheetElements, childElement, replayedStylesheets);
-
-          break;
-        }
-
-        default: {
-          break;
-        }
-      }
-
       // container might have been removed while app unmounting if the removeChild action was async
       if (this.contains(childElement)) {
-        return removeChild.call(this, childElement) as T;
+        const removedChild = removeChild.call(this, childElement) as T;
+        // settle the dynamic style sheet only once it is removed, a removal the DOM rejects
+        // (e.g. of a descendant that is not a child of this mount point) leaves it in place
+        if (tagName === STYLE_TAG_NAME || tagName === LINK_TAG_NAME) {
+          settleDynamicStyleSheetElement(containerConfig.dynamicStyleSheetElements, childElement, replayedStylesheets);
+        }
+        return removedChild;
       }
     } catch (e) {
       console.warn(e);

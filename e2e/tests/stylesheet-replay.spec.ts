@@ -102,6 +102,31 @@ test.describe('dynamic stylesheets replayed across remounts (real browser)', () 
     await expect(page.locator(`[data-app="${name}"] link`)).toHaveCount(0);
   });
 
+  test('a replayed link survives a removal the DOM rejects', async ({ page }) => {
+    const name = 'rejected-removal';
+    const replayedLink = page.locator(`[data-app="${name}"] qiankun-head link`);
+    await mountApp(page, name);
+    await appendLink(page, name, ANCHOR_COLOR);
+    await remount(page, name);
+
+    const removalError = await page.evaluate((name) => {
+      const container = document.querySelector<HTMLElement>(`[data-app="${name}"]`)!;
+      try {
+        // the replayed link is a child of the head, not of the container
+        container.removeChild(container.querySelector('qiankun-head link')!);
+        return null;
+      } catch (error) {
+        return (error as DOMException).name;
+      }
+    }, name);
+    expect(removalError).toBe('NotFoundError');
+    await expect(replayedLink).toHaveCount(1);
+
+    await remount(page, name);
+    await expect(replayedLink).toHaveCount(1);
+    await expect(page.locator(`[data-app="${name}"] .probe`)).toHaveCSS('color', ANCHOR_COLOR);
+  });
+
   test('a replayed link moved into another sandbox is replayed by that sandbox only', async ({ page }) => {
     await mountApp(page, 'link-owner');
     await mountApp(page, 'link-receiver');
@@ -120,33 +145,46 @@ test.describe('dynamic stylesheets replayed across remounts (real browser)', () 
     await expect(page.locator('[data-app="link-receiver"] .probe')).toHaveCSS('color', ANCHOR_COLOR);
   });
 
-  test('a style inserted into a detached head keeps its place past a document fallback', async ({ page }) => {
-    const name = 'detached-head';
-    const probe = page.locator(`[data-app="${name}"] .probe`);
-    await mountApp(page, name);
+  for (const reconnected of [false, true]) {
+    test(`a style inserted into a ${reconnected ? 'reconnected' : 'detached'} head keeps its place past a document fallback`, async ({
+      page,
+    }) => {
+      const name = 'detached-head';
+      const probe = page.locator(`[data-app="${name}"] .probe`);
+      await mountApp(page, name);
 
-    await page.evaluate(
-      ({ name, anchorColor, insertedColor, fallbackBackground }) => {
-        const container = document.querySelector<HTMLElement>(`[data-app="${name}"]`)!;
-        const head = container.querySelector('qiankun-head')!;
-        const style = (cssText: string) => {
-          const element = document.createElement('style');
-          element.textContent = cssText;
-          return element;
-        };
-        const anchor = style(`.probe { color: ${anchorColor}; }`);
-        head.appendChild(anchor);
-        // the host detaches the container while the app keeps inserting stylesheets
-        container.remove();
-        head.appendChild(style(`.probe { background-color: ${fallbackBackground}; }`));
-        anchor.insertAdjacentElement('beforebegin', style(`.probe { color: ${insertedColor}; }`));
-      },
-      { name, anchorColor: ANCHOR_COLOR, insertedColor: INSERTED_COLOR, fallbackBackground: FALLBACK_BACKGROUND },
-    );
-    await remount(page, name);
+      await page.evaluate(
+        ({ name, reconnected, anchorColor, insertedColor, fallbackBackground }) => {
+          const container = document.querySelector<HTMLElement>(`[data-app="${name}"]`)!;
+          const head = container.querySelector('qiankun-head')!;
+          const style = (cssText: string) => {
+            const element = document.createElement('style');
+            element.textContent = cssText;
+            return element;
+          };
+          const anchor = style(`.probe { color: ${anchorColor}; }`);
+          head.appendChild(anchor);
+          // the host detaches the container while the app keeps inserting stylesheets
+          container.remove();
+          head.appendChild(style(`.probe { background-color: ${fallbackBackground}; }`));
+          // the host may attach the container again before the app positions the next stylesheet
+          if (reconnected) document.body.appendChild(container);
+          anchor.insertAdjacentElement('beforebegin', style(`.probe { color: ${insertedColor}; }`));
+        },
+        {
+          name,
+          reconnected,
+          anchorColor: ANCHOR_COLOR,
+          insertedColor: INSERTED_COLOR,
+          fallbackBackground: FALLBACK_BACKGROUND,
+        },
+      );
+      if (reconnected) await expect(probe).toHaveCSS('color', ANCHOR_COLOR);
+      await remount(page, name);
 
-    await expect(page.locator(`[data-app="${name}"] qiankun-head style`)).toHaveCount(3);
-    await expect(probe).toHaveCSS('color', ANCHOR_COLOR);
-    await expect(probe).toHaveCSS('background-color', FALLBACK_BACKGROUND);
-  });
+      await expect(page.locator(`[data-app="${name}"] qiankun-head style`)).toHaveCount(3);
+      await expect(probe).toHaveCSS('color', ANCHOR_COLOR);
+      await expect(probe).toHaveCSS('background-color', FALLBACK_BACKGROUND);
+    });
+  }
 });
