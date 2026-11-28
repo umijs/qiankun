@@ -21,20 +21,65 @@ const PATCH_TYPES = new Set(['fix', 'perf', 'refactor', 'revert']);
 
 const SUBJECT_RE = /^(?<type>[a-z]+)(?:\((?<scope>[^)]*)\))?(?<bang>!)?:\s*(?<desc>.+)$/i;
 
+function gitIn(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf-8' });
+}
+
 export function git(...args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf-8' });
+  return gitIn(ROOT, ...args);
 }
 
 /**
  * Most recent `v*` tag reachable from HEAD, or null when none exists.
  * Used as the default lower bound for a commit range.
  */
-export function latestReleaseTag() {
+export function latestReleaseTag(cwd = ROOT) {
   try {
-    return git('describe', '--tags', '--abbrev=0', '--match', 'v*', 'HEAD').trim();
+    return gitIn(cwd, 'describe', '--tags', '--abbrev=0', '--match', 'v*', 'HEAD').trim();
   } catch {
     return null;
   }
+}
+
+/**
+ * Most recent Changesets version-bump commit reachable from HEAD, or null when
+ * none exists. Matches both stable (`chore: update versions`) and prerelease
+ * (`chore: update versions (rc)`) PR commits.
+ */
+export function latestVersionCommit(cwd = ROOT) {
+  try {
+    const sha = gitIn(cwd, 'log', '-n', '1', '--format=%H', '--grep=^chore: update versions', 'HEAD').trim();
+    return sha || null;
+  } catch {
+    return null;
+  }
+}
+
+function isAncestor(ancestor, descendant, cwd = ROOT) {
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Lower bound for deriving pending changesets.
+ *
+ * Picks the newer of the latest `v*` release tag and the latest Changesets
+ * version commit. In stable mode `changeset version` deletes `.changeset/*.md`
+ * before `changeset publish` creates the new `v*` tag, so on the Version PR
+ * merge push the version commit is newer than the previous tag — advancing the
+ * baseline to it prevents regenerating already-consumed changesets and blocking
+ * `changeset publish`.
+ */
+export function latestChangesetBaseline(cwd = ROOT) {
+  const tag = latestReleaseTag(cwd);
+  const versionCommit = latestVersionCommit(cwd);
+  if (!tag) return versionCommit;
+  if (!versionCommit) return tag;
+  return !isAncestor(versionCommit, tag, cwd) && isAncestor(tag, versionCommit, cwd) ? versionCommit : tag;
 }
 
 /**
@@ -109,11 +154,11 @@ export function classifyBump(subject, body) {
  * sinceRef is null) as {sha, subject, body}. NUL/RS separators keep multiline
  * bodies and special characters from corrupting the parse.
  */
-export function listCommits(sinceRef, { includeMerges = false } = {}) {
+export function listCommits(sinceRef, { includeMerges = false, cwd = ROOT } = {}) {
   const range = sinceRef ? `${sinceRef}..HEAD` : 'HEAD';
   const args = ['log', '--reverse', '--format=%H%x00%s%x00%b%x1e', range];
   if (!includeMerges) args.splice(1, 0, '--no-merges');
-  const raw = git(...args);
+  const raw = gitIn(cwd, ...args);
   return raw
     .split('\x1e')
     .map((r) => r.replace(/^\n/, ''))

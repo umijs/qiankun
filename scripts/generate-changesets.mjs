@@ -35,7 +35,7 @@ import {
   ROOT,
   classifyBump,
   discoverPackages,
-  latestReleaseTag,
+  latestChangesetBaseline,
   listCommits,
   packagesForCommit,
 } from './commit-utils.mjs';
@@ -54,7 +54,7 @@ function parseArgs(argv) {
 
 function main() {
   const { since, dry } = parseArgs(process.argv.slice(2));
-  const sinceRef = since ?? latestReleaseTag();
+  const sinceRef = since ?? latestChangesetBaseline();
   const packages = discoverPackages();
   const commits = listCommits(sinceRef);
 
