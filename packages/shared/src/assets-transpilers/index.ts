@@ -4,8 +4,8 @@
  */
 import transpileLink from './link';
 import transpileScript, { getAssetScope } from './script';
-import transpileStyle from './style';
-import type { AssetsTranspilerOpts } from './types';
+import transpileStyle, { setStyleText } from './style';
+import { type AssetsTranspilerOpts } from './types';
 
 /**
  * transpile the assets to support micro frontend
@@ -57,6 +57,18 @@ export function transpileAssets<T extends Node>(node: T, baseURI: string, opts: 
 }
 
 export type * from './types';
+
+/** Update an owned live style with the same isolation and terminal lifetime as inserted assets. */
+export function transpileStyleContent(style: HTMLStyleElement, cssText: string, opts: AssetsTranspilerOpts): void {
+  if (opts.styleIsolation) {
+    setStyleText(style, cssText, {
+      ...opts.styleIsolation,
+      baseURL: style.baseURI,
+      fetch: opts.fetch,
+      signal: getAssetScope(opts.compartment ?? opts.fetch).controller.signal,
+    });
+  }
+}
 
 export { isValidJavaScriptType } from './utils';
 export { transpileStyleText, transpileStyleRule } from './style';

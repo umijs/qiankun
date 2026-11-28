@@ -33,13 +33,17 @@ The React and Vue `<MicroApp>` components accept the same configuration through 
 
 ## Isolation coverage
 
-When enabled, qiankun limits inline styles, external stylesheets, and common runtime-inserted rules from the micro-app so they apply only inside its container.
+When enabled, qiankun limits inline styles, external stylesheets, and rules inserted through the sandbox to the app container. Mounted, owned `<style>` elements support whole-content `innerHTML` or `textContent` assignments, including synchronously transforming content assigned to an initially empty style.
+
+Keyframe definitions and literal references may reside in separate `<style>` or `<link>` elements, or be inserted through separate `insertRule` calls. The app must declare the keyframes it references.
 
 This is not bidirectional or security isolation:
 
 - Global selectors from the host can still match elements inside the micro-app.
 - A portal rendered outside the app container is outside the style scope.
 - Document-level rules such as `@font-face` can still have naming conflicts between apps.
+- Animation values containing `var()` / `env()` and inline animation names assigned directly in JavaScript are not renamed.
+- Incremental Text mutations on mounted styles, such as `appendChild(Text)` and `Text.data`, and `adoptedStyleSheets` have no isolation guarantee; replace the whole content of an owned style instead.
 - Apps should still avoid unnecessarily broad global selectors.
 
 See [Style isolation](/concepts/style-isolation) for the user model and [Style isolation internals](/internals/style-isolation) for the source-level pipeline.

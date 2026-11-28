@@ -4,6 +4,7 @@
  */
 
 import { warn } from '../reporter';
+import { isScopedStyleText, namespaceAnimations } from './css';
 
 export type StyleTranspilerOpts = {
   appName: string;
@@ -15,13 +16,10 @@ export type StyleTranspilerOpts = {
   signal?: AbortSignal;
 };
 
-const KEYFRAMES_RE = /@keyframes\s+([\w-]+)/g;
 const FONT_FACE_RE = /@font-face\s*\{[^}]*(?:\{[^}]*\}[^}]*)*\}/g;
 const NAMESPACE_RE = /@namespace\s+[^;]+;/g;
 const IMPORT_URL_RE = /@import\s+url\(\s*["']?([^"')]+)["']?\s*\)\s*;?/g;
 const IMPORT_STRING_RE = /@import\s+["']([^"']+)["']\s*;?/g;
-
-const QIANKUN_KEYFRAMES_PREFIX = '__qk_';
 
 function extractAtRules(cssText: string, regex: RegExp): { extracted: string[]; remaining: string } {
   const extracted: string[] = [];
@@ -30,47 +28,6 @@ function extractAtRules(cssText: string, regex: RegExp): { extracted: string[]; 
     return '';
   });
   return { extracted, remaining };
-}
-
-const ANIMATION_NAME_DECL_RE = /(animation-name\s*:\s*)([^;}]+)/g;
-// Matches `animation:` shorthand only, not `animation-*` longhand properties.
-const ANIMATION_SHORTHAND_DECL_RE = /(animation\s*:\s*)([^;}]+)/g;
-const IDENT_TOKEN_RE = /([\w-]+)/g;
-
-function rewriteAnimationValueTokens(value: string, nameMap: Map<string, string>): string {
-  return value
-    .split(',')
-    .map((entry) => entry.replace(IDENT_TOKEN_RE, (token) => nameMap.get(token) ?? token))
-    .join(',');
-}
-
-function prefixKeyframes(cssText: string, appName: string): string {
-  const prefix = `${QIANKUN_KEYFRAMES_PREFIX}${appName}_`;
-  const nameMap = new Map<string, string>();
-
-  let result = cssText.replace(KEYFRAMES_RE, (_match, name: string) => {
-    if (name.startsWith(prefix)) {
-      return _match;
-    }
-    nameMap.set(name, `${prefix}${name}`);
-    return `@keyframes ${prefix}${name}`;
-  });
-
-  if (nameMap.size === 0) {
-    return result;
-  }
-
-  result = result.replace(ANIMATION_NAME_DECL_RE, (_match, head: string, value: string) => {
-    return `${head}${rewriteAnimationValueTokens(value, nameMap)}`;
-  });
-
-  result = result.replace(ANIMATION_SHORTHAND_DECL_RE, (match, head: string, value: string) => {
-    // Guard: the RE also matches `animation-name:`, `animation-duration:` etc.; only rewrite the shorthand form.
-    if (/^animation-[a-z]/i.test(match)) return match;
-    return `${head}${rewriteAnimationValueTokens(value, nameMap)}`;
-  });
-
-  return result;
 }
 
 const CSS_URL_RE = /url\(\s*["']?(?!(?:data|blob|https?):)([^"')]+)["']?\s*\)/g;
@@ -102,6 +59,7 @@ async function inlineImports(
   fetchFn: typeof globalThis.fetch,
   baseURL?: string,
   visited: Set<string> = new Set(),
+  signal?: AbortSignal,
 ): Promise<string> {
   const imports: Array<{ fullMatch: string; url: string }> = [];
 
@@ -119,6 +77,7 @@ async function inlineImports(
 
   let result = cssText;
   for (const { fullMatch, url } of imports) {
+    signal?.throwIfAborted();
     const resolvedUrl = resolveImportUrl(url, baseURL);
 
     if (visited.has(resolvedUrl)) {
@@ -132,9 +91,10 @@ async function inlineImports(
       const res = await fetchFn(resolvedUrl);
       let importedCSS = await res.text();
       importedCSS = resolveRelativeCSSUrls(importedCSS, resolvedUrl);
-      importedCSS = await inlineImports(importedCSS, fetchFn, resolvedUrl, visited);
+      importedCSS = await inlineImports(importedCSS, fetchFn, resolvedUrl, visited, signal);
       result = result.replace(fullMatch, importedCSS);
     } catch {
+      signal?.throwIfAborted();
       warn(`Failed to fetch @import "${resolvedUrl}", leaving as-is. This may be due to CORS restrictions.`);
     }
   }
@@ -161,7 +121,7 @@ export function transpileStyleText(cssText: string, opts: StyleTranspilerOpts): 
 async function transpileStyleTextAsync(cssText: string, opts: StyleTranspilerOpts): Promise<string> {
   const visited = new Set<string>();
   if (opts.baseURL) visited.add(opts.baseURL);
-  const inlined = await inlineImports(cssText, opts.fetch, opts.baseURL, visited);
+  const inlined = await inlineImports(cssText, opts.fetch, opts.baseURL, visited, opts.signal);
   const resolved = opts.baseURL ? resolveRelativeCSSUrls(inlined, opts.baseURL) : inlined;
   return transpileStyleTextSync(resolved, opts);
 }
@@ -172,7 +132,7 @@ function transpileStyleTextSync(cssText: string, opts: StyleTranspilerOpts): str
   const { extracted: fontFaces, remaining: afterFontFace } = extractAtRules(cssText, FONT_FACE_RE);
   const { extracted: namespaces, remaining: afterNamespace } = extractAtRules(afterFontFace, NAMESPACE_RE);
 
-  let scopedContent = prefixKeyframes(afterNamespace, appName);
+  let scopedContent = namespaceAnimations(afterNamespace, appName);
   scopedContent = scopedContent.trim();
 
   const hoisted = [...namespaces, ...fontFaces].join('\n');
@@ -181,7 +141,9 @@ function transpileStyleTextSync(cssText: string, opts: StyleTranspilerOpts): str
     return hoisted.trim();
   }
 
-  const scoped = `@scope (${scopeRoot}) {\n${scopedContent}\n}`;
+  const scoped = isScopedStyleText(scopedContent, scopeRoot)
+    ? scopedContent
+    : `@scope (${scopeRoot}) {\n${scopedContent}\n}`;
 
   return hoisted ? `${hoisted}\n${scoped}` : scoped;
 }
@@ -197,8 +159,8 @@ export function transpileStyleRule(ruleText: string, opts: Pick<StyleTranspilerO
   if (!trimmed) return '';
 
   // Already scoped — skip to avoid double-wrapping during rebuild
-  if (trimmed.startsWith(`@scope (${opts.scopeRoot})`)) {
-    return trimmed;
+  if (isScopedStyleText(trimmed, opts.scopeRoot)) {
+    return namespaceAnimations(trimmed, opts.appName);
   }
 
   // @font-face must remain global — scoping it breaks font loading
@@ -213,8 +175,54 @@ export function transpileStyleRule(ruleText: string, opts: Pick<StyleTranspilerO
     return trimmed;
   }
 
-  const prefixed = prefixKeyframes(trimmed, opts.appName);
+  const prefixed = namespaceAnimations(trimmed, opts.appName);
   return `@scope (${opts.scopeRoot}) { ${prefixed} }`;
+}
+
+interface PendingStyleUpdate {
+  controller: AbortController;
+}
+
+// The Text node is also the update's version token: writable-dom may move it from a detached
+// transform host into the live style. Sharing the token on the node works across bundled copies.
+const pendingUpdateSymbol = Symbol.for('qiankun.style.pendingUpdate');
+type StyleText = Text & { [pendingUpdateSymbol]?: PendingStyleUpdate };
+
+/** Synchronously replace a style's source; internal writes never call patched text setters. */
+export function setStyleText(style: HTMLStyleElement, cssText: string, opts: StyleTranspilerOpts): void {
+  for (const child of Array.from(style.childNodes)) {
+    const pending = (child as StyleText)[pendingUpdateSymbol];
+    pending?.controller.abort();
+  }
+
+  const controller = new AbortController();
+  const signal = opts.signal ? AbortSignal.any([opts.signal, controller.signal]) : controller.signal;
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    signal.throwIfAborted();
+    return opts.fetch(input, { ...init, signal });
+  };
+  const result = transpileStyleText(cssText, { ...opts, fetch, signal });
+  if (result === '') {
+    style.replaceChildren();
+    return;
+  }
+  // Preserve a Text node even while imports are pending: the loader transfers it to the live host.
+  const text: StyleText = style.ownerDocument.createTextNode(typeof result === 'string' ? result : '');
+  style.replaceChildren(text);
+  if (typeof result !== 'string') {
+    const update = { controller };
+    text[pendingUpdateSymbol] = update;
+    void result
+      .then((transformed) => {
+        if (!signal.aborted && text.parentNode && text[pendingUpdateSymbol] === update) text.data = transformed;
+      })
+      .catch(() => {
+        if (!signal.aborted) warn('Failed to transform updated style content.');
+      })
+      .finally(() => {
+        if (text[pendingUpdateSymbol] === update) delete text[pendingUpdateSymbol];
+      });
+  }
 }
 
 export default function transpileStyle(
@@ -223,24 +231,8 @@ export default function transpileStyle(
   opts: StyleTranspilerOpts,
 ): HTMLStyleElement {
   const cssText = style.textContent;
-  if (!cssText) return style;
-
-  const result = transpileStyleText(cssText, opts.baseURL ? opts : { ...opts, baseURL: baseURI });
-  if (typeof result === 'string') {
-    style.textContent = result;
-  } else {
-    // Clear synchronously so the unscoped source cannot apply globally during the fetch window.
-    // Keep one Text node: the loader can move it from its detached transform host
-    // into the live style while @import is pending. Updating data preserves that
-    // identity and any sibling text subsequently appended by the application.
-    const text = style.ownerDocument.createTextNode('');
-    style.replaceChildren(text);
-    void result.then((transformed) => {
-      if (!opts.signal?.aborted && text.parentNode) {
-        text.data = transformed;
-      }
-    });
-  }
-
+  // Empty styles may already own CSSOM rules or an in-flight import Text token. Insertion must
+  // preserve those; an explicit setter still goes through setStyleText even for an empty value.
+  if (cssText) setStyleText(style, cssText, opts.baseURL ? opts : { ...opts, baseURL: baseURI });
   return style;
 }

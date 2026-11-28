@@ -37,7 +37,7 @@ Style isolation is off by default. Without `sandbox.styleIsolation`, `<style>` a
 For an inline `<style>` element, qiankun reads its `textContent`, transforms it, and writes the scoped result back into the same node. Beyond the surrounding `@scope` wrapper, the transform does several things that plain wrapping would get wrong:
 
 - **`@font-face` and `@namespace` are hoisted out** of the `@scope` block and kept global. Scoping a `@font-face` breaks font loading, and `@namespace` must be document-level, so both are lifted back to the top of the sheet.
-- **`@keyframes` are renamed** with a per-app prefix — `__qk_<appName>_<name>` — and every `animation` / `animation-name` reference is rewritten to match. This stops two apps that both define a `spin` keyframe from clobbering each other, since `@scope` scopes selectors but not the global keyframe namespace.
+- **Animation names are renamed.** CSS tokens and declaration semantics identify `@keyframes` (including common vendor prefixes), `animation-name`, and names within the `animation` shorthand. Definitions and literal references receive the same `__qk_<appName>_<name>` prefix without requiring a definition in the current sheet, so cross-sheet references work in either loading order. Strings, escapes, comma lists, and shorthand keywords are handled separately: in `animation: linear 1s linear`, only the second `linear`, the name, is rewritten. Native `@scope` does not isolate global keyframe names.
 - **Relative `url(...)` values are not rebased for inline styles.** The current inline-style path does not pass a stylesheet base URL to the transformer. Use absolute, `data:`, or `blob:` URLs when the host and micro-app do not share the same document base.
 - **`@import` is recursively inlined.** Each imported sheet is fetched through the app's decorated `fetch`, transformed the same way, and spliced in, deduplicated against a visited set. Use absolute import URLs in inline styles because this path does not resolve them against the micro-app entry.
 
@@ -63,7 +63,13 @@ Transformed sheets are cached by URL and then by app-scope key, and concurrent f
 
 Styles inserted programmatically at runtime never pass through the loader, so qiankun intercepts them at the CSSOM level. When style isolation is active, `CSSStyleSheet.prototype.insertRule` is monkey-patched (ref-counted, installed while any style-isolated app is live and removed when the last one unmounts). If the sheet's owning node carries a style-isolation config, the incoming rule text is scoped — wrapped in `@scope`, with the same keyframe renaming — before it reaches the native `insertRule`.
 
-This synchronous path skips rules that are already `@scope`-wrapped and keeps `@font-face` / `@namespace` global, matching the static transform. It is what keeps CSS-in-JS libraries and frameworks that build stylesheets at runtime scoped along with everything else.
+This synchronous path skips rules that are already `@scope`-wrapped and keeps `@font-face` / `@namespace` global, matching the static transform. Definitions and references inserted in separate calls therefore still use the same animation name.
+
+## Replacing mounted style content
+
+The sandbox installs ref-counted `innerHTML` and `textContent` accessors on `HTMLStyleElement.prototype`. Only styles owned by an isolated app pass their assigned content through the shared transformer; host styles and unisolated apps retain native accessors. Empty styles acquire ownership at insertion, and static entry styles can resolve ownership from the actual live node's container without changing the streaming parser.
+
+Internal text commits do not re-enter these accessors. Reassigning the original CSS does not nest `@scope`, and still replaces any existing CSSOM edits. Updates containing `@import` clear the style synchronously first. The pending Text node also serves as the update token, including when the loader moves it from a temporary transform host to the live style. A new assignment cancels the previous request, and an older result cannot overwrite newer content. Terminal disposal cancels pending updates; ordinary unmount retains resources for warm remount. The accessors are restored when the last isolated app unmounts and installed again on remount.
 
 ## Preload rewrites
 
@@ -83,7 +89,9 @@ Because external stylesheets are re-fetched through `fetch` and served as `blob:
 
 ::: info Known edge cases
 - **`@font-face` collisions.** Font-face rules are intentionally kept global so fonts load correctly. Two apps that declare the same `font-family` name can therefore collide. Use distinct font-family names per app.
-- **Dynamically constructed keyframe names.** Keyframe renaming is a static text transform. If your JS builds an animation name by string concatenation at runtime (rather than writing it literally in CSS), the reference is not rewritten and the animation may not resolve.
+- **Host animation references.** Literal references are renamed without waiting for definitions. An app must provide its own keyframes and cannot implicitly consume an original animation name defined only by the host.
+- **Dynamic animation values.** Animation list items containing `var()` / `env()` remain unchanged; custom properties are not rewritten. Direct assignments through `element.style` or existing CSSOM declarations also bypass the transform. Complete CSS text generated in JavaScript is transformed when submitted through a supported entry point.
+- **Other mutation paths.** Incremental Text operations on mounted styles, constructed stylesheets, and `adoptedStyleSheets` have no isolation guarantee. Use whole-content `innerHTML` / `textContent` assignments on owned styles. The presence of `@scope` alone does not prove that appended rules are isolated.
 :::
 
 ::: tip Difference from qiankun 2.x

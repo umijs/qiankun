@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { namespaceAnimations } from '../css';
+import { transpileStyleRule, transpileStyleText } from '../style';
+
+describe('animation namespaces', () => {
+  it.each([
+    ['animation: zoom 1s', 'animation: __qk_app_zoom 1s'],
+    ['animation-name: zoom, slide', 'animation-name: __qk_app_zoom, __qk_app_slide'],
+    ['animation: linear 1s linear', 'animation: linear 1s __qk_app_linear'],
+    [
+      'animation: 1s steps(3, end) spin, 2s cubic-bezier(0, .2, .8, 1) slide',
+      'animation: 1s steps(3, end) __qk_app_spin, 2s cubic-bezier(0, .2, .8, 1) __qk_app_slide',
+    ],
+    ['animation: linear(0, .5, 1) 1s linear', 'animation: linear(0, .5, 1) 1s __qk_app_linear'],
+    ['animation: 1s infinite infinite', 'animation: 1s infinite __qk_app_infinite'],
+    ['animation: 1s 2 infinite', 'animation: 1s 2 __qk_app_infinite'],
+    ['animation: 1s reverse both paused spin', 'animation: 1s reverse both paused __qk_app_spin'],
+    ['animation: 1s reverse reverse', 'animation: 1s reverse __qk_app_reverse'],
+    [
+      'animation: 1s ease-in 2s 3 reverse both running zoom !important',
+      'animation: 1s ease-in 2s 3 reverse both running __qk_app_zoom !important',
+    ],
+    ['animation-name: "none", \'inherit\'', 'animation-name: "__qk_app_none", \'__qk_app_inherit\''],
+    ['animation: "linear" 1s linear', 'animation: "__qk_app_linear" 1s linear'],
+    ['animation-name: fade\\2d in', 'animation-name: __qk_app_fade\\2d in'],
+    ['animation-name: 淡入', 'animation-name: __qk_app_淡入'],
+    ['ANIMATION-NAME: Spin', 'ANIMATION-NAME: __qk_app_Spin'],
+    ['-webkit-animation: zoom 1s', '-webkit-animation: __qk_app_zoom 1s'],
+    [
+      'animation: /* timing */ linear 1s /* name */ linear',
+      'animation: /* timing */ linear 1s /* name */ __qk_app_linear',
+    ],
+    ['animation: var(--motion) 1s, slide 1s', 'animation: var(--motion) 1s, __qk_app_slide 1s'],
+    ['animation: zoom var(--duration)', 'animation: zoom var(--duration)'],
+    ['animation: zoom calc(var(--duration) * 2)', 'animation: zoom calc(var(--duration) * 2)'],
+    ['animation: auto 1s zoom', 'animation: auto 1s __qk_app_zoom'],
+    ['animation: 1s auto', 'animation: 1s __qk_app_auto'],
+  ])('rewrites %s without a definition', (source, expected) => {
+    expect(namespaceAnimations(`.box { ${source}; }`, 'app')).toBe(`.box { ${expected}; }`);
+  });
+
+  it.each(['none', 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'var(--name, spin)'])(
+    'preserves %s',
+    (value) => {
+      const css = `.box { animation: ${value}; animation-name: ${value}; }`;
+      expect(namespaceAnimations(css, 'app')).toBe(css);
+    },
+  );
+
+  it.each(['keyframes', '-webkit-keyframes', '-moz-keyframes', '-o-keyframes'])(
+    'namespaces @%s names including escaped strings',
+    (keyword) => {
+      const css = `@${keyword} "fade\\22 in" { to { opacity: 1; } } .a { animation-name: 'fade\\22 in'; }`;
+      expect(namespaceAnimations(css, 'app')).toBe(
+        `@${keyword} "__qk_app_fade\\22 in" { to { opacity: 1; } } .a { animation-name: '__qk_app_fade\\22 in'; }`,
+      );
+    },
+  );
+
+  it('does not rewrite selectors, comments, strings, functions or custom-property blocks', () => {
+    const css = `/* @keyframes spin {} animation: spin 1s; */
+      [data-label="animation: spin 1s"]:is(.animation) {
+        content: "@keyframes spin { animation: spin 1s; }";
+        --animation: spin 1s;
+        --theme: { animation: spin 1s; };
+        background: url("animation: spin 1s;{}.png");
+      }`;
+    expect(namespaceAnimations(css, 'app')).toBe(css);
+  });
+
+  it('is idempotent across both conversion entry points', async () => {
+    const opts = { appName: 'app', scopeRoot: '[data-name="app"]', fetch: globalThis.fetch };
+    const css = '@keyframes spin { to { opacity: 1 } } .a { animation: spin 1s }';
+    const once = await transpileStyleText(css, opts);
+    expect(await transpileStyleText(once, opts)).toBe(once);
+    const rule = transpileStyleRule('.a { animation-name: spin }', opts);
+    expect(transpileStyleRule(rule, opts)).toBe(rule);
+    expect(namespaceAnimations('.a { animation-name: \\5f _qk_app_spin }', 'app')).toBe(
+      '.a { animation-name: \\5f _qk_app_spin }',
+    );
+  });
+
+  it('does not mistake a scoped prefix for an entirely isolated stylesheet', async () => {
+    const opts = { appName: 'app', scopeRoot: '.app', fetch: globalThis.fetch };
+    const css = '@scope (.app) { .a { color: red } } .outside { color: red }';
+    expect(await transpileStyleText(css, opts)).toBe(`@scope (.app) {\n${css}\n}`);
+  });
+});

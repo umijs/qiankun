@@ -4,10 +4,10 @@
  * @since 2020-10-13
  */
 
-import { Deferred, QiankunError, transpileStyleRule } from '@qiankunjs/shared';
+import { Deferred, QiankunError, transpileStyleContent, transpileStyleRule } from '@qiankunjs/shared';
 import { nativeDocument, nativeGlobal, qiankunHeadTagName } from '../../consts';
 import { rebindTarget2Fn } from '../../core/utils';
-import type { Free, IsolationPluginContext } from '../types';
+import { type Free, type IsolationPluginContext } from '../types';
 import {
   getContainerBodyElement,
   getContainerHeadElement,
@@ -19,7 +19,7 @@ import {
   styleElementRefNodeNo,
   styleElementTargetSymbol,
 } from './common';
-import type { SandboxConfig } from './types';
+import { type SandboxConfig } from './types';
 
 type PluginCompartment = IsolationPluginContext['compartment'];
 type Unpatch = () => void;
@@ -58,6 +58,20 @@ interface CSSOMPatchState {
   patchedInsertRule: typeof CSSStyleSheet.prototype.insertRule;
 }
 
+interface StyleTextDescriptor extends PropertyDescriptor {
+  get: (this: HTMLStyleElement) => string;
+  set: (this: HTMLStyleElement, value: string | null) => void;
+}
+
+interface StyleTextPatchState {
+  refCount: number;
+  descriptors: Array<{
+    property: 'innerHTML' | 'textContent';
+    original: PropertyDescriptor | undefined;
+    patched: StyleTextDescriptor;
+  }>;
+}
+
 interface DynamicAppendSharedState {
   sandboxConfigs: WeakMap<object, SandboxConfig>;
   elementConfigs: WeakMap<HTMLElement, SandboxConfig>;
@@ -67,6 +81,7 @@ interface DynamicAppendSharedState {
   // state, which would make a newer copy skip installing it (or leave it behind on release).
   insertAdjacentElementPatch?: InsertAdjacentElementPatchState;
   cssomPatch?: CSSOMPatchState;
+  styleTextPatch?: StyleTextPatchState;
 }
 
 /**
@@ -528,6 +543,56 @@ function patchCSSOM(): Unpatch {
   };
 }
 
+function patchStyleText(): Unpatch {
+  let state = sharedState.styleTextPatch;
+  if (!state) {
+    const descriptors: StyleTextPatchState['descriptors'] = [];
+    for (const property of ['innerHTML', 'textContent'] as const) {
+      const original = Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, property);
+      let prototype: object | null = HTMLStyleElement.prototype;
+      let descriptor: PropertyDescriptor | undefined;
+      while (prototype && !descriptor) {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, property);
+        prototype = Reflect.getPrototypeOf(prototype);
+      }
+      const native = descriptor as StyleTextDescriptor;
+      const patched: StyleTextDescriptor = {
+        configurable: true,
+        enumerable: native.enumerable,
+        get: native.get,
+        set(this: HTMLStyleElement, value: string | null) {
+          // Static loader styles are transformed on detached hosts. Resolve the actual live
+          // node by its container here, rather than installing accessors on those temporary hosts.
+          const config = resolveStyleOwnerConfig(this);
+          if (config?.updateStyleText) {
+            config.updateStyleText(this, value === null ? '' : String(value));
+          } else {
+            native.set.call(this, value);
+          }
+        },
+      };
+      Object.defineProperty(HTMLStyleElement.prototype, property, patched);
+      descriptors.push({ property, original, patched });
+    }
+    state = { refCount: 0, descriptors };
+    sharedState.styleTextPatch = state;
+  }
+  state.refCount += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    state.refCount -= 1;
+    if (state.refCount > 0) return;
+    for (const { property, original, patched } of state.descriptors) {
+      if (Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, property)?.set !== patched.set) continue;
+      if (original) Object.defineProperty(HTMLStyleElement.prototype, property, original);
+      else Reflect.deleteProperty(HTMLStyleElement.prototype, property);
+    }
+    if (sharedState.styleTextPatch === state) delete sharedState.styleTextPatch;
+  };
+}
+
 export function patchStandardSandbox(context: IsolationPluginContext): Free {
   const { appName, compartment, getContainer, config } = context;
   const { nodeTransformer, fetch, styleIsolation } = config;
@@ -539,6 +604,11 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
       fetch,
       nodeTransformer,
       styleIsolation,
+      // The realm-wide setter can belong to another bundled qiankun copy. Keep the writer on
+      // the owner so it uses the same shared asset scope that this controller will dispose.
+      updateStyleText: styleIsolation
+        ? (style, cssText) => transpileStyleContent(style, cssText, { compartment, fetch, styleIsolation })
+        : undefined,
       dynamicStyleSheetElements: [],
       dynamicExternalSyncScriptDeferredList: [],
     };
@@ -551,6 +621,7 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
   const unpatchDOMPrototype = patchDOMPrototypeFns();
   const unpatchInsertAdjacentElement = patchInsertAdjacentElement();
   const unpatchCSSOM = styleIsolation ? patchCSSOM() : undefined;
+  const unpatchStyleText = styleIsolation ? patchStyleText() : undefined;
 
   let released = false;
   return function free() {
@@ -560,6 +631,7 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
       unpatchDocument();
 
       unpatchCSSOM?.();
+      unpatchStyleText?.();
       unpatchInsertAdjacentElement();
       unpatchDOMPrototype();
     }
@@ -600,6 +672,7 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
   config.nodeTransformer = disposedNodeTransformer;
   config.fetch = disposedFetch;
   config.styleIsolation = undefined;
+  config.updateStyleText = undefined;
 }
 
 async function attachRecordedStylesheets(

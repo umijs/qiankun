@@ -9,6 +9,227 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('runtime style isolation (@scope)', () => {
+  test('keyword, quoted and escaped names retain native animation semantics', async ({ page }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+    const names = await page.evaluate(() => {
+      const container = document.querySelector('[data-name="sub-classic"]')!;
+      const style = document.createElement('style');
+      style.textContent = String.raw`
+        @keyframes linear { to { opacity: .4 } }
+        @-webkit-keyframes "fade\22 in" { to { opacity: .5 } }
+        @keyframes fade-in { to { opacity: .6 } }
+        @keyframes auto { to { opacity: .7 } }
+        @keyframes infinite { to { opacity: .8 } }
+        h1 { animation: linear 10s linear paused both, "fade\22 in" 10s paused both, fade\2d in 10s paused both, calc(5s * 2) auto paused both, calc(2) 10s infinite paused both }
+      `;
+      container.querySelector('qiankun-head')!.appendChild(style);
+      return container
+        .querySelector('h1')!
+        .getAnimations()
+        .map((animation) => (animation as CSSAnimation).animationName)
+        .sort();
+    });
+    expect(names).toEqual([
+      '__qk_sub-classic_auto',
+      '__qk_sub-classic_fade"in',
+      '__qk_sub-classic_fade-in',
+      '__qk_sub-classic_infinite',
+      '__qk_sub-classic_linear',
+    ]);
+  });
+
+  test('two isolated apps keep same-name animations independent after text updates', async ({ page }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+    await loadApp(page, 'sub-classic-bodyless', { sandbox: { styleIsolation: true } });
+    const result = await page.evaluate(() => {
+      const cases = [
+        { name: 'sub-classic', selector: 'h1', opacity: '.3' },
+        { name: 'sub-classic-bodyless', selector: '[data-testid="bodyless-static-target"]', opacity: '.9' },
+      ];
+      return cases
+        .map(({ name, selector, opacity }) => {
+          const container = document.querySelector(`[data-name="${name}"]`)!;
+          const style = document.createElement('style');
+          container.querySelector('qiankun-head')!.appendChild(style);
+          style.textContent = `${selector} { animation: shared 10s paused both }`;
+          const effect = document.createElement('style');
+          effect.innerHTML = `@keyframes shared { from { opacity: ${opacity} } to { opacity: ${opacity} } }`;
+          container.querySelector('qiankun-head')!.appendChild(effect);
+          return { container, selector };
+        })
+        .map(({ container, selector }) => {
+          const target = container.querySelector(selector)!;
+          return {
+            name: getComputedStyle(target).animationName,
+            opacity: getComputedStyle(target).opacity,
+            count: target.getAnimations().length,
+          };
+        });
+    });
+    expect(result).toEqual([
+      { name: '__qk_sub-classic_shared', opacity: '0.3', count: 1 },
+      { name: '__qk_sub-classic-bodyless_shared', opacity: '0.9', count: 1 },
+    ]);
+  });
+
+  for (const carrier of ['style-style', 'style-link', 'link-style', 'link-link', 'cssom'] as const) {
+    for (const definitionFirst of [false, true]) {
+      test(`cross-sheet animations: ${carrier}, ${definitionFirst ? 'definition' : 'reference'} first`, async ({
+        page,
+      }) => {
+        await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+        const result = await page.evaluate(
+          async ({ carrier, definitionFirst }) => {
+            const container = document.querySelector('[data-name="sub-classic"]')!;
+            const head = container.querySelector('qiankun-head')!;
+            const hostStyle = document.createElement('style');
+            hostStyle.textContent =
+              '@keyframes shared { from { opacity: .2 } to { opacity: .2 } } #host-animation { animation: shared 10s paused both }';
+            document.head.appendChild(hostStyle);
+            const host = document.createElement('div');
+            host.id = 'host-animation';
+            document.body.appendChild(host);
+            const definition = '@keyframes shared { from { opacity: .8 } to { opacity: .8 } }';
+            const reference = '[data-testid="classic-title"] { animation: shared 10s paused both }';
+            const sheet = document.createElement('style');
+            if (carrier === 'cssom') head.appendChild(sheet);
+            const insert = async (css: string, kind: string) => {
+              if (carrier === 'cssom') {
+                sheet.sheet!.insertRule(css, sheet.sheet!.cssRules.length);
+              } else if (kind === 'link') {
+                const link = document.createElement('link');
+                link.rel = 'stylesheet';
+                const url = URL.createObjectURL(new Blob([css], { type: 'text/css' }));
+                link.href = url;
+                await new Promise<void>((resolve, reject) => {
+                  link.onload = () => resolve();
+                  link.onerror = () => reject(new Error('stylesheet failed'));
+                  head.appendChild(link);
+                });
+                URL.revokeObjectURL(url);
+              } else {
+                const style = document.createElement('style');
+                style.textContent = css;
+                head.appendChild(style);
+              }
+            };
+            const [definitionKind, referenceKind] = carrier.split('-');
+            if (definitionFirst) {
+              await insert(definition, definitionKind);
+              await insert(reference, referenceKind);
+            } else {
+              await insert(reference, referenceKind);
+              await insert(definition, definitionKind);
+            }
+            const child = container.querySelector('[data-testid="classic-title"]')!;
+            return {
+              hostAnimations: host.getAnimations().length,
+              childAnimations: child.getAnimations().length,
+              hostOpacity: getComputedStyle(host).opacity,
+              childOpacity: getComputedStyle(child).opacity,
+              hostName: getComputedStyle(host).animationName,
+              childName: getComputedStyle(child).animationName,
+            };
+          },
+          { carrier, definitionFirst },
+        );
+        expect(result).toEqual({
+          hostAnimations: 1,
+          childAnimations: 1,
+          hostOpacity: '0.2',
+          childOpacity: '0.8',
+          hostName: 'shared',
+          childName: '__qk_sub-classic_shared',
+        });
+      });
+    }
+  }
+
+  for (const property of ['innerHTML', 'textContent'] as const) {
+    test(`mounted style.${property} is isolated synchronously and replaces CSSOM edits`, async ({ page }) => {
+      await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+      const result = await page.evaluate((property) => {
+        const container = document.querySelector('[data-name="sub-classic"]')!;
+        const style = document.createElement('style');
+        container.querySelector('qiankun-head')!.appendChild(style);
+        const css = 'h1 { color: rgb(10, 20, 30) }';
+        style[property] = css;
+        const first = getComputedStyle(document.querySelector('#main-title')!).color;
+        style.sheet!.insertRule('h1 { color: rgb(60, 70, 80) }', style.sheet!.cssRules.length);
+        const cssomColor = getComputedStyle(container.querySelector('h1')!).color;
+        // rc-util compares against the source CSS, then assigns the same source again.
+        if (style.innerHTML !== css) style[property] = css;
+        return {
+          first,
+          after: getComputedStyle(document.querySelector('#main-title')!).color,
+          child: getComputedStyle(container.querySelector('h1')!).color,
+          cssomColor,
+          scopes: style.textContent!.match(/@scope/g)!.length,
+        };
+      }, property);
+      expect(result).toEqual({
+        first: BLUE,
+        after: BLUE,
+        child: 'rgb(10, 20, 30)',
+        cssomColor: 'rgb(60, 70, 80)',
+        scopes: 1,
+      });
+    });
+
+    test(`loader-created live styles also isolate subsequent ${property} writes`, async ({ page }) => {
+      await loadApp(page, 'sub-classic-bodyless', { sandbox: { styleIsolation: true } });
+      const result = await page.evaluate((property) => {
+        const style = document.querySelector<HTMLStyleElement>('[data-testid="bodyless-static-style"]')!;
+        style[property] =
+          'h1 { color: rgb(23, 45, 67) } [data-testid="bodyless-static-target"] { color: rgb(23, 45, 67) }';
+        return {
+          host: getComputedStyle(document.querySelector('#main-title')!).color,
+          child: getComputedStyle(document.querySelector('[data-testid="bodyless-static-target"]')!).color,
+        };
+      }, property);
+      expect(result).toEqual({ host: BLUE, child: 'rgb(23, 45, 67)' });
+    });
+  }
+
+  test('cssinjs reference/effect sheets survive same-hash reinjection and warm remount', async ({ page }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+    const update = () =>
+      page.evaluate(() => {
+        const head = document.querySelector('[data-name="sub-classic"] qiankun-head')!;
+        const updateCSS = (css: string, hash: string) => {
+          const existing = head.querySelector<HTMLStyleElement>(`style[data-css-hash="${hash}"]`);
+          if (existing) {
+            if (existing.innerHTML !== css) existing.innerHTML = css;
+            return;
+          }
+          const style = document.createElement('style');
+          style.dataset.cssHash = hash;
+          style.innerHTML = css;
+          head.appendChild(style);
+        };
+        updateCSS(
+          'h1 { --theme-color: rgb(42, 43, 44); color: var(--theme-color); animation: zoom 10s paused both }',
+          'component',
+        );
+        updateCSS('@keyframes zoom { from { opacity: .7 } to { opacity: .7 } }', '_effect-zoom');
+        const child = document.querySelector('[data-name="sub-classic"] h1')!;
+        return {
+          host: getComputedStyle(document.querySelector('#main-title')!).color,
+          child: getComputedStyle(child).color,
+          animations: child.getAnimations().length,
+          opacity: getComputedStyle(child).opacity,
+          sheets: head.querySelectorAll('style[data-css-hash]').length,
+        };
+      });
+    const expected = { host: BLUE, child: 'rgb(42, 43, 44)', animations: 1, opacity: '0.7', sheets: 2 };
+    expect(await update()).toEqual(expected);
+    expect(await update()).toEqual(expected);
+    await unmountApp(page, 'sub-classic');
+    await expect(page.locator('#main-title')).toHaveCSS('color', BLUE);
+    await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.remount('sub-classic'));
+    expect(await update()).toEqual(expected);
+  });
+
   test('without styleIsolation the sub app global css leaks into the main app (control)', async ({ page }) => {
     await expect(page.locator('#main-title')).toHaveCSS('color', BLUE);
 

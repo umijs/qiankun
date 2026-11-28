@@ -2,8 +2,8 @@
  * @author Kuitos
  * @since 2023-05-04
  */
-import type { BaseLoaderOpts, Deferred, NodeTransformer, StyleIsolationOpts } from '@qiankunjs/shared';
-import type { IsolationPluginContext } from '../types';
+import { type BaseLoaderOpts, type Deferred, type NodeTransformer, type StyleIsolationOpts } from '@qiankunjs/shared';
+import { type IsolationPluginContext } from '../types';
 
 export type SandboxConfig = {
   appName: string;
@@ -13,4 +13,5 @@ export type SandboxConfig = {
   documentView?: { proxy: Document; revoke: () => void };
   nodeTransformer: NodeTransformer;
   styleIsolation?: StyleIsolationOpts;
+  updateStyleText?: (style: HTMLStyleElement, cssText: string) => void;
 } & BaseLoaderOpts;

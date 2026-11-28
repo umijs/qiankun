@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import transpileStyle, { transpileStyleText, transpileStyleRule } from '../style';
-import type { StyleTranspilerOpts } from '../style';
+import { type StyleTranspilerOpts } from '../style';
 
 const defaultOpts: StyleTranspilerOpts = {
   appName: 'test-app',
@@ -438,7 +438,9 @@ describe('transpileStyle (default export)', () => {
     await vi.waitFor(() => {
       expect(style.textContent).toContain('.rel { color: green; }');
     });
-    expect(mockFetch).toHaveBeenCalledWith('https://sub.example/nested/imported.css');
+    expect(mockFetch).toHaveBeenCalledWith('https://sub.example/nested/imported.css', {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('prefers explicit opts.baseURL over baseURI when resolving @import URLs', async () => {
@@ -455,6 +457,8 @@ describe('transpileStyle (default export)', () => {
     await vi.waitFor(() => {
       expect(style.textContent).toContain('.explicit { color: blue; }');
     });
-    expect(mockFetch).toHaveBeenCalledWith('https://explicit.example/sub/imported.css');
+    expect(mockFetch).toHaveBeenCalledWith('https://explicit.example/sub/imported.css', {
+      signal: expect.any(AbortSignal),
+    });
   });
 });
