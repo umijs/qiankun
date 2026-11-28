@@ -60,10 +60,12 @@ After a release has been published (the "Version Packages" PR was merged and CI 
 
 5. **Show the user the proposed notes** and get approval.
 
-6. **Update the release** (does not re-tag or re-publish npm):
+6. **Update the release** (does not re-tag or re-publish npm; pass `--draft=false` when the user confirms publishing a draft release):
 
    ```bash
    gh release edit <tag> --notes-file <polished.md>
+   # Or, to publish a CI-created draft release at the same time (triggers release notifications):
+   gh release edit <tag> --notes-file <polished.md> --draft=false
    ```
 
 ## Do not

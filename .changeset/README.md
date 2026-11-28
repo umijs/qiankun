@@ -42,9 +42,10 @@ before resetting or migrating the release workflow.
 
 **B · Merge the release PR — fully automatic.** CI runs `changeset publish` to release every changed
 sub-package to npm, then `scripts/generate-release-notes.mjs` aggregates the published packages'
-`CHANGELOG.md` entries into one set of notes and `gh release create` posts a **single GitHub Release**.
+`CHANGELOG.md` entries into one set of notes and `gh release create --draft` saves a **draft GitHub Release**
+pinned to the published commit (so `release-notify.yml` does not fire before the notes are polished).
 
-The release job uses `ci:version` and `ci:publish` for both prerelease and stable releases. The GitHub
+The release job uses `ci:version` and `ci:publish` for both prerelease and stable releases. The draft GitHub
 Release is marked as a prerelease when the qiankun version contains `-` (for example, `3.0.0-rc.22`);
 otherwise it is explicitly marked as **Latest** with `--latest`. The notes generator removes dependency
 update entries and any change subsection left without a `- ` item, then omits packages with no remaining
