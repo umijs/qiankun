@@ -11,6 +11,18 @@ function createDeferred<T = void>() {
   return { promise, resolve, reject };
 }
 
+async function waitForProbe(probe: Promise<void>, imports: Promise<unknown>[]): Promise<void> {
+  // Capability checks or module loading can fail before the importer reaches the barrier.
+  // Observe every active import so an unreachable probe cannot leave the fixture pending.
+  await Promise.race([
+    probe,
+    ...imports.map(async (pendingImport) => {
+      await pendingImport;
+      throw new Error('Module import completed before reaching the expected probe');
+    }),
+  ]);
+}
+
 const nativeImport = (moduleUrl: string): Promise<Record<string, unknown>> =>
   import(/* @vite-ignore */ moduleUrl) as Promise<Record<string, unknown>>;
 
@@ -115,12 +127,12 @@ window.__ESM_RACE__ = {
     let pB: Promise<Record<string, unknown>> | undefined;
 
     try {
-      await sharedProbeEntered.promise;
+      await waitForProbe(sharedProbeEntered.promise, [pA]);
       pB = engine.import('./modules/concurrent-b.js').then((ns) => {
         bSettled = true;
         return ns;
       });
-      await branchBReachedProbe.promise;
+      await waitForProbe(branchBReachedProbe.promise, [pA, pB]);
 
       const bSettledDuringGate = bSettled;
       const aSettledDuringGate = aSettled;
@@ -187,7 +199,7 @@ window.__ESM_RACE__ = {
     });
 
     try {
-      await slowProbeEntered.promise;
+      await waitForProbe(slowProbeEntered.promise, [pSlow]);
       const nsFast = await engine.import('./modules/independent-fast.js');
       const slowInImportMapWhilePending = collectDomImportMapKeys().some(
         (key) => key.startsWith(engine.instanceKey) && key.endsWith('/modules/independent-colliding.js'),
