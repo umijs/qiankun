@@ -12,13 +12,18 @@ function createDeferred<T = void>() {
 }
 
 async function waitForProbe(probe: Promise<void>, imports: Promise<unknown>[]): Promise<void> {
+  let probeReached = false;
   // Capability checks or module loading can fail before the importer reaches the barrier.
   // Observe every active import so an unreachable probe cannot leave the fixture pending.
   await Promise.race([
-    probe,
+    probe.then(() => {
+      probeReached = true;
+    }),
     ...imports.map(async (pendingImport) => {
       await pendingImport;
-      throw new Error('Module import completed before reaching the expected probe');
+      if (!probeReached) {
+        throw new Error('Module import completed before reaching the expected probe');
+      }
     }),
   ]);
 }
