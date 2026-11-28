@@ -38,7 +38,7 @@
     "react-dom": "^19.2.7"
   },
   "peerDependencies": {
-    "qiankun": "^3.0.0-rc.15",
+    "qiankun": "^3.0.0",
     "react": ">=16.9.0",
     "react-dom": ">=16.9.0"
   },

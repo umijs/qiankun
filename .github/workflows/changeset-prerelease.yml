@@ -75,8 +75,10 @@ jobs:
           esac
 
           gh release create "${TAG}" \
+            --target "${GITHUB_SHA}" \
             --title "${TAG}" \
             --notes-file /tmp/release-notes.md \
+            --draft \
             "${RELEASE_FLAG}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -34,7 +34,7 @@
     "qiankun": "workspace:^"
   },
   "peerDependencies": {
-    "qiankun": "^3.0.0-rc.15"
+    "qiankun": "^3.0.0"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
