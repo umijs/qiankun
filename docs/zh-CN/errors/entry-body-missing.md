@@ -1,5 +1,7 @@
 # entry-body-missing：入口响应缺少正文流
 
+[English](/errors/entry-body-missing)
+
 ## 触发原因
 
 HTML Entry 响应的 `Response.body` 为 `null`，加载器无法取得用于流式解析的响应体。

@@ -103,7 +103,7 @@ configuration: {
 
 ### 模块钩子
 
-`modules`、`resolveHook` 和 `importHook`（`loadHook` 是它的别名）直接设置在 `sandbox` 对象上，用于配置该应用 Compartment 的模块加载行为——重定向、私有协议或预编译模块源。这些钩子仅作用于沙箱内的 ESM。示例参见[独立使用沙箱](/zh-CN/cookbook/standalone-sandbox)。
+`modules`、`resolveHook` 和 `importHook`（`loadHook` 是它的别名）直接设置在 `sandbox` 对象上，用于配置该应用 Compartment 的模块加载行为（如重定向、私有协议或预编译模块源）。这些钩子仅作用于沙箱内的 ESM。示例参见[用插件扩展沙箱](/zh-CN/cookbook/sandbox-plugins#自定义模块-hook)。
 
 ### fetch
 
@@ -175,8 +175,8 @@ v2 的对象形式沙箱配置、`start()` 全局配置和旧版样式隔离选�
 
 ## 相关内容
 
-- [loadMicroApp](/zh-CN/api/load-micro-app)——将 `AppConfiguration` 作为第二个参数。
-- [registerMicroApps](/zh-CN/api/register-micro-apps)——路由驱动应用通过 `configuration` 设置同一类型。
-- [start](/zh-CN/api/start)——框架启动；注意它只接收 `{ urlRerouteOnly }`。
-- [类型参考](/zh-CN/api/types)——完整的类型定义，包括 `RegistrableApp` 和 `LoadableApp`。
-- [样式隔离](/zh-CN/concepts/style-isolation)和 [JavaScript 隔离](/zh-CN/concepts/js-sandbox)——`styleIsolation` 与 `sandbox` 的工作原理和能力边界。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：将 `AppConfiguration` 作为第二个参数。
+- [registerMicroApps](/zh-CN/api/register-micro-apps)：路由驱动应用通过 `configuration` 设置同一类型。
+- [start](/zh-CN/api/start)：框架启动；注意它只接收 `{ urlRerouteOnly }`。
+- [类型参考](/zh-CN/api/types)：完整的类型定义，包括 `RegistrableApp` 和 `LoadableApp`。
+- [样式隔离](/zh-CN/concepts/style-isolation)和 [JavaScript 隔离](/zh-CN/concepts/js-sandbox)：`styleIsolation` 与 `sandbox` 的工作原理和能力边界。

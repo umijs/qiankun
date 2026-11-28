@@ -1,5 +1,7 @@
 # compartment-disposed：隔离实例已销毁
 
+[English](/errors/compartment-disposed)
+
 ## 触发原因
 
 代码继续操作已经 `dispose()` 的 Compartment 或 ESM 执行实例，或者销毁取消了尚未完成的任务。常见情况包括：

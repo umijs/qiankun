@@ -1,5 +1,7 @@
 # load-timeout-invalid: Invalid loading timeout
 
+[中文](/zh-CN/errors/load-timeout-invalid)
+
 ## Cause
 
 The `loadTimeout` in an app's configuration is not a finite non-negative number, for example a negative number, `NaN`, or `Infinity`.

@@ -29,10 +29,11 @@ import { type QiankunErrorCode } from 'qiankun';
 
 declare class QiankunError extends Error {
   readonly code: QiankunErrorCode;
+  readonly cause?: unknown;
 }
 ```
 
-对外承诺的只有两点：用 `instanceof QiankunError` 识别框架错误，以及只读的 `code` 属性。`QiankunError` 只由 qiankun 内部创建，构造函数不属于公开 API。`message` 末尾附有解决方案链接，链接统一指向中文页，各页提供英文入口。
+对外承诺包括：用 `instanceof QiankunError` 识别框架错误、只读的 `code` 属性、可选的底层 `cause` 属性，以及部分场景导出的专用子类（如 [`LoadAppTimeoutError`](/zh-CN/api/error-handling#load-timeout)）。`QiankunError` 只由 qiankun 内部创建，构造函数不属于公开 API。`message` 末尾附有解决方案链接，链接统一指向中文页，各页顶部提供英文入口。
 
 ## 错误码约定
 
@@ -40,14 +41,34 @@ declare class QiankunError extends Error {
 
 ## 错误码索引
 
+### 入口与生命周期
+
 - [lifecycle-missing：生命周期导出不完整](/zh-CN/errors/lifecycle-missing)
 - [entry-duplicate：`entry` 脚本重复](/zh-CN/errors/entry-duplicate)
 - [entry-script-failed：`entry` 脚本加载失败](/zh-CN/errors/entry-script-failed)
 - [entry-body-missing：入口响应缺少正文流](/zh-CN/errors/entry-body-missing)
+
+### 应用实例与加载超时
+
+- [app-already-mounted：微应用已挂载](/zh-CN/errors/app-already-mounted)
+- [app-not-mounted：微应用未挂载](/zh-CN/errors/app-not-mounted)
+- [app-unloaded：微应用已销毁](/zh-CN/errors/app-unloaded)
+- [app-teardown-failed：微应用清理失败](/zh-CN/errors/app-teardown-failed)
+- [load-timeout：微应用加载超时](/zh-CN/errors/load-timeout)
+- [load-timeout-invalid：加载超时配置无效](/zh-CN/errors/load-timeout-invalid)
+
+### 容器与沙箱
+
 - [container-required：缺少应用容器](/zh-CN/errors/container-required)
 - [container-head-missing：容器内缺少 head 节点](/zh-CN/errors/container-head-missing)
-- [module-hooks-conflict：模块加载钩子冲突](/zh-CN/errors/module-hooks-conflict)
+- [sandbox-mount-conflict：沙箱挂载状态冲突](/zh-CN/errors/sandbox-mount-conflict)
 - [compartment-disposed：隔离实例已销毁](/zh-CN/errors/compartment-disposed)
+
+### ESM 能力与模块系统
+
+- [esm-unsupported：ESM 沙箱所需能力不可用](/zh-CN/errors/esm-unsupported)
+- [esm-capability-check-failed：ESM 能力检测未完成](/zh-CN/errors/esm-capability-check-failed)
+- [module-hooks-conflict：模块加载钩子冲突](/zh-CN/errors/module-hooks-conflict)
 - [module-descriptor-invalid：模块描述符无效](/zh-CN/errors/module-descriptor-invalid)
 - [module-registration-sealed：文档模块注册已结束](/zh-CN/errors/module-registration-sealed)
 - [module-unresolved：模块说明符无法解析](/zh-CN/errors/module-unresolved)
@@ -56,12 +77,3 @@ declare class QiankunError extends Error {
 - [module-redirect-cycle：模块重定向循环](/zh-CN/errors/module-redirect-cycle)
 - [module-context-missing：模块加载上下文丢失](/zh-CN/errors/module-context-missing)
 - [module-rewrite-invalid：模块改写区间异常](/zh-CN/errors/module-rewrite-invalid)
-- [app-unloaded：微应用已销毁](/zh-CN/errors/app-unloaded)
-- [app-teardown-failed：微应用清理失败](/zh-CN/errors/app-teardown-failed)
-- [sandbox-mount-conflict：沙箱挂载状态冲突](/zh-CN/errors/sandbox-mount-conflict)
-- [app-not-mounted：微应用未挂载](/zh-CN/errors/app-not-mounted)
-- [app-already-mounted：微应用已挂载](/zh-CN/errors/app-already-mounted)
-- [load-timeout：微应用加载超时](/zh-CN/errors/load-timeout)
-- [load-timeout-invalid：加载超时配置无效](/zh-CN/errors/load-timeout-invalid)
-- [esm-unsupported：ESM 沙箱所需能力不可用](/zh-CN/errors/esm-unsupported)
-- [esm-capability-check-failed：ESM 能力检测未完成](/zh-CN/errors/esm-capability-check-failed)

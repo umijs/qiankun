@@ -311,7 +311,7 @@ if (!window.__POWERED_BY_QIANKUN__) {
 ```
 :::
 
-Vue follows the same structure: `createApp(...).mount(...)` in `mount`, `app.unmount()` in `unmount`. Export the same three lifecycle functions for both webpack and native ESM builds; their bundler integrations take care of exposing the entry in the form qiankun expects. See [Micro-app lifecycles and props](/concepts/lifecycle-and-props).
+Vue follows the same structure: `createApp(...).mount(...)` in `mount`, `app.unmount()` in `unmount`. Export the same three lifecycle functions for both webpack and native ESM builds; their bundler integrations take care of exposing the entry in the form qiankun expects. See [Micro-app lifecycle and props](/concepts/lifecycle-and-props).
 
 `mount` and `unmount` receive the current mount’s `props.container`; optional `update` receives the caller’s business props without an automatically injected container. Save any framework root or container reference needed for updates in `mount`, and release it in `unmount`.
 
@@ -386,7 +386,7 @@ With a timeout enabled, mounting waits for both entry lifecycles and the end of 
 
 ## Runtime and toolchain floor
 
-- **Development toolchain**: this repository requires Node `^22.15.0 || >=24.0.0` and `pnpm@11.13.1`. Integrating projects must also meet their own build tools’ requirements; this is not a browser runtime dependency on Node.
+- **Development toolchain**: the qiankun browser runtime does not depend on Node.js; integrating projects only need to meet the Node.js version required by their own build tools (Vite / Webpack) and `@qiankunjs/bundler-plugin`.
 - **Browsers**: follow [Browser support](/guide/browser-support), assessing the base runtime, native ESM, and style isolation separately. v3 does not support IE or automatically fall back to a snapshot sandbox.
 
 Before `start()`, gate on capability with the new v3 [`isRuntimeCompatible`](/api/is-runtime-compatible):

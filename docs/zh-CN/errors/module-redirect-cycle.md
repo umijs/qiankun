@@ -1,5 +1,7 @@
 # module-redirect-cycle：模块重定向循环
 
+[English](/errors/module-redirect-cycle)
+
 ## 触发原因
 
 模块描述符的重定向链中再次出现同一个规范化说明符，例如 `a -> b -> a`。

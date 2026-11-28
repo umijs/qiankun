@@ -1,5 +1,7 @@
 # app-unloaded: Micro app unloaded
 
+[中文](/zh-CN/errors/app-unloaded)
+
 ## Cause
 
 The micro app was disposed of with `unload()`, `unloadMicroApp()`, or `unloadApplication()`, or by qiankun after its `bootstrap` failed (the error's `cause` is then that `bootstrap` error), but code still uses the disposed instance:

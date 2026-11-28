@@ -6,12 +6,12 @@
 
 ## 内容
 
-- [运行时编排](/zh-CN/internals/runtime-orchestration)：公共加载 API 如何组织加载器、沙箱和生命周期。
-- [生命周期解析](/zh-CN/internals/lifecycle-resolution)：Classic 与 ESM 导出如何成为生命周期对象。
-- [HTML Entry 流式加载](/zh-CN/internals/streaming-html-entry)：响应流、DOM 提交、`<head>` 虚拟化和资源转换。
-- [JavaScript 沙箱](/zh-CN/internals/js-sandbox)：隔离膜、隔间、补丁模块（patcher）和多实例隔离。
-- [样式隔离](/zh-CN/internals/style-isolation)：CSS 转换、外链样式和运行时 CSSOM 处理。
-- [ESM 沙箱](/zh-CN/internals/esm-sandbox)：模块改写、运行时 `import map`、执行顺序和 Realm 清理。
+- [运行时编排原理](/zh-CN/internals/runtime-orchestration)：公共加载 API 如何组织加载器、沙箱和生命周期。
+- [生命周期解析原理](/zh-CN/internals/lifecycle-resolution)：Classic 与 ESM 导出如何成为生命周期对象。
+- [HTML Entry 流式加载原理](/zh-CN/internals/streaming-html-entry)：响应流、DOM 提交、`<head>` 虚拟化和资源转换。
+- [JavaScript 沙箱实现](/zh-CN/internals/js-sandbox)：隔离膜、隔间、补丁模块（patcher）和多实例隔离。
+- [样式隔离实现](/zh-CN/internals/style-isolation)：CSS 转换、外链样式和运行时 CSSOM 处理。
+- [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)：模块改写、运行时 `import map`、执行顺序和 Realm 清理。
 
 ## 稳定性
 

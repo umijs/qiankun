@@ -66,7 +66,7 @@ HTML Entry 机制不会绕过浏览器的安全策略。CSP、混合内容限制
 
 ## 继续阅读
 
-- [加载一个微应用实例](/zh-CN/concepts/architecture)——入口在运行模型中的位置。
-- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)——入口需要导出的内容。
-- [JavaScript 隔离](/zh-CN/concepts/js-sandbox)与[样式隔离](/zh-CN/concepts/style-isolation)——加载后的资源如何被约束。
-- [HTML Entry 流式加载原理](/zh-CN/internals/streaming-html-entry)——供维护者阅读的解析与执行细节。
+- [加载一个微应用实例](/zh-CN/concepts/architecture)：入口在运行模型中的位置。
+- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)：入口需要导出的内容。
+- [JavaScript 隔离](/zh-CN/concepts/js-sandbox)与[样式隔离](/zh-CN/concepts/style-isolation)：加载后的资源如何被约束。
+- [HTML Entry 流式加载原理](/zh-CN/internals/streaming-html-entry)：供维护者阅读的解析与执行细节。

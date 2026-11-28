@@ -72,7 +72,7 @@ HTML Entry 声明微应用所需的脚本和样式，并通过入口脚本导出
 
 ## 继续阅读
 
-- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)——句柄所对应的应用契约。
-- [HTML Entry](/zh-CN/concepts/html-entry-loading)——一个 URL 如何描述一个应用。
-- [JavaScript 隔离](/zh-CN/concepts/js-sandbox)与[样式隔离](/zh-CN/concepts/style-isolation)——隔离保证与边界。
-- [loadMicroApp](/zh-CN/api/load-micro-app)——配置、返回值和错误处理。
+- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)：句柄所对应的应用契约。
+- [HTML Entry](/zh-CN/concepts/html-entry-loading)：一个 URL 如何描述一个应用。
+- [JavaScript 隔离](/zh-CN/concepts/js-sandbox)与[样式隔离](/zh-CN/concepts/style-isolation)：隔离保证与边界。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：配置、返回值和错误处理。

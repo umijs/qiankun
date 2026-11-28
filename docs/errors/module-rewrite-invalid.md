@@ -1,5 +1,7 @@
 # module-rewrite-invalid: Invalid module rewrite spans
 
+[中文](/zh-CN/errors/module-rewrite-invalid)
+
 ## Cause
 
 During ESM source rewriting, two edit spans partially overlap without a valid containment relationship, or a plain text replacement span contains child edits. This violates an internal constraint of the rewriting engine.

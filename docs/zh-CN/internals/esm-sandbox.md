@@ -91,7 +91,7 @@ HTML 流处理阶段与模块求值阶段相互分离：
 
 引擎使用两类互不合并的 import map：
 
-- **微应用 import map**：解析 `<script type="importmap">`，建立 `bareSpecifier → 绝对 URL` 的内部映射，仅用于解析当前微应用的裸模块说明符。当前仅支持 `imports`；`scopes` 会被解析并输出警告，但在 v1 中不会生效。
+- **微应用 import map**：解析 `<script type="importmap">`，建立 `bareSpecifier → 绝对 URL` 的内部映射，仅用于解析当前微应用的裸模块说明符。当前仅支持 `imports`；`scopes` 会被解析并输出警告，但在当前版本中不会生效。
 - **运行时 import map**：将 `<instanceKey>/<absoluteUrl>` 映射到浏览器实际加载的 blob URL。
 
 浏览器的原生 import map 作用于整个文档，只能追加，且发生冲突时保留先注册的映射。因此，引擎通过实例键隔离不同实例：
@@ -103,7 +103,7 @@ instanceKey = `__qk_${appName}_${instanceId}_${++instanceSeq}__`;
 `instanceSeq` 是全局单调递增计数器，且不会复用。因此，已销毁实例使用的键不会与新实例冲突。引擎只向 import map 追加新映射；如果同一模块说明符对应不同目标，会输出 `console.error`，浏览器则继续使用首个映射。
 
 ::: info 长期运行页面中的 import map 条目
-原生 import map 条目无法从文档中删除。主应用反复加载和卸载微应用时，已失效的映射仍会保留，相关字符串会随页面生命周期持续增长。这是 v1 的已知限制。
+原生 import map 条目无法从文档中删除。主应用反复加载和卸载微应用时，已失效的映射仍会保留，相关字符串会随页面生命周期持续增长。这是当前版本的已知限制。
 :::
 
 ## Realm 桥接与重声明检测

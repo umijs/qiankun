@@ -14,46 +14,6 @@ npm install @qiankunjs/react@rc qiankun@rc
 
 主应用必须安装 `react` 和 `react-dom`，两者的版本均需满足 `>=16.9.0`。
 
-## 路由导航：MicroAppLink {#micro-app-link}
-
-`MicroAppLink` 用于 [`registerMicroApps`](/zh-CN/api/register-micro-apps) 路由模式下的主应用导航。主应用完成注册并调用 [`start`](/zh-CN/api/start) 后，点击链接即可通过 single-spa 的 `navigateToUrl` 切换 URL，由已注册的 `activeRule` 决定微应用的挂载与卸载。链接本身不加载微应用。
-
-```tsx
-import { MicroAppLink, type MicroAppLinkProps } from '@qiankunjs/react';
-import { useRef } from 'react';
-
-export default function Navigation() {
-  const linkRef = useRef<HTMLAnchorElement>(null);
-  const appLink: MicroAppLinkProps = {
-    to: '/app1',
-    className: 'nav-link',
-    activeClassName: 'is-active',
-  };
-
-  return (
-    <nav>
-      <MicroAppLink {...appLink} ref={linkRef}>应用一</MicroAppLink>
-      <MicroAppLink to="/app2/settings" replace>应用二设置</MicroAppLink>
-    </nav>
-  );
-}
-```
-
-| 属性 | 类型 | 说明 |
-| --- | --- | --- |
-| `to` | `string` | **必填。** 目标 URL，作为链接的 `href`。 |
-| `replace` | `boolean` | 是否替换当前历史记录。默认值为 `false`，导航时新增一条历史记录。 |
-| `className` | `string` | 链接的 CSS 类名。 |
-| `activeClassName` | `string` | 当前地址匹配目标地址前缀时追加的 CSS 类名。默认不追加。 |
-| `children` | `ReactNode` | 链接内容。 |
-| `ref` | `Ref<HTMLAnchorElement>` | 指向渲染出的 `<a>` 元素。 |
-
-`MicroAppLinkProps` 从包入口导出。除组件自身使用的属性外，`target`、`rel`、`download`、`aria-*`、`data-*`、事件处理函数等原生链接属性都会传递给 `<a>`；`href` 由 `to` 指定。
-
-组件先执行传入的 `onClick`，再判断是否接管导航。只有未被 `preventDefault()` 取消、未按下 Ctrl / Meta / Shift / Alt、目标为当前窗口（有效的 `target` 为空或为 `_self`，未设置时遵循页面的 `<base target>`）的同源 HTTP(S) 链接左键点击，才会阻止默认行为并在当前页面内导航。外链、下载链接、其他窗口目标及带修饰键的点击均保留浏览器行为。`replace` 为 `true` 时使用 `history.replaceState` 替换当前记录，并发送 `popstate` 通知路由更新。
-
-`activeClassName` 将目标 URL 解析后，以它的 `pathname + search + hash` 为前缀匹配当前地址的对应部分。例如，`to="/app1"` 会匹配 `/app1/settings`，也会匹配 `/app10`；`to="/"` 会匹配所有路径。查询参数和哈希若包含在 `to` 中，也参与前缀匹配。这是字符串前缀匹配，不解析路由参数；需要精确匹配时，可由主应用自行设置 `className` 和 `aria-current`。
-
 ## 基础用法
 
 `name` 和 `entry` 是仅有的两个必填 prop。`entry` 用于指定微应用 HTML Entry 的 URL。
@@ -106,7 +66,7 @@ export type Props = SharedProps & SharedSlots<React.ReactNode> & Record<string, 
 
 ## 向微应用传递 props {#passing-props-to-the-micro-app}
 
-所有未被组件过滤的 prop 都会传递给微应用的 `bootstrap`、`mount` 和 `update` 生命周期。
+所有未被组件过滤的 prop 都会传递给微应用的 `mount`、`unmount` 和可选的 `update` 生命周期；`bootstrap` 只接收稳定的初始化上下文。
 
 ```tsx
 <MicroApp
@@ -324,10 +284,50 @@ flowchart TD
 - 组件会深度比较传递给微应用的 props，并通过 `microApp.update` 更新实例。
 - 实例状态为 `MOUNTED` 时，组件会在卸载前设置内部标记，避免卸载开始后继续执行更新。
 
+## 路由导航：MicroAppLink {#micro-app-link}
+
+`MicroAppLink` 用于 [`registerMicroApps`](/zh-CN/api/register-micro-apps) 路由模式下的主应用导航。主应用完成注册并调用 [`start`](/zh-CN/api/start) 后，点击链接即可通过 single-spa 的 `navigateToUrl` 切换 URL，由已注册的 `activeRule` 决定微应用的挂载与卸载。链接本身不加载微应用。
+
+```tsx
+import { MicroAppLink, type MicroAppLinkProps } from '@qiankunjs/react';
+import { useRef } from 'react';
+
+export default function Navigation() {
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  const appLink: MicroAppLinkProps = {
+    to: '/app1',
+    className: 'nav-link',
+    activeClassName: 'is-active',
+  };
+
+  return (
+    <nav>
+      <MicroAppLink {...appLink} ref={linkRef}>应用一</MicroAppLink>
+      <MicroAppLink to="/app2/settings" replace>应用二设置</MicroAppLink>
+    </nav>
+  );
+}
+```
+
+| 属性 | 类型 | 说明 |
+| --- | --- | --- |
+| `to` | `string` | **必填。** 目标 URL，作为链接的 `href`。 |
+| `replace` | `boolean` | 是否替换当前历史记录。默认值为 `false`，导航时新增一条历史记录。 |
+| `className` | `string` | 链接的 CSS 类名。 |
+| `activeClassName` | `string` | 当前地址匹配目标地址前缀时追加的 CSS 类名。默认不追加。 |
+| `children` | `ReactNode` | 链接内容。 |
+| `ref` | `Ref<HTMLAnchorElement>` | 指向渲染出的 `<a>` 元素。 |
+
+`MicroAppLinkProps` 从包入口导出。除组件自身使用的属性外，`target`、`rel`、`download`、`aria-*`、`data-*`、事件处理函数等原生链接属性都会传递给 `<a>`；`href` 由 `to` 指定。
+
+组件先执行传入的 `onClick`，再判断是否接管导航。只有未被 `preventDefault()` 取消、未按下 Ctrl / Meta / Shift / Alt、目标为当前窗口（有效的 `target` 为空或为 `_self`，未设置时遵循页面的 `<base target>`）的同源 HTTP(S) 链接左键点击，才会阻止默认行为并在当前页面内导航。外链、下载链接、其他窗口目标及带修饰键的点击均保留浏览器行为。`replace` 为 `true` 时使用 `history.replaceState` 替换当前记录，并发送 `popstate` 通知路由更新。
+
+`activeClassName` 将目标 URL 解析后，以它的 `pathname + search + hash` 为前缀匹配当前地址的对应部分。例如，`to="/app1"` 会匹配 `/app1/settings`，也会匹配 `/app10`；`to="/"` 会匹配所有路径。查询参数和哈希若包含在 `to` 中，也参与前缀匹配。这是字符串前缀匹配，不解析路由参数；需要精确匹配时，可由主应用自行设置 `className` 和 `aria-current`。
+
 ## 相关内容
 
-- [loadMicroApp](/zh-CN/api/load-micro-app)——组件所封装的核心 API。
-- [AppConfiguration](/zh-CN/api/configuration)——`settings` 的类型定义。
-- [生命周期钩子（`LifeCycles`）](/zh-CN/api/lifecycles)——`lifeCycles` 的类型定义。
-- [Vue `<MicroApp>` 组件（@qiankunjs/vue）](/zh-CN/ecosystem/vue)——Vue 绑定通过独立的 `appProps` 对象传递微应用 props。
-- [运行多个微应用实例](/zh-CN/cookbook/run-multiple-instances)——同时挂载多个微应用。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：组件所封装的核心 API。
+- [AppConfiguration](/zh-CN/api/configuration)：`settings` 的类型定义。
+- [生命周期钩子（`LifeCycles`）](/zh-CN/api/lifecycles)：`lifeCycles` 的类型定义。
+- [Vue `<MicroApp>` 组件（@qiankunjs/vue）](/zh-CN/ecosystem/vue)：Vue 绑定通过独立的 `appProps` 对象传递微应用 props。
+- [运行多个微应用实例](/zh-CN/cookbook/run-multiple-instances)：同时挂载多个微应用。

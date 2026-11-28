@@ -206,8 +206,8 @@ await microApp.unmount();
 
 ## 相关内容
 
-- [HTML Entry](/zh-CN/concepts/html-entry-loading)——入口约定与 CORS 要求
-- [原生 ESM 支持](/zh-CN/concepts/esm-sandbox)——ESM 的运行行为与兼容性
-- [`@qiankunjs/bundler-plugin`](/zh-CN/ecosystem/bundler-plugin)——插件参考
-- [运行多个微应用实例](/zh-CN/cookbook/run-multiple-instances)——重新挂载与清理模式
-- [接入 Webpack 应用](/zh-CN/cookbook/prepare-a-webpack-app)——Classic 脚本构建方案
+- [HTML Entry](/zh-CN/concepts/html-entry-loading)：入口约定与 CORS 要求
+- [原生 ESM 支持](/zh-CN/concepts/esm-sandbox)：ESM 的运行行为与兼容性
+- [@qiankunjs/bundler-plugin](/zh-CN/ecosystem/bundler-plugin)：插件参考
+- [运行多个微应用实例](/zh-CN/cookbook/run-multiple-instances)：重新挂载与清理模式
+- [接入 Webpack 应用](/zh-CN/cookbook/prepare-a-webpack-app)：Classic 脚本构建方案

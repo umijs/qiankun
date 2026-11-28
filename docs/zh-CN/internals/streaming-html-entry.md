@@ -208,4 +208,4 @@ makeFetchCacheable(makeFetchRetryable(makeFetchThrowable(fetch)));
 - [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)：`type="module"` 入口的获取、改写和执行。
 - [样式隔离实现](/zh-CN/internals/style-isolation)：流式加载中 `<link>` 和 `<style>` 节点的转换。
 - [生命周期解析原理](/zh-CN/internals/lifecycle-resolution)：入口导出的解析规则。
-- [`@qiankunjs/bundler-plugin`](/zh-CN/ecosystem/bundler-plugin)：构建阶段的 `entry` 属性标记。
+- [@qiankunjs/bundler-plugin](/zh-CN/ecosystem/bundler-plugin)：构建阶段的 `entry` 属性标记。

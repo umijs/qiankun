@@ -28,7 +28,7 @@ if (isRuntimeCompatible()) {
 
 ## ESM 加载前检测
 
-qiankun 在独立的同源 `about:blank` iframe 中验证“注入第一张 import map 并执行模块，再追加第二张并执行模块”的行为，避免影响宿主文档的映射。检测仅使用本地 blob，不请求外部资源；检测结果在同一宿主文档中复用，Classic 脚本不触发检测。检测不改变 `isRuntimeCompatible()` 的同步语义。
+qiankun 在独立的同源 `about:blank` iframe 中验证「注入第一张 import map 并执行模块，再追加第二张并执行模块」的行为，避免影响宿主文档的映射。检测仅使用本地 blob，不请求外部资源；检测结果在同一宿主文档中复用，Classic 脚本不触发检测。检测不改变 `isRuntimeCompatible()` 的同步语义。
 
 通过 `mountPromise` 处理检测失败：
 
@@ -55,6 +55,6 @@ ESM 沙箱依赖动态注入多个 import map，Firefox 尚未默认启用该能
 
 ## 继续阅读
 
-- [原生 ESM 支持](/zh-CN/concepts/esm-sandbox)——ESM 微应用的完整约束与开发注意事项。
-- [样式隔离](/zh-CN/concepts/style-isolation)——`@scope` 的作用边界与限制。
-- [isRuntimeCompatible](/zh-CN/api/is-runtime-compatible)——运行时检测的 API 说明。
+- [原生 ESM 支持](/zh-CN/concepts/esm-sandbox)：ESM 微应用的完整约束与开发注意事项。
+- [样式隔离](/zh-CN/concepts/style-isolation)：`@scope` 的作用边界与限制。
+- [isRuntimeCompatible](/zh-CN/api/is-runtime-compatible)：运行时检测的 API 说明。

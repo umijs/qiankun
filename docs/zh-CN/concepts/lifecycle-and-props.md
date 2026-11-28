@@ -79,7 +79,16 @@ await microApp.mount();
 
 `props` 还可用于显式传递回调、共享服务和主应用状态。需要建立持续通信机制时，参见[应用间共享状态与通信](/zh-CN/cookbook/communicate-between-apps)。
 
-主应用生命周期钩子（`beforeLoad`、`beforeMount`、`afterMount`、`beforeUnmount`、`afterUnmount`）用于观察微应用的状态变化。主应用需要记录日志、展示加载状态或执行策略检查时，可以使用这些钩子，详见[生命周期钩子参考](/zh-CN/api/lifecycles)。渲染与清理逻辑仍应由微应用自身的生命周期负责。
+主应用生命周期钩子（`beforeLoad`、`beforeMount`、`afterMount`、`beforeUnmount`、`afterUnmount`）用于观察微应用的状态变化。主应用需要记录日志、展示加载状态或执行策略检查时，可以使用这些钩子，详见[生命周期钩子（`LifeCycles`）](/zh-CN/api/lifecycles)。渲染与清理逻辑仍应由微应用自身的生命周期负责。
+
+## 运行时标记
+
+微应用在 qiankun 中运行时，代理 `window` 上会注入两个只读约定标记：
+
+- `window.__POWERED_BY_QIANKUN__`：值为 `true`，用于区分微应用是由 qiankun 加载还是独立运行（独立运行时自行渲染，嵌入时交由 `mount` 渲染）。
+- `window.__INJECTED_PUBLIC_PATH_BY_QIANKUN__`：值为入口 URL 的源与目录，Webpack 微应用通常在入口顶部将其赋给 `__webpack_public_path__`，确保异步分块从微应用自身的源加载。
+
+类型定义见[类型参考](/zh-CN/api/types#window-扩展)。
 
 ## 挂载、卸载与重新挂载
 
@@ -107,7 +116,7 @@ await microApp.mount();
 
 ## 继续阅读
 
-- [loadMicroApp](/zh-CN/api/load-micro-app)——完整的句柄与 Promise 参考。
-- [加载一个微应用实例](/zh-CN/concepts/architecture)——微应用的整体运行模型。
-- [运行多个微应用实例](/zh-CN/cookbook/run-multiple-instances)——容器与实例模式。
-- [生命周期解析原理](/zh-CN/internals/lifecycle-resolution)——供维护者阅读的导出发现与钩子顺序。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：完整的句柄与 Promise 参考。
+- [加载一个微应用实例](/zh-CN/concepts/architecture)：微应用的整体运行模型。
+- [运行多个微应用实例](/zh-CN/cookbook/run-multiple-instances)：容器与实例模式。
+- [生命周期解析原理](/zh-CN/internals/lifecycle-resolution)：供维护者阅读的导出发现与钩子顺序。

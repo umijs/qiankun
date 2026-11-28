@@ -1,5 +1,7 @@
 # app-not-mounted: Micro app not mounted
 
+[中文](/zh-CN/errors/app-not-mounted)
+
 ## Cause
 
 A handle's `unmount()` was called, but when that unmount got its turn the app was not mounted, so there was nothing to unmount:

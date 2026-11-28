@@ -1,5 +1,7 @@
 # app-teardown-failed：微应用清理失败
 
+[English](/errors/app-teardown-failed)
+
 ## 触发原因
 
 销毁微应用的最后一步清理抛出了非 `Error` 类型的值，例如字符串。这一步包括沙箱自身的清理和自定义沙箱插件的 `dispose` 钩子。

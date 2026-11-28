@@ -81,6 +81,15 @@ Props are also the simplest explicit channel for callbacks, shared services, and
 
 Host lifecycle hooks (`beforeLoad`, `beforeMount`, `afterMount`, `beforeUnmount`, `afterUnmount`) are a separate API for observing transitions around the micro-app. Use the [Lifecycle hooks reference](/api/lifecycles) when the host needs logging, loading indicators, or policy checks; keep rendering and cleanup in the micro-app's own lifecycles.
 
+## Runtime flags
+
+When a micro-app runs inside qiankun, two runtime flags are set on its sandboxed `window`:
+
+- `window.__POWERED_BY_QIANKUN__`: `true` while managed by qiankun, used to skip standalone rendering and let `mount` render instead.
+- `window.__INJECTED_PUBLIC_PATH_BY_QIANKUN__`: the origin and directory of the entry URL, typically assigned to `__webpack_public_path__` at the top of a Webpack entry so lazy chunks resolve against the micro-app's own origin.
+
+See [Types reference](/api/types) for the `Window` augmentation.
+
 ## Mount, unmount, and remount
 
 - `bootstrap` runs once before the first mount after the micro-app code is loaded. Reusing an existing instance skips it; reloading after cache reclamation runs it again.

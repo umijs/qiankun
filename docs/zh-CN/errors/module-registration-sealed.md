@@ -1,5 +1,7 @@
 # module-registration-sealed：文档模块注册已结束
 
+[English](/errors/module-registration-sealed)
+
 ## 触发原因
 
 第一次调用 `importDocumentModules()` 后，文档模块集合即停止接受注册。此后继续调用 `registerDocumentModule()` 会抛出此错误。

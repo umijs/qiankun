@@ -1,5 +1,7 @@
 # module-specifier-reserved：使用了保留模块说明符
 
+[English](/errors/module-specifier-reserved)
+
 ## 触发原因
 
 应用的静态导入、动态导入，或 `resolveHook` 的返回值使用了以 `__qk_` 开头的模块说明符。此前缀保留给 qiankun 的内部模块。

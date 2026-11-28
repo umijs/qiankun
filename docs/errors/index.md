@@ -29,10 +29,11 @@ import { type QiankunErrorCode } from 'qiankun';
 
 declare class QiankunError extends Error {
   readonly code: QiankunErrorCode;
+  readonly cause?: unknown;
 }
 ```
 
-The public contract is limited to two things: identifying framework errors with `instanceof QiankunError`, and the read-only `code` property. Only qiankun creates `QiankunError` instances; the constructor is not public API. The `message` ends with a solution link. Links point to Chinese pages, each with an English counterpart.
+The public contract covers identifying framework errors with `instanceof QiankunError`, the read-only `code` property, the optional underlying `cause` property, and public subclasses exported for specific cases (such as [`LoadAppTimeoutError`](/api/error-handling#load-timeout)). Only qiankun creates `QiankunError` instances; the constructor is not public API. The `message` ends with a solution link pointing to the Chinese page, and each page links to its English counterpart at the top.
 
 ## Code conventions
 
@@ -40,14 +41,34 @@ Codes use lowercase words separated by hyphens and describe the cause and remedy
 
 ## Code index
 
+### Entry and lifecycles
+
 - [lifecycle-missing: Missing lifecycle exports](/errors/lifecycle-missing)
 - [entry-duplicate: Duplicate entry scripts](/errors/entry-duplicate)
 - [entry-script-failed: Entry script failed to load](/errors/entry-script-failed)
 - [entry-body-missing: Missing entry response body](/errors/entry-body-missing)
+
+### App instances and timeouts
+
+- [app-already-mounted: Micro app already mounted](/errors/app-already-mounted)
+- [app-not-mounted: Micro app not mounted](/errors/app-not-mounted)
+- [app-unloaded: Micro app unloaded](/errors/app-unloaded)
+- [app-teardown-failed: Micro app teardown failed](/errors/app-teardown-failed)
+- [load-timeout: Micro app loading timed out](/errors/load-timeout)
+- [load-timeout-invalid: Invalid loading timeout](/errors/load-timeout-invalid)
+
+### Containers and sandbox
+
 - [container-required: Missing app container](/errors/container-required)
 - [container-head-missing: Missing container head node](/errors/container-head-missing)
-- [module-hooks-conflict: Conflicting module hooks](/errors/module-hooks-conflict)
+- [sandbox-mount-conflict: Sandbox mount state conflict](/errors/sandbox-mount-conflict)
 - [compartment-disposed: Disposed isolation instance](/errors/compartment-disposed)
+
+### ESM capabilities and modules
+
+- [esm-unsupported: Required ESM sandbox capabilities are unavailable](/errors/esm-unsupported)
+- [esm-capability-check-failed: ESM capability check could not complete](/errors/esm-capability-check-failed)
+- [module-hooks-conflict: Conflicting module hooks](/errors/module-hooks-conflict)
 - [module-descriptor-invalid: Invalid module descriptor](/errors/module-descriptor-invalid)
 - [module-registration-sealed: Document module registration is closed](/errors/module-registration-sealed)
 - [module-unresolved: Unresolved module specifier](/errors/module-unresolved)
@@ -56,12 +77,3 @@ Codes use lowercase words separated by hyphens and describe the cause and remedy
 - [module-redirect-cycle: Module redirect cycle](/errors/module-redirect-cycle)
 - [module-context-missing: Missing module load context](/errors/module-context-missing)
 - [module-rewrite-invalid: Invalid module rewrite spans](/errors/module-rewrite-invalid)
-- [app-unloaded: Micro app unloaded](/errors/app-unloaded)
-- [app-teardown-failed: Micro app teardown failed](/errors/app-teardown-failed)
-- [sandbox-mount-conflict: Sandbox mount state conflict](/errors/sandbox-mount-conflict)
-- [app-not-mounted: Micro app not mounted](/errors/app-not-mounted)
-- [app-already-mounted: Micro app already mounted](/errors/app-already-mounted)
-- [load-timeout: Micro app loading timed out](/errors/load-timeout)
-- [load-timeout-invalid: Invalid loading timeout](/errors/load-timeout-invalid)
-- [esm-unsupported: Required ESM sandbox capabilities are unavailable](/errors/esm-unsupported)
-- [esm-capability-check-failed: ESM capability check could not complete](/errors/esm-capability-check-failed)

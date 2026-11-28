@@ -117,6 +117,6 @@ void microApp.mountPromise.catch((error: unknown) => {
 
 ## 相关内容
 
-- [处理微应用错误](/zh-CN/cookbook/handle-errors)——错误界面、诊断与重试建议。
-- [`loadMicroApp`](/zh-CN/api/load-micro-app)——实例 Promise 与清理。
-- [React `<MicroApp>` 组件（@qiankunjs/react）](/zh-CN/ecosystem/react) 和 [Vue `<MicroApp>` 组件（@qiankunjs/vue）](/zh-CN/ecosystem/vue)——组件错误边界。
+- [处理微应用错误](/zh-CN/cookbook/handle-errors)：错误界面、诊断与重试建议。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：实例 Promise 与清理。
+- [React `<MicroApp>` 组件（@qiankunjs/react）](/zh-CN/ecosystem/react) 和 [Vue `<MicroApp>` 组件（@qiankunjs/vue）](/zh-CN/ecosystem/vue)：组件错误边界。
