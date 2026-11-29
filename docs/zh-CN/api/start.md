@@ -43,6 +43,6 @@ start();
 
 ## 相关内容
 
-- [loadMicroApp](/zh-CN/api/load-micro-app)——推荐的按需实例加载方式。
-- [registerMicroApps](/zh-CN/api/register-micro-apps)——注册由 URL 驱动的应用。
-- [加载一个微应用实例](/zh-CN/concepts/architecture)——两种加载方式的选择。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：推荐的按需实例加载方式。
+- [registerMicroApps](/zh-CN/api/register-micro-apps)：注册由 URL 驱动的应用。
+- [加载一个微应用实例](/zh-CN/concepts/architecture)：两种加载方式的选择。

@@ -1,5 +1,7 @@
 # app-not-mounted：微应用未挂载
 
+[English](/errors/app-not-mounted)
+
 ## 触发原因
 
 调用句柄的 `unmount()` 时，轮到这次卸载执行时应用并没有处于挂载状态，因此没有东西可以卸载：

@@ -14,15 +14,15 @@ The host page fetches the micro-app HTML Entry, scripts, and styles. Every cross
 
 Find the first failing request in the Network panel and check its final URL, response status, and `Access-Control-Allow-Origin`. External CSS also needs CORS when style isolation is enabled.
 
-## Why do I get `more than one entry script`?
+## Why do I get `entry-duplicate` (duplicate entry scripts)?
 
-An HTML Entry may contain at most one external script with the `entry` attribute. Do not mark several chunks by hand; let the bundler plugin identify the real entry. See [HTML Entry and execution](/concepts/html-entry-loading).
+An HTML Entry may contain at most one external script with the `entry` attribute. Do not mark several chunks by hand; let the bundler plugin identify the real entry. See [HTML Entry and execution](/concepts/html-entry-loading) and [entry-duplicate: Duplicate entry scripts](/errors/entry-duplicate).
 
-## Why do I get `lifecycle functions not found`?
+## Why do I get `lifecycle-missing` (missing lifecycle exports)?
 
 The micro-app must expose `bootstrap`, `mount`, and `unmount`. Native ESM uses named exports or a default lifecycle object; a Classic build needs the correct bundler output configuration.
 
-Check the corresponding [Vite](/cookbook/prepare-a-vite-app) or [Webpack](/cookbook/prepare-a-webpack-app) guide first, then review the [lifecycle contract](/concepts/lifecycle-and-props).
+Check the corresponding [Vite](/cookbook/prepare-a-vite-app) or [Webpack](/cookbook/prepare-a-webpack-app) guide first, then review [Micro-app lifecycle and props](/concepts/lifecycle-and-props) and [lifecycle-missing: Missing lifecycle exports](/errors/lifecycle-missing).
 
 ## Does qiankun support Vite and native ESM?
 

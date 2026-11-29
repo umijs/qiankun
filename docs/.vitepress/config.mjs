@@ -137,7 +137,6 @@ const enSidebar = {
   '/internals/': [
     {
       text: 'Runtime internals',
-      collapsed: true,
       items: [
         { text: 'Overview', link: '/internals/' },
         { text: 'Runtime orchestration', link: '/internals/runtime-orchestration' },
@@ -289,7 +288,6 @@ const zhSidebar = {
   '/zh-CN/internals/': [
     {
       text: '运行时实现',
-      collapsed: true,
       items: [
         { text: '概览', link: '/zh-CN/internals/' },
         { text: '运行时编排', link: '/zh-CN/internals/runtime-orchestration' },

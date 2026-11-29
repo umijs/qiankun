@@ -1,5 +1,7 @@
 # app-already-mounted: Micro app already mounted
 
+[中文](/zh-CN/errors/app-already-mounted)
+
 ## Cause
 
 A handle's `mount()` was called, but when that mount got its turn the app was already mounted. Common cases:

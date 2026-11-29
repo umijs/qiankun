@@ -1,5 +1,7 @@
 # module-specifier-reserved: Reserved module specifier
 
+[中文](/zh-CN/errors/module-specifier-reserved)
+
 ## Cause
 
 An application static import, dynamic import, or `resolveHook` result uses a module specifier starting with `__qk_`. This prefix is reserved for qiankun's internal modules.

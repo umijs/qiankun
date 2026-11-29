@@ -1,5 +1,7 @@
 # entry-duplicate：`entry` 脚本重复
 
+[English](/errors/entry-duplicate)
+
 ## 触发原因
 
 同一 HTML Entry 中有多个标记为 `entry` 的外部脚本。加载器遇到第二个带有 `entry` 属性的外部脚本时，会抛出此错误。

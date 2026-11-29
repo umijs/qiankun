@@ -1,5 +1,7 @@
 # module-descriptor-invalid：模块描述符无效
 
+[English](/errors/module-descriptor-invalid)
+
 ## 触发原因
 
 `modules` 中的描述符，或 `importHook` / `loadHook` 的返回值，不符合模块描述符要求：

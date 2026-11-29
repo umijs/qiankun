@@ -1,5 +1,7 @@
 # module-hooks-conflict：模块加载钩子冲突
 
+[English](/errors/module-hooks-conflict)
+
 ## 触发原因
 
 同一配置同时提供了 `importHook` 和 `loadHook`，但两者不是同一个函数引用。

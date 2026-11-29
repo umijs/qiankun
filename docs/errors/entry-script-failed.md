@@ -1,5 +1,7 @@
 # entry-script-failed: Entry script failed to load
 
+[中文](/zh-CN/errors/entry-script-failed)
+
 ## Cause
 
 The classic script marked as the entry fired an `error` event, causing the loader to reject the entry loading promise. The message includes the HTML entry URL and the script URL.

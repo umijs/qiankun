@@ -146,7 +146,7 @@ const globalVariableWhiteList = ['System', '__cjsWrapper', /* + dev-only */];
 
 | 选项 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `sandbox` | `boolean` | `true` | 是否开启 JavaScript 沙箱。设为 `false` 后，应用直接使用主应用的真实全局作用域 |
+| `sandbox` | `boolean \| SandboxConfiguration` | `true` | 是否开启 JavaScript 沙箱。设为 `false` 后，应用直接使用主应用的真实全局作用域；传入对象可在保持隔离的同时配置沙箱 |
 
 ```ts
 import { loadMicroApp } from 'qiankun';

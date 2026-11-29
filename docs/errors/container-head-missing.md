@@ -1,5 +1,7 @@
 # container-head-missing: Missing container head node
 
+[中文](/zh-CN/errors/container-head-missing)
+
 ## Cause
 
 The sandbox accessed its proxied `document.head`, or attempted to restore head styles during remount, but the container lacked the `<qiankun-head>` node required by the container protocol.

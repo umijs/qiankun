@@ -1,5 +1,7 @@
 # module-resolve-invalid: Invalid module resolution result
 
+[中文](/zh-CN/errors/module-resolve-invalid)
+
 ## Cause
 
 `resolveHook` returned a value other than a non-empty string.

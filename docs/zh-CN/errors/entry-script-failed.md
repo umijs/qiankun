@@ -1,5 +1,7 @@
 # entry-script-failed：`entry` 脚本加载失败
 
+[English](/errors/entry-script-failed)
+
 ## 触发原因
 
 标记为 `entry` 的非 ESM 脚本触发了 `error` 事件，导致 HTML Entry 加载失败，对应的 Promise 进入 rejected 状态。错误信息会包含 HTML Entry 地址和脚本地址。

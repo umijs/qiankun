@@ -100,7 +100,7 @@ qiankun 会等待 `beforeLoad` 完成，再使用从入口解析出的生命周�
 
 ## 相关内容
 
-- [`loadMicroApp`](/zh-CN/api/load-micro-app)——按需加载和管理微应用实例。
-- [`registerMicroApps`](/zh-CN/api/register-micro-apps)——路由驱动激活。
-- [`AppConfiguration`](/zh-CN/api/configuration)——请求与沙箱配置。
-- [类型参考](/zh-CN/api/types)——`LoadableApp`、`MicroApp` 及相关类型。
+- [loadMicroApp](/zh-CN/api/load-micro-app)：按需加载和管理微应用实例。
+- [registerMicroApps](/zh-CN/api/register-micro-apps)：路由驱动激活。
+- [AppConfiguration](/zh-CN/api/configuration)：请求与沙箱配置。
+- [类型参考](/zh-CN/api/types)：`LoadableApp`、`MicroApp` 及相关类型。

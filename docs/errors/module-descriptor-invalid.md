@@ -1,5 +1,7 @@
 # module-descriptor-invalid: Invalid module descriptor
 
+[中文](/zh-CN/errors/module-descriptor-invalid)
+
 ## Cause
 
 A descriptor in `modules`, or a value returned by `importHook` / `loadHook`, does not satisfy the module descriptor contract:

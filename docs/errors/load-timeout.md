@@ -1,5 +1,7 @@
 # load-timeout: Micro app loading timed out
 
+[中文](/zh-CN/errors/load-timeout)
+
 ## Cause
 
 The micro app has a `loadTimeout`, and its loading phase did not finish within that limit.

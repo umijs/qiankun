@@ -80,4 +80,4 @@ qiankun 3 保留了 HTML Entry 和生命周期模型，同时重写运行时并�
 
 qiankun 3 运行时需要现代浏览器。使用 ESM 沙箱时，浏览器还必须支持动态注入 import map。确定浏览器兼容范围前，请先查看[浏览器支持](/zh-CN/guide/browser-support)。
 
-可通过[快速上手](/zh-CN/guide/getting-started)运行脚手架示例，或按照[手动教程](/zh-CN/tutorial/)从零搭建主应用和微应用。
+可通过[快速上手](/zh-CN/guide/getting-started)运行示例，或按照[手动教程](/zh-CN/tutorial/)从零搭建主应用和微应用。

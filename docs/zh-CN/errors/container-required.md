@@ -1,5 +1,7 @@
 # container-required：缺少应用容器
 
+[English](/errors/container-required)
+
 ## 触发原因
 
 启用样式隔离时未提供 `container` 配置，或者 DOM 隔离插件在执行及重建副作用时无法取得容器。

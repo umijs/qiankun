@@ -1,5 +1,7 @@
 # entry-duplicate: Duplicate entry scripts
 
+[中文](/zh-CN/errors/entry-duplicate)
+
 ## Cause
 
 A single HTML entry contains multiple external scripts that qiankun recognizes as entry scripts. The loader throws this error when it encounters the second external script with an `entry` attribute.

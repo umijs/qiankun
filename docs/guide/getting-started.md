@@ -90,7 +90,7 @@ The application description has three required fields:
 
 | Field | Purpose |
 | --- | --- |
-| `name` | Identifies this micro-app. |
+| `name` | Identifies this micro-app. Multiple instances in different containers can share the same name. |
 | `entry` | Points to its HTML entry; here, the server on port `7101`. |
 | `container` | The `HTMLElement` that receives the micro-app. |
 

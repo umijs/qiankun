@@ -103,7 +103,7 @@ Defaults to `[]`. Isolation plugins run after qiankun's built-in ones: `bootstra
 
 ### sandbox module hooks
 
-`modules`, `resolveHook`, and `importHook` (with `loadHook` as its alias) are set directly on the `sandbox` object and configure this app's Compartment module loading — redirects, private protocols, or precompiled module sources. They affect sandboxed ESM only. See [Use the sandbox standalone](/cookbook/standalone-sandbox) for worked examples.
+`modules`, `resolveHook`, and `importHook` (with `loadHook` as its alias) are set directly on the `sandbox` object and configure this app's Compartment module loading (redirects, private protocols, or precompiled module sources). They affect sandboxed ESM only. See [Extend the sandbox with plugins](/cookbook/sandbox-plugins) for worked examples.
 
 ### fetch
 

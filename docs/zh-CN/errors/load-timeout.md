@@ -1,5 +1,7 @@
 # load-timeout：微应用加载超时
 
+[English](/errors/load-timeout)
+
 ## 触发原因
 
 微应用配置了 `loadTimeout`，而加载阶段没有在时限内完成。
