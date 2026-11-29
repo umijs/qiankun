@@ -1,5 +1,60 @@
 # qiankun
 
+## 3.0.0
+
+### Minor Changes
+
+- feat(qiankun): unload micro app generations and release owned resources (#3204)
+- 1c5458c: feat(qiankun): container occupancy gate + sandbox pipeline-mark internalization (#3169)
+- feat(qiankun): abort loading when configured timeout expires (#3205)
+- 1c5458c: feat(sandbox): align Compartment module loading (#3159)
+- feat(ui-bindings): add MicroAppLink navigation components (#3195)
+- 1c5458c: feat(qiankun): expose compartment sandbox configuration and plugins (#3160)
+- 1c5458c: feat(sandbox): expose standalone sandbox controller (#3161)
+- feat: export the shared QiankunError from qiankun (#3198)
+- 1c5458c: feat: vendor single-spa 7.0 as @qiankunjs/single-spa (RFC #3168) (#3170)
+- feat: add typed exports for published packages (#3189)
+- feat(esm-sandbox): detect unsupported native ESM environments (#3216)
+- feat: add stable qiankun error codes and solution links (#3199)
+
+### Patch Changes
+
+- perf(esm-sandbox): isolate module source fetch cache (#3196)
+- fix: preserve teardown during updates and release asset ownership (#3215)
+- fix(qiankun): bound instance reuse and isolate bootstrap context (#3183)
+- refactor: narrow the public qiankun API surface (#3200)
+- fix(style-isolation): preserve CSS-in-JS animations and updates (#3229)
+- fix: strengthen browser behavior coverage and runtime isolation (#3224)
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies [5d7d92a]
+  - @qiankunjs/loader@1.0.0
+  - @qiankunjs/sandbox@1.0.0
+  - @qiankunjs/shared@1.0.0
+  - @qiankunjs/single-spa@1.0.0
+
 ## 3.0.0-rc.22
 
 ### Minor Changes

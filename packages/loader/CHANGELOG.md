@@ -1,5 +1,50 @@
 # @qiankunjs/loader
 
+## 1.0.0
+
+### Major Changes
+
+- 5d7d92a: Release 1.0.0 alongside qiankun 3.0.0
+
+### Minor Changes
+
+- feat(qiankun): unload micro app generations and release owned resources (#3204)
+- 1c5458c: feat(qiankun): container occupancy gate + sandbox pipeline-mark internalization (#3169)
+- 1c5458c: feat(sandbox): align Compartment module loading (#3159)
+- feat: add typed exports for published packages (#3189)
+- feat: add stable qiankun error codes and solution links (#3199)
+
+### Patch Changes
+
+- 1c5458c: refactor(sandbox): converge dynamic DOM attribution on the insertion point (#3165)
+- 1c5458c: fix(loader): stream HTML chunks incrementally with benchmark coverage (#3145)
+- fix: strengthen browser behavior coverage and runtime isolation (#3224)
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [5d7d92a]
+  - @qiankunjs/sandbox@1.0.0
+  - @qiankunjs/shared@1.0.0
+
 ## 0.1.0-rc.22
 
 ### Minor Changes
