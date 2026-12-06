@@ -254,10 +254,11 @@ npx skills add umijs/qiankun
 
 想先看运行效果可以直接打开在线示例 [examples.qiankunjs.com](https://examples.qiankunjs.com)。里面包含 React 和 Vue 两个主应用、多种技术栈的微应用以及独立沙箱演示，每个微应用里都可以直接测试全局变量、定时器和样式隔离。
 
-完整文档和 API 说明见 [www.qiankunjs.com](/zh-CN/)，试用过程中遇到问题欢迎到 GitHub 提 issue 👻。
+配合 3.0 发布，我们也启用了全新的 Logo 和独立域名官网 [www.qiankunjs.com](/zh-CN/)，重新整理了上手教程、实用指南、API 参考、错误码排查和运行时原理等全套文档。原官网 `qiankun.umijs.org` 已自动重定向至新站，2.x 文档归档在 [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)。试用过程中遇到问题欢迎到 GitHub 提 issue 👻。
 
 - GitHub：[https://github.com/umijs/qiankun](https://github.com/umijs/qiankun)
 - 文档：[https://www.qiankunjs.com/zh-CN/](https://www.qiankunjs.com/zh-CN/)
+- 2.x 归档文档：[https://v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)
 - 在线示例：[https://examples.qiankunjs.com](https://examples.qiankunjs.com)
 - 3.0 路线图：[https://github.com/umijs/qiankun/discussions/1378](https://github.com/umijs/qiankun/discussions/1378)
 
