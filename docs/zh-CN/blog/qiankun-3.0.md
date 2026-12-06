@@ -36,6 +36,8 @@ qiankun 3.0 之前加载 HTML Entry 也是串行的。加载器会先等完整 H
 
 3.0 重写了 `@qiankunjs/loader`，切到了客户端流式渲染方案。加载器在接收 HTML 响应流的同时增量解析，把内容流式写入微应用容器，并将 `<head>` 虚拟化为 `<qiankun-head>`，次屏切换微应用时也能和首屏一样边接收边渲染：
 
+![qiankun 2.x 串行加载与 3.0 客户端流式渲染对比](/blog/streaming-rendering-zh.gif)
+
 ```mermaid
 gantt
     title HTML Entry 加载时序对比（示意）

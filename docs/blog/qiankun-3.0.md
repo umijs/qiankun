@@ -36,6 +36,8 @@ Before 3.0, qiankun's HTML Entry loader was serial as well. It waited for the fu
 
 3.0 rewrites `@qiankunjs/loader` around client-side streaming rendering. As chunks arrive from the HTML response stream, the loader incrementally parses and writes them into the micro-app container while virtualizing `<head>` as `<qiankun-head>`. Subsequent micro-app switches stream just like first-load pages:
 
+![Comparison of qiankun 2.x serial loading vs 3.0 client-side streaming rendering](/blog/streaming-rendering-en.gif)
+
 ```mermaid
 gantt
     title HTML Entry Loading Timeline Comparison (Illustrative)
