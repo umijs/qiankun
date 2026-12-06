@@ -24,6 +24,7 @@ export type E2EWindow = Window & {
     loadWithOpenEntryStream(key: string, containerKey: string): Promise<string>;
     closeEntryStream(key: string): void;
     loadWithPrecompiledHook(key: string): Promise<string>;
+    loadWithDuplicateSharedCopy(name: string, key: string): Promise<string>;
     hookMetrics(key: string): { hookCalls: number; moduleFetches: number } | undefined;
     loadDetached(name: string, key?: string, containerKey?: string, props?: Record<string, unknown>): string;
     settle(key: string): Promise<string>;
@@ -108,6 +109,14 @@ export async function loadAppWithPrecompiledHook(page: Page, key: string): Promi
   return page.evaluate(
     (instanceKey) => (window as unknown as E2EWindow).__E2E__.loadWithPrecompiledHook(instanceKey),
     key,
+  );
+}
+
+export async function loadAppWithDuplicateSharedCopy(page: Page, name: string, key = name): Promise<string> {
+  return page.evaluate(
+    ([appName, instanceKey]) =>
+      (window as unknown as E2EWindow).__E2E__.loadWithDuplicateSharedCopy(appName, instanceKey),
+    [name, key] as const,
   );
 }
 

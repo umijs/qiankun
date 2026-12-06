@@ -1546,4 +1546,71 @@ export { history };`;
     expect(disposedLoad).not.toHaveBeenCalled();
     expect(disposedError).not.toHaveBeenCalled();
   });
+
+  it('isolates throwing onLoad/onError hooks without double-firing or aborting subsequent document modules', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const world = createWorld({
+        'https://a.host/entry.js': `export const mount = 1;`,
+        'https://a.host/second.js': `export const second = 2;`,
+        'https://a.host/third.js': `export const third = 3;`,
+      });
+
+      const entryLoad = vi.fn(() => {
+        throw new Error('entry onLoad threw');
+      });
+      const entryError = vi.fn();
+      const secondLoad = vi.fn(() => {
+        throw new SyntaxError('second onLoad threw syntax');
+      });
+      const secondError = vi.fn();
+      const thirdLoad = vi.fn();
+
+      world.engine.registerDocumentModule({
+        url: 'https://a.host/entry.js',
+        baseUrl: 'https://a.host/',
+        isEntry: true,
+        onLoad: entryLoad,
+        onError: entryError,
+      });
+      world.engine.registerDocumentModule({
+        url: 'https://a.host/second.js',
+        baseUrl: 'https://a.host/',
+        onLoad: secondLoad,
+        onError: secondError,
+      });
+      world.engine.registerDocumentModule({
+        url: 'https://a.host/third.js',
+        baseUrl: 'https://a.host/',
+        onLoad: thirdLoad,
+      });
+
+      const entryNs = (await world.engine.importDocumentModules()) as { code: string };
+      expect(entryNs.code).toContain('export const mount = 1;');
+      await vi.waitFor(() => expect(thirdLoad).toHaveBeenCalledTimes(1));
+
+      expect(entryLoad).toHaveBeenCalledTimes(1);
+      expect(entryError).not.toHaveBeenCalled();
+      expect(secondLoad).toHaveBeenCalledTimes(1);
+      expect(secondError).not.toHaveBeenCalled();
+
+      const dynLoad = vi.fn(() => {
+        throw new SyntaxError('dynamic onLoad syntax');
+      });
+      const dynError = vi.fn();
+      await expect(
+        world.engine.evaluateModuleScript({
+          url: 'https://a.host/third.js',
+          baseUrl: 'https://a.host/',
+          onLoad: dynLoad,
+          onError: dynError,
+        }),
+      ).rejects.toThrow('dynamic onLoad syntax');
+      expect(dynLoad).toHaveBeenCalledTimes(1);
+      expect(dynError).not.toHaveBeenCalled();
+      world.engine.dispose();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
 });

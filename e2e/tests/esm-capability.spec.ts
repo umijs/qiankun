@@ -85,10 +85,14 @@ for (const explicitEntry of [true, false]) {
 
 test('an enforced CSP blocking probe import maps returns a diagnostic check failure without natively loading module scripts', async ({
   page,
-  request,
 }) => {
-  const entryPath = '/entry.js';
-  await request.get(`${SUB_ESM_ORIGIN}/__e2e__/reset-request-count?path=${entryPath}`);
+  const entryUrl = `${SUB_ESM_ORIGIN}/entry.js`;
+  const entryRequests: Array<{ url: string; resourceType: string }> = [];
+  page.on('request', (req) => {
+    if (req.url().startsWith(entryUrl)) {
+      entryRequests.push({ url: req.url(), resourceType: req.resourceType() });
+    }
+  });
 
   await page.goto('/?csp-no-inline-script');
   await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.loadDetached('sub-esm'));
@@ -99,7 +103,6 @@ test('an enforced CSP blocking probe import maps returns a diagnostic check fail
   // Even though the neutralized `<script type="module" src=".../entry.js">` entered the live DOM
   // before the engine rejected, inert-document locking (`already started = true`) must prevent
   // every browser engine (Chromium, WebKit, Firefox) from natively fetching or executing it.
-  const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${entryPath}`);
-  expect(((await counter.json()) as { count: number }).count).toBe(0);
+  expect(entryRequests).toEqual([]);
   expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
 });

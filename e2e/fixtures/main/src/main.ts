@@ -1,4 +1,5 @@
 import { createSandbox, type SandboxController } from '@qiankunjs/sandbox';
+import { transpileAssets as transpileAssetsFromCjsCopy } from '@qiankunjs/shared-cjs-copy';
 import type { AppConfiguration, MicroApp } from 'qiankun';
 import { LoadAppTimeoutError, QiankunError, loadMicroApp, precompileModuleSource, unloadMicroApp } from 'qiankun';
 import { SUB_APP_ENTRIES } from '../../../ports';
@@ -255,6 +256,16 @@ const testAPI = {
     };
 
     return this.load('sub-esm', configuration, key);
+  },
+
+  async loadWithDuplicateSharedCopy(name: keyof typeof SUB_APP_ENTRIES, key: string): Promise<string> {
+    return this.load(
+      name,
+      {
+        nodeTransformer: (node, opts) => transpileAssetsFromCjsCopy(node, SUB_APP_ENTRIES[name], opts),
+      },
+      key,
+    );
   },
 
   hookMetrics(key: string): { hookCalls: number; moduleFetches: number } | undefined {

@@ -58,6 +58,12 @@ export async function mount(props) {
 
     const inline = document.createElement('script');
     inline.type = 'module';
+    inline.addEventListener('load', () => {
+      const el = document.createElement('p');
+      el.dataset.testid = 'esm-dynamic-inline-unexpected-load';
+      el.textContent = 'unexpected-load';
+      root.appendChild(el);
+    });
     inline.textContent = `
       window.__DYNAMIC_INLINE_ESM__ = 'sandbox-inline';
       const r = document.querySelector('#esm-root');
@@ -73,6 +79,17 @@ export async function mount(props) {
     inlineMeta.dataset.testid = 'esm-dynamic-inline-meta';
     inlineMeta.textContent = `text:${inline.textContent.length}:consumed:${inline.dataset.consumed}`;
     root.appendChild(inlineMeta);
+
+    const brokenInline = document.createElement('script');
+    brokenInline.type = 'module';
+    brokenInline.textContent = "import './modules/does-not-exist-inline.js';";
+    brokenInline.addEventListener('error', () => {
+      const p = document.createElement('p');
+      p.dataset.testid = 'esm-dynamic-inline-error';
+      p.textContent = 'inline-error-fired';
+      root.appendChild(p);
+    });
+    document.head.appendChild(brokenInline);
   });
   if (bootstrapContext) {
     const probe = document.createElement('p');

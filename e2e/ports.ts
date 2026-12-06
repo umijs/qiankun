@@ -25,6 +25,8 @@ export const SUB_APP_ENTRIES = {
   // inline script immediately after </head>, before MutationObserver can patch the virtual head
   'sub-classic-early-head': `http://localhost:${PORTS['sub-classic']}/early-head.html`,
   'sub-esm': `http://localhost:${PORTS['sub-esm']}`,
+  // uppercase <script type="MODULE"> verifying case-insensitive module handling in writable-dom + transpiler
+  'sub-esm-uppercase': `http://localhost:${PORTS['sub-esm']}/uppercase-type.html`,
   // same server, dedicated page whose HTML carries a <link rel="modulepreload">
   'sub-esm-preload': `http://localhost:${PORTS['sub-esm']}/preload.html`,
   // concurrent module graphs exercising probe-before-publish import-map isolation

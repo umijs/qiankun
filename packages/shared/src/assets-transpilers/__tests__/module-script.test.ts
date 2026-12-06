@@ -161,14 +161,26 @@ describe('module script routing', () => {
     const inline = document.createElement('script');
     inline.type = 'module';
     inline.textContent = 'export const dynamic = 1;';
+    const onInlineError = vi.fn();
+    inline.addEventListener('error', onInlineError);
 
     transpile(inline, compartment, { dynamicScript: true });
 
-    expect(compartment.evaluateModuleScript).toHaveBeenLastCalledWith({
-      code: 'export const dynamic = 1;',
-      baseUrl,
-      credentials: undefined,
-    });
+    expect(compartment.evaluateModuleScript).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        code: 'export const dynamic = 1;',
+        baseUrl,
+        credentials: undefined,
+        onError: expect.any(Function),
+      }),
+    );
+    const inlineCall = compartment.evaluateModuleScript.mock.calls.at(-1)?.[0];
+    expect(inlineCall?.onLoad).toBeUndefined();
+    inlineCall?.onError?.(new Error('missing dep'));
+    expect(onInlineError).toHaveBeenCalledTimes(1);
+    disposeCompartmentAssets(compartment);
+    inlineCall?.onError?.(new Error('late'));
+    expect(onInlineError).toHaveBeenCalledTimes(1);
     expect(inline.textContent).toBe('');
     expect(inline.dataset.consumed).toBe('true');
   });

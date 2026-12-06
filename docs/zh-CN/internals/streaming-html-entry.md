@@ -96,7 +96,7 @@ void htmlStream
 
 回调内部执行 `nodeTransformer(clone, transformerOpts)`。默认的 `defaultNodeTransformer` 将处理交给 `transpileAssets`，后者按标签类型分发：
 
-- `SCRIPT` → `transpileScript`：Classic 脚本经包装后指向绑定沙箱作用域的 blob URL；模块脚本标记为 `data-esm="true"`，再交给 [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)。
+- `SCRIPT` → `transpileScript`：Classic 脚本经包装后指向绑定沙箱作用域的 blob URL；模块脚本在原地完成中和（保留解析后的 `src` 并标记 `data-consumed="true"`），再交给 [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)。
 - `LINK` → `transpileLink`：启用[样式隔离](/zh-CN/concepts/style-isolation)时，改写外部样式表和预加载节点。
 - `STYLE` → `transpileStyle`：仅在 `sandbox.styleIsolation` 开启时转换，否则保持原样。
 
@@ -154,7 +154,7 @@ Webpack UMD 构建会在 `runtime` 或 `main` 构建产物对应的脚本上添�
 标记为 `entry` 的脚本根据自身类型进入相应流程：
 
 - **Classic**（`<script src="..." entry>`，UMD／全局构建）：qiankun 为脚本绑定 `onload` 和 `onerror`。加载完成后，从沙箱中解析入口导出。
-- **ESM**（`<script type="module" ... entry>`）：转译后添加 `data-esm="true"` 并移除 `src`，避免浏览器直接执行。加载器通过结构化的 Compartment 接口调用 `importDocumentModules()`，以其返回的模块命名空间解析入口，不直接依赖 `EsmSandboxEngine`。模块处理流程见 [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)。
+- **ESM**（`<script type="module" ... entry>`）：转译器将节点原地中和（保留解析后的 `src` 并标记 `data-consumed="true"`，通过内部消费记录识别），阻止浏览器直接执行。加载器通过结构化的 Compartment 接口调用 `importDocumentModules()`，以其返回的模块命名空间解析入口，不直接依赖 `EsmSandboxEngine`。模块处理流程见 [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)。
 
 模块脚本在流式解析期间注册，输入流结束后由 `compartment.importDocumentModules()` 驱动按文档顺序执行。`onDOMStreamSettled` 会等待模块求值及 Classic `defer` 脚本结束后才触发，因此它与入口生命周期 Promise 的完成时机不同：Classic 入口可以在 HTML 尾部仍在写入时先完成。
 

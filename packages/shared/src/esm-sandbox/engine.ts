@@ -358,14 +358,15 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       throw e;
     }
 
+    let namespace: ModuleNamespace;
     try {
-      const namespace = await this.executeModule(module);
+      namespace = await this.executeModule(module);
       this.assertAlive();
-      script.onLoad?.();
-      return namespace;
     } catch (e) {
       if (!this.disposed) {
         // Per HTML spec, module parse/instantiation errors fire 'error'; runtime throws / TLA rejections fire 'load'.
+        // Native import() merges link/parse/eval into one rejection, so SyntaxError is the closest available heuristic
+        // (runtime SyntaxError like JSON.parse() or failed native typed imports may deviate).
         if (e instanceof SyntaxError) {
           script.onError?.(e);
         } else {
@@ -374,6 +375,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       }
       throw e;
     }
+
+    script.onLoad?.();
+    return namespace;
   }
 
   importDocumentModules(): Promise<ModuleNamespace | undefined> {
@@ -915,6 +919,17 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return modulePromise;
   }
 
+  private invokeModuleHook(hookName: 'onLoad' | 'onError', taskUrl: string | undefined, fn: () => void): void {
+    try {
+      fn();
+    } catch (e) {
+      console.error(
+        `[qiankun] ESM module script ${taskUrl ?? '(inline)'} ${hookName} hook of app ${this.opts.appName} threw`,
+        e,
+      );
+    }
+  }
+
   private async executeModuleScripts(entryDeferred: Deferred<ModuleNamespace | undefined>): Promise<void> {
     const tasks = [...this.moduleScriptTasks];
     try {
@@ -924,7 +939,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     } catch (e) {
       if (!this.disposed) {
         for (const task of tasks) {
-          task.onError?.(e);
+          const { onError } = task;
+          if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
         }
       }
       throw e;
@@ -940,7 +956,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         this.assertAlive();
       } catch (e) {
         if (this.disposed) throw e;
-        task.onError?.(e);
+        const { onError } = task;
+        if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
         if (task === explicitEntry && !entryDeferred.isSettled()) {
           entryDeferred.reject(e);
         } else {
@@ -952,21 +969,21 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         continue;
       }
 
+      let namespace: ModuleNamespace;
       try {
-        const namespace = await this.executeModule(module);
+        namespace = await this.executeModule(module);
         this.assertAlive();
-        task.onLoad?.();
-        executed.push(namespace);
-        if (task === explicitEntry && !entryDeferred.isSettled()) {
-          entryDeferred.resolve(namespace);
-        }
       } catch (e) {
         if (this.disposed) throw e;
         // Per HTML spec, module parse/instantiation errors fire 'error'; runtime throws / TLA rejections fire 'load'.
+        // Native import() merges link/parse/eval into one rejection, so SyntaxError is the closest available heuristic
+        // (runtime SyntaxError like JSON.parse() or failed native typed imports may deviate).
         if (e instanceof SyntaxError) {
-          task.onError?.(e);
+          const { onError } = task;
+          if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
         } else {
-          task.onLoad?.();
+          const { onLoad } = task;
+          if (onLoad) this.invokeModuleHook('onLoad', task.url, onLoad);
         }
         if (task === explicitEntry && !entryDeferred.isSettled()) {
           entryDeferred.reject(e);
@@ -976,7 +993,15 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
             e,
           );
         }
+        continue;
       }
+
+      executed.push(namespace);
+      if (task === explicitEntry && !entryDeferred.isSettled()) {
+        entryDeferred.resolve(namespace);
+      }
+      const { onLoad } = task;
+      if (onLoad) this.invokeModuleHook('onLoad', task.url, onLoad);
     }
 
     if (!explicitEntry && !entryDeferred.isSettled()) {

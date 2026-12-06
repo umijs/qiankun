@@ -15,7 +15,19 @@ const consumedImportMapType = 'qiankun-importmap';
 // Unforgeable per-element record of module scripts taken over by qiankun:
 // avoids leaking `data-esm` / `data-src` attributes into the live DOM and prevents
 // spoofed `data-consumed="true"` attributes in raw HTML from bypassing sandboxing.
-const consumedModuleScripts = new WeakSet<HTMLScriptElement>();
+// Stored under Symbol.for on globalThis so independently bundled @qiankunjs/shared
+// copies in the same realm (e.g. ESM + CJS dual-package builds) share the same set.
+const consumedModuleScriptsSymbol = Symbol.for('qiankun.consumedModuleScripts');
+const getConsumedModuleScripts = (): WeakSet<HTMLScriptElement> => {
+  const registry = globalThis as Record<symbol, unknown>;
+  let set = registry[consumedModuleScriptsSymbol] as WeakSet<HTMLScriptElement> | undefined;
+  if (!set) {
+    set = new WeakSet<HTMLScriptElement>();
+    registry[consumedModuleScriptsSymbol] = set;
+  }
+  return set;
+};
+const consumedModuleScripts = getConsumedModuleScripts();
 const inertDocuments = new WeakMap<Document, Document>();
 
 export const isConsumedModuleScript = (script: HTMLScriptElement): boolean => consumedModuleScripts.has(script);
@@ -41,9 +53,10 @@ function neutralizeExternalModuleScript(script: HTMLScriptElement, entireUrl: st
   const { ownerDocument } = script;
   const inertDoc = getInertDocument(ownerDocument);
   script.setAttribute('src', entireUrl);
-  // Only connect into an inert document that genuinely has no browsing context (defaultView === null):
-  // real browsers set `already started = true` (Step 9) and return before fetching (Step 12), whereas
-  // DOM shims that attach a defaultView to createHTMLDocument() would attempt to load the script.
+  // Real browsers create a browsing-context-less Document (defaultView === null), where connecting
+  // the script sets `already started = true` (Step 9) and returns before fetching (Step 12).
+  // Guard against non-standard shims that attach a defaultView to createHTMLDocument() (note:
+  // happy-dom ignores `defaultView === null` and still attempts to load scripts).
   if (inertDoc.defaultView === null) {
     inertDoc.body.appendChild(script);
     ownerDocument.adoptNode(script);
@@ -138,6 +151,13 @@ export function transpileModuleScript(
           code,
           baseUrl: baseURI,
           credentials,
+          // Per HTML spec, inline module scripts never fire 'load', but do fire 'error' when
+          // parsing or fetching/linking static imports fails.
+          onError: () => {
+            if (!signal?.aborted) {
+              script.dispatchEvent(new Event('error'));
+            }
+          },
         })
         .catch((error: unknown) => {
           if (!signal?.aborted) {
@@ -184,4 +204,5 @@ export function consumeImportMapScript(
   return script;
 }
 
-export const isImportMapScriptType = (type: string): boolean => type === 'importmap' || type === consumedImportMapType;
+export const isImportMapScriptType = (type: string): boolean =>
+  type.toLowerCase() === 'importmap' || type === consumedImportMapType;

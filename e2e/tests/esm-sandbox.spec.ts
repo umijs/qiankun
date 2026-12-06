@@ -3,6 +3,7 @@ import { PORTS } from '../ports';
 import {
   FIREFOX_ESM_LIMITATION,
   loadApp,
+  loadAppWithDuplicateSharedCopy,
   loadAppWithPrecompiledHook,
   readHookMetrics,
   readMainRealmGlobal,
@@ -32,11 +33,14 @@ test.describe('esm sub app under sandbox', () => {
 
   test('preserves real src and data-consumed on external module scripts without triggering native fetches', async ({
     page,
-    request,
   }) => {
-    const entryPath = '/entry.js';
-    const entryUrl = `${SUB_ESM_ORIGIN}${entryPath}`;
-    await request.get(`${SUB_ESM_ORIGIN}/__e2e__/reset-request-count?path=${entryPath}`);
+    const entryUrl = `${SUB_ESM_ORIGIN}/entry.js`;
+    const entryRequests: Array<{ url: string; resourceType: string }> = [];
+    page.on('request', (req) => {
+      if (req.url().startsWith(entryUrl)) {
+        entryRequests.push({ url: req.url(), resourceType: req.resourceType() });
+      }
+    });
 
     const status = await loadApp(page, 'sub-esm');
     expect(status).toBe('MOUNTED');
@@ -69,6 +73,8 @@ test.describe('esm sub app under sandbox', () => {
       entryUrl,
     );
     expect(initiators).not.toContain('script');
+    expect(entryRequests).toHaveLength(1);
+    expect(entryRequests[0]?.resourceType).not.toBe('script');
 
     // Moving the element or mutating its src must stay permanently inert (`already started = true`).
     await entryScript.evaluate((node, url) => {
@@ -76,9 +82,10 @@ test.describe('esm sub app under sandbox', () => {
       document.body.appendChild(s);
       s.setAttribute('src', `${url}?retrigger=1`);
     }, entryUrl);
+    // Complete a same-origin round-trip so any erroneous async native script request would have been observed.
+    await page.evaluate((url) => fetch(url).then((r) => r.text()), `${SUB_ESM_ORIGIN}/modules/counter.js`);
 
-    const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${entryPath}`);
-    expect(((await counter.json()) as { count: number }).count).toBe(1);
+    expect(entryRequests).toHaveLength(1);
     expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
   });
 
@@ -102,11 +109,87 @@ test.describe('esm sub app under sandbox', () => {
     await expect(page.getByTestId('esm-dynamic-error')).toHaveText('error-fired');
     await expect(page.getByTestId('esm-dynamic-inline')).toHaveText('inline-ok');
     await expect(page.getByTestId('esm-dynamic-inline-meta')).toHaveText('text:0:consumed:true');
+    await expect(page.getByTestId('esm-dynamic-inline-error')).toHaveText('inline-error-fired');
+    await expect(page.getByTestId('esm-dynamic-inline-unexpected-load')).toHaveCount(0);
 
     const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${dynamicPath}`);
     expect(((await counter.json()) as { count: number }).count).toBe(1);
     expect(await readMainRealmGlobal(page, '__DYNAMIC_ESM_POLLUTION__')).toBeUndefined();
     expect(await readMainRealmGlobal(page, '__DYNAMIC_INLINE_ESM__')).toBeUndefined();
+  });
+
+  test('mounts an entry whose module script uses uppercase type="MODULE" without deadlocking the HTML stream', async ({
+    page,
+  }) => {
+    const entryUrl = `${SUB_ESM_ORIGIN}/entry.js`;
+    const entryRequests: Array<{ url: string; resourceType: string }> = [];
+    page.on('request', (req) => {
+      if (req.url().startsWith(entryUrl)) {
+        entryRequests.push({ url: req.url(), resourceType: req.resourceType() });
+      }
+    });
+
+    const status = await loadApp(page, 'sub-esm-uppercase', { loadTimeout: 5000 });
+    expect(status).toBe('MOUNTED');
+    await expect(page.getByTestId('esm-title')).toHaveText('esm mounted');
+
+    const container = page.locator('#container-sub-esm-uppercase');
+    await expect(
+      container.locator(`script[type="MODULE"][entry][src="${entryUrl}"][data-consumed="true"]`),
+    ).toHaveCount(1);
+    expect(entryRequests).toHaveLength(1);
+    expect(entryRequests[0]?.resourceType).not.toBe('script');
+    expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
+  });
+
+  test('recognizes consumed module scripts across duplicated @qiankunjs/shared copies', async ({ page }) => {
+    const status = await loadAppWithDuplicateSharedCopy(page, 'sub-esm', 'sub-esm-dup-shared');
+    expect(status).toBe('MOUNTED');
+    await expect(page.locator('#container-sub-esm-dup-shared').getByTestId('esm-title')).toHaveText('esm mounted');
+    expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
+  });
+
+  test('does not double-fire hooks or reject entry resolution when an onLoad hook throws', async ({ page }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyThrowingOnLoadHook(): Promise<{
+              entryResolved: boolean;
+              entryMountExportType: string;
+              entryLoadCalls: number;
+              entryErrorCalls: number;
+              secondLoadCalls: number;
+              secondErrorCalls: number;
+              thirdRan: boolean;
+              dynamicErrorLoadCalls: number;
+              dynamicErrorErrorCalls: number;
+              dynamicErrorThrew: string;
+              dynamicSyntaxLoadCalls: number;
+              dynamicSyntaxErrorCalls: number;
+              dynamicSyntaxThrew: string;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyThrowingOnLoadHook(),
+    );
+
+    expect(result).toEqual({
+      entryResolved: true,
+      entryMountExportType: 'function',
+      entryLoadCalls: 1,
+      entryErrorCalls: 0,
+      secondLoadCalls: 1,
+      secondErrorCalls: 0,
+      thirdRan: true,
+      dynamicErrorLoadCalls: 1,
+      dynamicErrorErrorCalls: 0,
+      dynamicErrorThrew: 'dynamic onLoad threw',
+      dynamicSyntaxLoadCalls: 1,
+      dynamicSyntaxErrorCalls: 0,
+      dynamicSyntaxThrew: 'dynamic onLoad threw syntax',
+    });
   });
 
   test('mounts when CSP allows blob scripts but omits unsafe-eval', async ({ page }) => {
