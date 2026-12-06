@@ -1,105 +1,196 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 500" role="img" aria-labelledby="title desc">
   <title id="title">qiankun runtime canvas</title>
-  <desc id="desc">A host application mounting several independently delivered micro-apps into isolated page regions.</desc>
+  <desc id="desc">A host application mounting independently delivered micro-apps inside isolated qiankun sandboxes via loadMicroApp.</desc>
   <defs>
-    <filter id="stage-shadow" x="-15%" y="-15%" width="130%" height="140%">
-      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#211b43" flood-opacity=".12" />
+    <filter id="stage-shadow" x="-12%" y="-12%" width="124%" height="132%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#211B43" flood-opacity="0.11" />
     </filter>
-    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-      <path d="M1 1l5 3-5 3" fill="none" stroke="#E6A02C" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+    <marker id="arrow-up" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+      <path d="M1.5 1.2 L6.5 4 L1.5 6.8" fill="none" stroke="#E6A02C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
     </marker>
+    <clipPath id="win-clip">
+      <rect x="24" y="24" width="632" height="452" rx="18" />
+    </clipPath>
   </defs>
   <style>
     text { font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    .mono { font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace; }
-    .shell { fill: #FCFCFF; }
-    .surface { fill: #FFFFFF; }
-    .surface-soft { fill: #F5F4FA; }
-    .line { stroke: #DEDBE9; }
-    .ink { fill: #211E32; }
-    .muted { fill: #706B80; }
+    .mono { font-family: "IBM Plex Mono", "SFMono-Regular", Menlo, Consolas, monospace; }
   </style>
 
-  <path d="M574 34a89 89 0 0 1 72 34" fill="none" stroke="#5848A8" stroke-linecap="round" stroke-width="10" opacity=".12" />
-  <path d="M598 18a119 119 0 0 1 66 30" fill="none" stroke="#5848A8" stroke-linecap="round" stroke-width="5" opacity=".24" />
-  <circle cx="646" cy="75" r="5" fill="#E6A02C" />
-
+  <!-- Main Browser Shell -->
   <g filter="url(#stage-shadow)">
-    <rect class="shell" x="28" y="48" width="624" height="390" rx="22" />
-    <rect x="28.5" y="48.5" width="623" height="389" rx="21.5" fill="none" class="line" />
+    <rect x="24" y="24" width="632" height="452" rx="18" fill="#FFFFFF" />
   </g>
 
-  <path d="M50 48h580a22 22 0 0 1 22 22v35H28V70a22 22 0 0 1 22-22z" class="surface-soft" />
-  <path d="M28 105h624" class="line" fill="none" />
-  <circle cx="58" cy="77" r="4" fill="#B7B1C9" />
-  <circle cx="74" cy="77" r="4" fill="#B7B1C9" opacity=".72" />
-  <circle cx="90" cy="77" r="4" fill="#B7B1C9" opacity=".44" />
-  <rect x="116" y="66" width="160" height="23" rx="6" class="surface" />
-  <rect x="116.5" y="66.5" width="159" height="22" rx="5.5" fill="none" class="line" />
-  <circle cx="132" cy="77.5" r="3" fill="#5848A8" />
-  <text x="143" y="81" class="mono muted" font-size="10.5">host / workspace</text>
-  <rect x="558" y="66" width="68" height="23" rx="11.5" fill="#E9E6F5" />
-  <circle cx="572" cy="77.5" r="3" fill="#5848A8" />
-  <text x="581" y="81" fill="#5848A8" font-size="10" font-weight="600">READY</text>
+  <g clip-path="url(#win-clip)">
+    <!-- Top Chrome Bar -->
+    <rect x="24" y="24" width="632" height="48" fill="#F6F5FB" />
+    <line x1="24" y1="72" x2="656" y2="72" stroke="#DDD9EB" stroke-width="1" />
+    <circle cx="48" cy="48" r="4" fill="#69657B" opacity="0.55" />
+    <circle cx="63" cy="48" r="4" fill="#69657B" opacity="0.38" />
+    <circle cx="78" cy="48" r="4" fill="#69657B" opacity="0.24" />
 
-  <path d="M28 105h82v333H50a22 22 0 0 1-22-22V105z" fill="#403583" />
-  <g transform="translate(49 128)">
-    <path d="M0 12a12 12 0 0 1 12-12h28a12 12 0 0 1 12 12v26a12 12 0 0 1-12 12H12A12 12 0 0 1 0 38z" fill="#FFFFFF" opacity=".12" />
-    <path d="M15 12h22M15 20h13M15 28h18" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-width="2" />
+    <!-- Address Bar -->
+    <rect x="104" y="36" width="176" height="24" rx="6" fill="#FFFFFF" stroke="#DDD9EB" stroke-width="1" />
+    <circle cx="118" cy="48" r="3" fill="#5848A8" />
+    <text x="129" y="51.5" class="mono" font-size="10.5" fill="#69657B">host / workspace</text>
+
+    <!-- Host Ready Pill -->
+    <rect x="540" y="36" width="96" height="24" rx="12" fill="#EFEBF9" />
+    <circle cx="554" cy="48" r="3" fill="#5848A8" />
+    <text x="564" y="51.5" font-size="9.5" font-weight="600" letter-spacing="0.4" fill="#493B91">HOST READY</text>
+
+    <!-- Left Sidebar (x: 24..92, exact horizontal center cx = 58) -->
+    <rect x="24" y="72" width="68" height="404" fill="#3E337E" />
+
+    <!-- Nav Item 1 (Active): centered at (58, 114), 44x44 -->
+    <rect x="36" y="92" width="44" height="44" rx="11" fill="rgba(255,255,255,0.16)" />
+    <g transform="translate(58 114)" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round">
+      <line x1="-8" y1="-6" x2="8" y2="-6" />
+      <line x1="-8" y1="0" x2="4" y2="0" />
+      <line x1="-8" y1="6" x2="7" y2="6" />
+    </g>
+
+    <!-- Nav Item 2: centered at (58, 166) -->
+    <g transform="translate(58 166)" fill="none" stroke="#C9C2E8" stroke-width="1.9" stroke-linecap="round" opacity="0.85">
+      <line x1="-6.5" y1="0" x2="6.5" y2="0" />
+      <line x1="0" y1="-6.5" x2="0" y2="6.5" />
+    </g>
+
+    <!-- Nav Item 3: centered at (58, 218) -->
+    <g transform="translate(58 218)" fill="none" stroke="#C9C2E8" stroke-width="1.8" stroke-linecap="round" opacity="0.85">
+      <rect x="-7" y="-7" width="5.5" height="5.5" rx="1.2" />
+      <rect x="1.5" y="-7" width="5.5" height="5.5" rx="1.2" />
+      <rect x="-7" y="1.5" width="5.5" height="5.5" rx="1.2" />
+      <rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.2" />
+    </g>
+
+    <!-- Nav Item 4: centered at (58, 270) -->
+    <g transform="translate(58 270)" fill="none" stroke="#C9C2E8" stroke-width="1.9" stroke-linecap="round" opacity="0.85">
+      <line x1="-5" y1="6" x2="-5" y2="-1" />
+      <line x1="0" y1="6" x2="0" y2="-6" />
+      <line x1="5" y1="6" x2="5" y2="-3" />
+    </g>
+
+    <!-- Sidebar Footer Label: exact cx = 58 -->
+    <text x="58" y="452" font-size="9" font-weight="600" letter-spacing="1.4" text-anchor="middle" fill="#D2CCE9">HOST</text>
+
+    <!-- Workspace Header -->
+    <text x="116" y="106" font-size="15" font-weight="600" fill="#1A182B">Customer workspace</text>
+    <text x="116" y="123" font-size="10.5" fill="#69657B">Host page composing isolated micro-apps inside qiankun sandboxes</text>
+
+    <!-- Left Primary Sandbox Container (x: 116..408, y: 142..366, cx = 262) -->
+    <rect x="116" y="142" width="292" height="224" rx="14" fill="#F7F5FD" />
+    <path d="M 130 142 H 394 A 14 14 0 0 1 408 156 V 172 H 116 V 156 A 14 14 0 0 1 130 142 Z" fill="#EFEBF9" />
+    <line x1="116" y1="172" x2="408" y2="172" stroke="#7B6CC4" stroke-width="0.8" opacity="0.4" />
+    <rect x="116" y="142" width="292" height="224" rx="14" fill="none" stroke="#7B6CC4" stroke-width="1.4" stroke-dasharray="5 4" />
+    <g transform="translate(133 157) scale(0.72)" fill="none">
+      <path d="M 9.4 0 A 9.4 9.4 0 1 0 0 9.4" stroke="#5848A8" stroke-width="1.75" stroke-linecap="butt" />
+      <path d="M 6.3 0 A 6.3 6.3 0 1 0 0 6.3" stroke="#5848A8" stroke-width="1.75" stroke-linecap="butt" />
+      <path d="M 3.2 0 A 3.2 3.2 0 1 0 0 3.2" stroke="#5848A8" stroke-width="1.75" stroke-linecap="butt" />
+      <path d="M 9.4 1.6 V 9.4 H 1.6" stroke="#E6A02C" stroke-width="1.75" stroke-linecap="butt" stroke-linejoin="miter" />
+      <path d="M 6.3 1.6 V 6.3 H 1.6" stroke="#E6A02C" stroke-width="1.75" stroke-linecap="butt" stroke-linejoin="miter" />
+      <path d="M 3.2 1.6 V 3.2 H 1.6" stroke="#E6A02C" stroke-width="1.75" stroke-linecap="butt" stroke-linejoin="miter" />
+    </g>
+    <text x="148" y="160.5" font-size="10" font-weight="600" fill="#493B91">qiankun sandbox</text>
+    <rect x="294" y="148" width="104" height="18" rx="9" fill="#FFFFFF" stroke="#7B6CC4" stroke-width="0.7" opacity="0.9" />
+    <text x="346" y="160" class="mono" font-size="8.5" text-anchor="middle" fill="#493B91">Proxy · @scope</text>
+
+    <!-- Inner Micro-App Surface: Orders -->
+    <rect x="128" y="182" width="268" height="172" rx="10" fill="#FFFFFF" stroke="#E3E0EE" stroke-width="1" />
+    <rect x="142" y="196" width="32" height="32" rx="8" fill="#EFEBF9" />
+    <g transform="translate(158 212)" fill="none" stroke="#5848A8" stroke-width="1.9" stroke-linecap="round">
+      <line x1="-7" y1="-3" x2="7" y2="-3" />
+      <line x1="-7" y1="3" x2="3" y2="3" />
+    </g>
+    <text x="184" y="209" font-size="13" font-weight="600" fill="#1A182B">Orders</text>
+    <text x="184" y="224" font-size="9.5" fill="#69657B">React · independent release</text>
+    <rect x="314" y="199" width="70" height="20" rx="10" fill="#FFF4DC" />
+    <circle cx="325" cy="209" r="3" fill="#E6A02C" />
+    <text x="333" y="212.5" font-size="8.5" font-weight="600" fill="#945D0E">MOUNTED</text>
+
+    <line x1="142" y1="240" x2="382" y2="240" stroke="#EAE7F2" stroke-width="1" />
+
+    <rect x="142" y="254" width="114" height="36" rx="7" fill="#F7F5FD" />
+    <rect x="152" y="264" width="44" height="6" rx="3" fill="#D7D2E8" />
+    <rect x="152" y="276" width="76" height="5" rx="2.5" fill="#ECEAF4" />
+
+    <rect x="266" y="254" width="116" height="36" rx="7" fill="#F7F5FD" />
+    <rect x="276" y="264" width="52" height="6" rx="3" fill="#D7D2E8" />
+    <rect x="276" y="276" width="82" height="5" rx="2.5" fill="#ECEAF4" />
+
+    <rect x="142" y="302" width="240" height="10" rx="5" fill="#ECEAF4" />
+    <text x="142" y="338" class="mono" font-size="8.5" fill="#69657B">container: #orders-slot</text>
+    <text x="382" y="338" class="mono" font-size="8.5" text-anchor="end" fill="#493B91">isolated DOM &amp; window</text>
+
+    <!-- Right Top Sandbox Container (x: 424..632, y: 142..246) -->
+    <rect x="424" y="142" width="208" height="104" rx="13" fill="#F7F5FD" />
+    <path d="M 437 142 H 619 A 13 13 0 0 1 632 155 V 167 H 424 V 155 A 13 13 0 0 1 437 142 Z" fill="#EFEBF9" />
+    <rect x="424" y="142" width="208" height="104" rx="13" fill="none" stroke="#7B6CC4" stroke-width="1.3" stroke-dasharray="5 4" />
+    <circle cx="436" cy="154.5" r="3" fill="#5848A8" />
+    <text x="445" y="158" font-size="9.5" font-weight="600" fill="#493B91">sandbox</text>
+    <text x="620" y="157.5" class="mono" font-size="8.5" text-anchor="end" fill="#69657B">Proxy · Vue</text>
+
+    <rect x="433" y="174" width="190" height="63" rx="9" fill="#FFFFFF" stroke="#E3E0EE" stroke-width="1" />
+    <rect x="444" y="185" width="28" height="28" rx="7" fill="#EFEBF9" />
+    <g transform="translate(458 199)" fill="none" stroke="#5848A8" stroke-width="1.7" stroke-linecap="round">
+      <circle cx="0" cy="0" r="6" />
+      <line x1="-3.5" y1="0" x2="3.5" y2="0" />
+      <line x1="0" y1="-3.5" x2="0" y2="3.5" />
+    </g>
+    <text x="482" y="197" font-size="12" font-weight="600" fill="#1A182B">Account</text>
+    <text x="482" y="211" font-size="9.5" fill="#69657B">Vue · style isolated</text>
+    <rect x="444" y="222" width="84" height="5" rx="2.5" fill="#ECEAF4" />
+
+    <!-- Right Bottom Sandbox Container (x: 424..632, y: 260..366, cx = 528) -->
+    <rect x="424" y="260" width="208" height="106" rx="13" fill="#F7F5FD" />
+    <path d="M 437 260 H 619 A 13 13 0 0 1 632 273 V 285 H 424 V 273 A 13 13 0 0 1 437 260 Z" fill="#EFEBF9" />
+    <rect x="424" y="260" width="208" height="106" rx="13" fill="none" stroke="#7B6CC4" stroke-width="1.3" stroke-dasharray="5 4" />
+    <circle cx="436" cy="272.5" r="3" fill="#E6A02C" />
+    <text x="445" y="276" font-size="9.5" font-weight="600" fill="#493B91">ESM sandbox</text>
+    <text x="620" y="275.5" class="mono" font-size="8.5" text-anchor="end" fill="#69657B">on demand</text>
+
+    <rect x="433" y="292" width="190" height="65" rx="9" fill="#FFFFFF" stroke="#E3E0EE" stroke-width="1" />
+    <text x="445" y="310" font-size="12" font-weight="600" fill="#1A182B">Insights</text>
+    <text x="611" y="309.5" class="mono" font-size="8.5" text-anchor="end" fill="#69657B">import map</text>
+    <g stroke="#5848A8" stroke-width="4.5" stroke-linecap="round" opacity="0.82">
+      <line x1="450" y1="344" x2="450" y2="334" />
+      <line x1="468" y1="344" x2="468" y2="326" />
+      <line x1="486" y1="344" x2="486" y2="332" />
+      <line x1="504" y1="344" x2="504" y2="322" />
+      <line x1="522" y1="344" x2="522" y2="329" />
+      <line x1="540" y1="344" x2="540" y2="324" />
+      <line x1="558" y1="344" x2="558" y2="331" />
+      <line x1="576" y1="344" x2="576" y2="325" />
+      <line x1="594" y1="344" x2="594" y2="335" />
+    </g>
+    <line x1="444" y1="349" x2="612" y2="349" stroke="#EAE7F2" stroke-width="1" />
+
+    <!-- Direct Connections: Runtime Bar -> Sandbox Containers -->
+    <circle cx="262" cy="366" r="3.5" fill="#E6A02C" />
+    <circle cx="528" cy="366" r="3.5" fill="#E6A02C" />
+    <line x1="262" y1="402" x2="262" y2="372" stroke="#E6A02C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arrow-up)" />
+    <line x1="528" y1="402" x2="528" y2="372" stroke="#E6A02C" stroke-width="1.8" stroke-dasharray="3 3" stroke-linecap="round" marker-end="url(#arrow-up)" />
+    <rect x="272" y="378" width="94" height="16" rx="8" fill="#FFF4DC" />
+    <text x="319" y="389" class="mono" font-size="8.5" font-weight="600" text-anchor="middle" fill="#945D0E">mount() → slot</text>
+    <rect x="538" y="378" width="90" height="16" rx="8" fill="#FFF4DC" />
+    <text x="583" y="389" class="mono" font-size="8.5" font-weight="600" text-anchor="middle" fill="#945D0E">lazy ESM load</text>
+
+    <!-- Bottom qiankun Runtime Bar (x: 116..632, y: 402..452) -->
+    <rect x="116" y="402" width="516" height="50" rx="12" fill="#1F1A3D" stroke="#312A5C" stroke-width="1" />
+    <g transform="translate(144 427) scale(1.15)" fill="none">
+      <path d="M 9.4 0 A 9.4 9.4 0 1 0 0 9.4" stroke="#A99CE0" stroke-width="1.75" stroke-linecap="butt" />
+      <path d="M 6.3 0 A 6.3 6.3 0 1 0 0 6.3" stroke="#A99CE0" stroke-width="1.75" stroke-linecap="butt" />
+      <path d="M 3.2 0 A 3.2 3.2 0 1 0 0 3.2" stroke="#A99CE0" stroke-width="1.75" stroke-linecap="butt" />
+      <path d="M 9.4 1.6 V 9.4 H 1.6" stroke="#E6A02C" stroke-width="1.75" stroke-linecap="butt" stroke-linejoin="miter" />
+      <path d="M 6.3 1.6 V 6.3 H 1.6" stroke="#E6A02C" stroke-width="1.75" stroke-linecap="butt" stroke-linejoin="miter" />
+      <path d="M 3.2 1.6 V 3.2 H 1.6" stroke="#E6A02C" stroke-width="1.75" stroke-linecap="butt" stroke-linejoin="miter" />
+    </g>
+    <text x="170" y="431" class="mono" font-size="11.5" fill="#F6F4FC">loadMicroApp({ entry, container })</text>
+    <rect x="520" y="416" width="98" height="22" rx="11" fill="rgba(169,156,224,0.14)" />
+    <text x="569" y="430.5" class="mono" font-size="9" text-anchor="middle" fill="#B6AED8">qiankun runtime</text>
   </g>
-  <g fill="none" stroke="#D5CFEE" stroke-linecap="round" stroke-width="2" opacity=".62">
-    <path d="M63 205h14M70 198v14" />
-    <rect x="62" y="239" width="16" height="13" rx="3" />
-    <path d="M62 292h16M62 299h11" />
-  </g>
-  <text x="69" y="412" fill="#D5CFEE" font-size="9" letter-spacing="1.2" text-anchor="middle">HOST</text>
 
-  <text x="140" y="134" class="ink" font-size="15" font-weight="600">Customer workspace</text>
-  <text x="140" y="151" class="muted" font-size="10.5">Composed by the host at runtime</text>
-
-  <rect x="140" y="168" width="302" height="188" rx="16" fill="none" stroke="#AAA2CB" stroke-dasharray="5 5" />
-  <rect x="154" y="157" width="86" height="22" rx="11" class="surface" />
-  <text x="197" y="171" fill="#5848A8" font-size="9.5" font-weight="600" letter-spacing="1" text-anchor="middle">MOUNT POINT</text>
-
-  <rect x="154" y="184" width="274" height="158" rx="12" class="surface" />
-  <rect x="154.5" y="184.5" width="273" height="157" rx="11.5" fill="none" class="line" />
-  <rect x="154" y="184" width="5" height="158" rx="2.5" fill="#5848A8" />
-  <rect x="174" y="204" width="34" height="34" rx="8" fill="#E9E6F5" />
-  <path d="M183 216h16M183 222h10" fill="none" stroke="#5848A8" stroke-linecap="round" stroke-width="2" />
-  <text x="220" y="217" class="ink" font-size="13" font-weight="600">Orders</text>
-  <text x="220" y="232" class="muted" font-size="10">React · independently released</text>
-  <rect x="337" y="204" width="81" height="22" rx="11" fill="#FFF3D9" />
-  <circle cx="350" cy="215" r="3" fill="#E6A02C" />
-  <text x="360" y="218.5" fill="#9C6410" font-size="9" font-weight="600">MOUNTED</text>
-  <path d="M174 255h234" class="line" fill="none" />
-  <rect x="174" y="273" width="46" height="8" rx="4" fill="#DDD9EB" />
-  <rect x="174" y="288" width="88" height="7" rx="3.5" fill="#ECEAF3" />
-  <rect x="277" y="271" width="131" height="28" rx="6" fill="#F3F1F8" />
-  <path d="M291 281h44M291 289h67" stroke="#B4AEC5" stroke-linecap="round" stroke-width="3" />
-  <rect x="174" y="314" width="234" height="8" rx="4" fill="#F1EFF6" />
-
-  <rect x="462" y="168" width="164" height="82" rx="13" class="surface" />
-  <rect x="462.5" y="168.5" width="163" height="81" rx="12.5" fill="none" class="line" />
-  <rect x="478" y="185" width="28" height="28" rx="7" fill="#E9E6F5" />
-  <circle cx="492" cy="199" r="6" fill="none" stroke="#5848A8" stroke-width="2" />
-  <path d="M488 199h8M492 195v8" stroke="#5848A8" stroke-linecap="round" stroke-width="1.5" />
-  <text x="517" y="197" class="ink" font-size="12" font-weight="600">Account</text>
-  <text x="517" y="213" class="muted" font-size="9.5">Vue · isolated</text>
-  <rect x="478" y="229" width="65" height="5" rx="2.5" fill="#E7E4EF" />
-
-  <rect x="462" y="265" width="164" height="91" rx="13" class="surface" />
-  <rect x="462.5" y="265.5" width="163" height="90" rx="12.5" fill="none" class="line" />
-  <text x="478" y="288" class="ink" font-size="12" font-weight="600">Insights</text>
-  <text x="478" y="303" class="muted" font-size="9.5">ESM · on demand</text>
-  <path d="M480 334v-13M495 334v-22M510 334v-15M525 334v-29M540 334v-20M555 334v-27M570 334v-17M585 334v-25M600 334v-11" stroke="#5848A8" stroke-linecap="round" stroke-width="5" opacity=".72" />
-  <path d="M478 340h130" class="line" fill="none" />
-
-  <g>
-    <rect x="140" y="378" width="342" height="44" rx="10" fill="#211B43" />
-    <circle cx="160" cy="400" r="4" fill="#E6A02C" />
-    <text x="174" y="404" fill="#F7F5FC" class="mono" font-size="11.5">loadMicroApp({ container })</text>
-    <text x="455" y="404" fill="#B8B1D3" class="mono" font-size="9" text-anchor="end">instance</text>
-  </g>
-  <path d="M482 400h35c14 0 20-8 20-20v-8" fill="none" stroke="#E6A02C" stroke-linecap="round" stroke-width="1.7" marker-end="url(#arrow)" />
-
+  <!-- Crisp outer border on top -->
+  <rect x="24.5" y="24.5" width="631" height="451" rx="17.5" fill="none" stroke="#DDD9EB" stroke-width="1" />
 </svg>

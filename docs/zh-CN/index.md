@@ -6,8 +6,9 @@ hero:
   text: 独立交付，按需组合
   tagline: 使用 loadMicroApp，可将不同团队、不同技术栈的前端应用挂载到页面中的指定区域；各应用均可独立开发和发布。
   image:
-    src: /hero-runtime.svg
-    alt: 主应用在运行时组合多个独立交付的微应用
+    light: /hero-runtime.svg
+    dark: /hero-runtime-dark.svg
+    alt: 主应用在运行时将多个独立交付的微应用挂载到隔离的 qiankun 沙箱中
   actions:
     - theme: brand
       text: 加载第一个微应用
