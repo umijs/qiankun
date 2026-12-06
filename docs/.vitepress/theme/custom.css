@@ -166,16 +166,6 @@
   aspect-ratio: 680 / 500;
   transform: none;
 }
-.VPHero .image-container::after {
-  position: absolute;
-  right: 7.9%;
-  bottom: 15.6%;
-  width: 8.25%;
-  aspect-ratio: 1;
-  background: url('/logo.png') center / contain no-repeat;
-  content: '';
-  pointer-events: none;
-}
 .VPHero .image-bg {
   display: none;
 }

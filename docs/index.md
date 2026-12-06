@@ -6,8 +6,9 @@ hero:
   text: Ship independently. Compose on demand.
   tagline: Use loadMicroApp to mount front-end apps from different teams and frameworks wherever your product needs them. Each app keeps its own development and release cadence.
   image:
-    src: /hero-runtime.svg
-    alt: A host application composing independently delivered micro-apps at runtime
+    light: /hero-runtime.svg
+    dark: /hero-runtime-dark.svg
+    alt: A host application mounting independently delivered micro-apps inside isolated qiankun sandboxes at runtime
   actions:
     - theme: brand
       text: Load your first micro-app
