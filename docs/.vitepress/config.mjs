@@ -19,6 +19,7 @@ const enNav = [
       { text: 'Roadmap', link: 'https://github.com/umijs/qiankun/discussions/1378' },
       { text: 'Community', link: 'https://github.com/umijs/qiankun/discussions' },
       { text: 'Contributing', link: 'https://github.com/umijs/qiankun/blob/master/.github/CONTRIBUTING.md' },
+      { text: 'v2 docs', link: 'https://v2.qiankun.umijs.org' },
     ],
   },
 ]
@@ -171,6 +172,7 @@ const zhNav = [
       { text: '路线图', link: 'https://github.com/umijs/qiankun/discussions/1378' },
       { text: '社区讨论', link: 'https://github.com/umijs/qiankun/discussions' },
       { text: '参与贡献', link: 'https://github.com/umijs/qiankun/blob/master/.github/CONTRIBUTING.md' },
+      { text: 'v2 文档', link: 'https://v2.qiankun.umijs.org' },
     ],
   },
 ]
@@ -353,9 +355,10 @@ export default withMermaid(
       [
         'script',
         {},
-        // First-visit language negotiation: only on the root landing page, once
-        // per browser (cookie), so deep links and explicit choices are untouched.
-        `if(location.pathname==='/'&&!document.cookie.includes('qk_lang=')&&/^zh\\b/i.test(navigator.language)){document.cookie='qk_lang=zh;path=/;max-age=31536000';location.replace('/zh-CN/')}`,
+        // Root-landing-page language negotiation: respect explicit user choice
+        // (persisted in qk_lang by theme/index.js on locale switch); otherwise
+        // follow browser primary language. Deep links are never redirected.
+        `(function(){if(location.pathname!=='/'&&location.pathname!=='/index.html')return;var m=document.cookie.match(/(?:^|;\\s*)qk_lang=(zh|en)(?:;|$)/);var p=m?m[1]:null;if(p==='en')return;if(p==='zh'||/^zh\\b/i.test(navigator.language||(navigator.languages&&navigator.languages[0])||'')){location.replace('/zh-CN/'+location.search+location.hash)}})()`,
       ],
     ],
 
