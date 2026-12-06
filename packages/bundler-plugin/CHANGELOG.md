@@ -1,5 +1,19 @@
 # @qiankunjs/webpack-plugin
 
+## 1.0.0
+
+### Major Changes
+
+- 5d7d92a: Release 1.0.0 alongside qiankun 3.0.0
+
+### Minor Changes
+
+- feat: add typed exports for published packages (#3189)
+
+### Patch Changes
+
+- 1c5458c: fix(bundler-plugin): serve format-matched declarations to Node16 consumers (#3154)
+
 ## 0.0.1-rc.2
 
 ### Patch Changes
