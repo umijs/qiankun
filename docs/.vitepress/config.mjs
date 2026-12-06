@@ -307,8 +307,13 @@ const zhSidebar = {
   '/zh-CN/faq/': [{ text: '支持', items: [{ text: '常见问题', link: '/zh-CN/faq/' }] }],
 }
 
+const rawBase = process.env.DOCS_BASE || '/'
+const base = `/${rawBase.replace(/^\/+|\/+$/g, '')}/`.replace(/^\/\/$/, '/')
+const noindex = process.env.DOCS_NOINDEX === '1'
+
 export default withMermaid(
   defineConfig({
+    base,
     title: 'qiankun',
     description: 'Load, compose, and isolate independently delivered micro-apps in one page.',
     lang: 'en-US',
@@ -336,7 +341,8 @@ export default withMermaid(
     },
 
     head: [
-      ['link', { rel: 'icon', href: '/logo.png' }],
+      ['link', { rel: 'icon', href: `${base}logo.png` }],
+      ...(noindex ? [['meta', { name: 'robots', content: 'noindex' }]] : []),
       ['meta', { name: 'theme-color', content: '#2f54eb' }],
       // fonts.googleapis.cn / fonts.gstatic.cn are Google Fonts' China-reachable
       // mirrors — the .com domains stall for the primary (mainland) audience.
@@ -358,7 +364,7 @@ export default withMermaid(
         // Root-landing-page language negotiation: respect explicit user choice
         // (persisted in qk_lang by theme/index.js on locale switch); otherwise
         // follow browser primary language. Deep links are never redirected.
-        `(function(){if(location.pathname!=='/'&&location.pathname!=='/index.html')return;var m=document.cookie.match(/(?:^|;\\s*)qk_lang=(zh|en)(?:;|$)/);var p=m?m[1]:null;if(p==='en')return;if(p==='zh'||/^zh\\b/i.test(navigator.language||(navigator.languages&&navigator.languages[0])||'')){location.replace('/zh-CN/'+location.search+location.hash)}})()`,
+        `(function(){if(location.pathname!==${JSON.stringify(base)}&&location.pathname!==${JSON.stringify(`${base}index.html`)})return;var m=document.cookie.match(/(?:^|;\\s*)qk_lang=(zh|en)(?:;|$)/);var p=m?m[1]:null;if(p==='en')return;if(p==='zh'||/^zh\\b/i.test(navigator.language||(navigator.languages&&navigator.languages[0])||'')){location.replace(${JSON.stringify(`${base}zh-CN/`)}+location.search+location.hash)}})()`,
       ],
     ],
 
@@ -413,7 +419,7 @@ export default withMermaid(
     },
 
     // Canonical docs domain; qiankun.umijs.org will 307 here.
-    sitemap: { hostname: 'https://www.qiankunjs.com' },
+    sitemap: noindex ? undefined : { hostname: 'https://www.qiankunjs.com' },
 
     locales: {
       root: {
