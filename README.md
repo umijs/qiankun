@@ -25,9 +25,9 @@
 
 # qiankun（乾坤）
 
-> [!WARNING]
+> [!NOTE]
 >
-> 🚧 qiankun 3.0 is currently under active development — check out the [Roadmap](https://github.com/umijs/qiankun/discussions/1378) for details. Looking for qiankun 2.x? Its documentation lives at [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org).
+> qiankun 3.0 is now released — read the [release announcement](https://www.qiankunjs.com/blog/qiankun-3.0) and [2.x migration guide](https://www.qiankunjs.com/cookbook/migrate-from-2x). Looking for qiankun 2.x? Its documentation lives at [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org).
 
 > In Chinese, `qian(乾)` means heaven and `kun(坤)` earth. `qiankun` is the universe.
 
@@ -164,7 +164,7 @@ Full documentation lives at **[www.qiankunjs.com](https://www.qiankunjs.com)** (
 
 ## 🎯 Roadmap
 
-qiankun 3.0 is under active development. The plan, and the discussion around it, is in the [3.0 Roadmap](https://github.com/umijs/qiankun/discussions/1378).
+qiankun 3.0 is now released (see the [release announcement](https://www.qiankunjs.com/blog/qiankun-3.0)). Ongoing plans and discussions live in the [3.0 Roadmap](https://github.com/umijs/qiankun/discussions/1378).
 
 ## 🤝 Contributing
 
