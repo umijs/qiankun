@@ -1,131 +1,92 @@
 {
-  "name": "qiankun",
-  "version": "2.10.16",
-  "description": "A completed implementation of Micro Frontends",
-  "keywords": [
-    "micro frontend",
-    "microfrontend",
-    "micro frontends",
-    "micro-frontend",
-    "micro-frontends",
-    "microservice"
-  ],
-  "homepage": "https://github.com/kuitos/qiankun#readme",
-  "bugs": {
-    "url": "https://github.com/kuitos/qiankun/issues"
+  "name": "qiankun-monorepo",
+  "private": true,
+  "engines": {
+    "node": "^22.15.0 || >=24.0.0"
+  },
+  "scripts": {
+    "start:example": "pnpm run build:packages && pnpm --parallel --filter './examples/*' run dev",
+    "bench": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run bench",
+    "benchmark:baseline": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run snapshot:baseline",
+    "benchmark:check": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run run:check",
+    "benchmark:ci-basic": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run ci-basic",
+    "benchmark:compare": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run compare",
+    "benchmark:compare:check": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run compare:check",
+    "benchmark:ecosystem": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run ecosystem",
+    "benchmark:ecosystem:check": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run ecosystem:check",
+    "benchmark:site-isolation": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run site-isolation",
+    "benchmark:rfc-performance": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run rfc-performance",
+    "benchmark:smoke": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run smoke",
+    "benchmark:ssr-streaming": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run ssr-streaming",
+    "benchmark:ssr-streaming:check": "pnpm run build:packages && pnpm --filter @qiankunjs/benchmark run ssr-streaming:check",
+    "build": "pnpm -r run build && pnpm run check:lodash-imports",
+    "build:packages": "pnpm --filter './packages/**' run build && pnpm run check:lodash-imports",
+    "build:examples-site": "pnpm run build:packages && node scripts/build-examples-site.mjs",
+    "check:lodash-imports": "node scripts/check-lodash-imports.mjs",
+    "ci:version": "changeset version && node scripts/sanitize-pre-state.mjs",
+    "eslint": "eslint packages/",
+    "prettier": "prettier --write .",
+    "prettier:check": "prettier -c .",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
+    "ci": "pnpm run build && pnpm run eslint && pnpm run prettier:check",
+    "ci:publish": "node scripts/publish-packages.mjs",
+    "test": "pnpm run test:release-scripts && pnpm -r run test",
+    "test:release-scripts": "node --test scripts/*.test.mjs",
+    "test:e2e": "pnpm run build && pnpm --filter @qiankunjs/e2e run test:e2e",
+    "prepare": "husky",
+    "clean": "rimraf --glob node_modules 'packages/*/node_modules' 'packages/ui-bindings/*/node_modules' 'examples/*/node_modules' e2e/node_modules benchmark/node_modules"
+  },
+  "devDependencies": {
+    "@braintree/sanitize-url": "^7.1.2",
+    "@changesets/cli": "^2.31.1",
+    "@commitlint/cli": "^21.2.1",
+    "@commitlint/config-conventional": "^21.2.0",
+    "@edge-runtime/vm": "^5.0.0",
+    "@eslint-react/eslint-plugin": "^5.17.1",
+    "@eslint/js": "^10.0.1",
+    "@optimize-lodash/rollup-plugin": "^6.0.0",
+    "@types/lodash": "^4.17.24",
+    "@types/node": "^22.20.1",
+    "@typescript/native": "npm:typescript@~7.0.2",
+    "cytoscape": "^3.33.1",
+    "cytoscape-cose-bilkent": "^4.1.0",
+    "dayjs": "^1.11.19",
+    "debug": "^4.4.3",
+    "eslint": "^10.7.0",
+    "eslint-config-prettier": "^10.1.8",
+    "globals": "^17.7.0",
+    "happy-dom": "^20.10.6",
+    "husky": "^9.1.7",
+    "jsdom": "^20.0.3",
+    "lint-staged": "^17.0.8",
+    "mermaid": "^11.16.0",
+    "prettier": "^3.9.5",
+    "rimraf": "^6.1.3",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.64.0",
+    "vite": "^8.1.5",
+    "vitepress": "^1.6.4",
+    "vitepress-plugin-mermaid": "^2.0.17",
+    "vitest": "^4.1.10"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kuitos/qiankun.git"
+    "url": "git+https://github.com/umijs/qiankun.git"
   },
   "license": "MIT",
-  "author": "Kuitos",
-  "sideEffects": false,
-  "main": "./lib/index.js",
-  "module": "./es/index.js",
-  "types": "./es/index.d.ts",
-  "files": [
-    "dist",
-    "es",
-    "lib"
-  ],
-  "scripts": {
-    "examples:install": "npm-run-all --serial build install:*",
-    "examples:start": "npm-run-all --parallel start:*",
-    "examples:start-multiple": "run-p start-main-multiple start:react15 start:vue",
-    "install:main": "cd examples/main && yarn",
-    "start:main": "cd examples/main && yarn start",
-    "start-main-multiple": "cd examples/main && yarn start:multiple",
-    "install:react16": "cd examples/react16 && yarn",
-    "start:react16": "cd examples/react16 && yarn start",
-    "install:react15": "cd examples/react15 && yarn",
-    "start:react15": "cd examples/react15 && yarn start",
-    "install:vue": "cd examples/vue && yarn",
-    "start:vue": "cd examples/vue && yarn start",
-    "install:angular9": "cd examples/angular9 && yarn",
-    "start:angular9": "cd examples/angular9 && yarn serve:qiankun",
-    "install:purehtml": "cd examples/purehtml && yarn",
-    "start:purehtml": "cd examples/purehtml && yarn start",
-    "install:vue3": "cd examples/vue3 && yarn",
-    "start:vue3": "cd examples/vue3 && yarn start",
-    "build": "father-build",
-    "release": "np --no-cleanup --yolo --no-publish",
-    "prepublishOnly": "yarn ci",
-    "lint": "yarn lint:js && yarn lint:prettier",
-    "lint:js": "eslint --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src",
-    "lint:fix": "yarn lint:js -- --fix",
-    "lint:prettier": "prettier -c ./src/**/*",
-    "prettier": "prettier --write ./src/**/*",
-    "docs:dev": "dumi dev",
-    "docs:build": "dumi build",
-    "ci": "yarn lint && yarn build && yarn test",
-    "test": "cross-env NODE_ENV=test jest"
+  "bugs": {
+    "url": "https://github.com/umijs/qiankun/issues"
   },
-  "husky": {
-    "hooks": {
-      "pre-commit": "lint-staged",
-      "pre-push": "yarn test"
-    }
-  },
+  "homepage": "https://github.com/umijs/qiankun#readme",
   "lint-staged": {
-    "**/*.{js,ts,json,css,md}": [
-      "prettier -w"
-    ],
-    "**/*.{js,ts}": [
-      "yarn lint:fix"
-    ]
+    "**/*.{js,jsx,ts,tsx,mjs,cjs,json,css,md,yml,yaml}": ["prettier --write --ignore-unknown"],
+    "packages/**/{src,types}/**/*.{ts,tsx}": ["eslint --cache --fix"],
+    "packages/**/*.d.ts": ["eslint --ext .ts"]
   },
-  "jest": {
-    "coveragePathIgnorePatterns": [
-      "/node_modules/",
-      "/__tests__/",
-      "/dist/"
-    ],
-    "moduleFileExtensions": [
-      "js",
-      "ts"
-    ],
-    "testMatch": [
-      "<rootDir>/src/**/__tests__/**/*.test.ts"
-    ],
-    "testPathIgnorePatterns": [
-      "/node_modules/",
-      "/fixtures/"
-    ],
-    "transform": {
-      "^.+\\.ts$": "<rootDir>/node_modules/ts-jest"
-    }
-  },
-  "resolutions": {
-    "@types/history": "^4.x",
-    "@types/minimatch": "3.0.5",
-    "@types/react": "^17.x"
-  },
-  "dependencies": {
-    "@babel/runtime": "^7.10.5",
-    "import-html-entry": "^1.15.1",
-    "lodash": "^4.17.11",
-    "single-spa": "^5.9.2"
-  },
-  "devDependencies": {
-    "@types/jest": "^25.1.4",
-    "@types/lodash": "^4.14.129",
-    "@types/vfile-message": "1.x",
-    "@umijs/fabric": "^2.0.7",
-    "babel-plugin-import": "^1.12.1",
-    "cross-env": "^7.0.2",
-    "dumi": "^1.1.0-beta.24",
-    "father-build": "^1.7.0",
-    "globals": "^13.17.0",
-    "husky": "^2.3.0",
-    "jest": "^25.2.2",
-    "levenary": "^1.1.1",
-    "lint-staged": "^10.5.4",
-    "np": "^5.0.3",
-    "npm-run-all": "^4.1.5",
-    "prettier": "^2.1.2",
-    "rimraf": "^3.0.0",
-    "ts-jest": "^25.2.1",
-    "typescript": "^4.8.2"
+  "packageManager": "pnpm@11.13.1+sha512.b2fc7683b8a6525414e7d13e1ba28caaddde96bf66ec540bfaeb7e702b81f3e0be4d1f295edf7f9fe0396740a8dce4509c582ddf79891f4543fea32d37645f25",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
   }
 }

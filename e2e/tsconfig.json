@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowJs": true,
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "paths": {
+      "@qiankunjs/sandbox": ["../packages/sandbox/dist/esm/index.d.ts"],
+      "@qiankunjs/shared": ["../packages/shared/dist/esm/index.d.ts"],
+      "@qiankunjs/shared-cjs-copy": ["../packages/shared/dist/cjs/index.d.ts"],
+      "@qiankunjs/react": ["../packages/ui-bindings/react/dist/esm/index.d.ts"],
+      "@qiankunjs/vue": ["../packages/ui-bindings/vue/dist/esm/index.d.ts"],
+      "@writable-dom-under-test": ["../packages/loader/src/writable-dom/index.ts"],
+      "react": ["../packages/ui-bindings/react/node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["../packages/ui-bindings/react/node_modules/@types/react/jsx-runtime.d.ts"],
+      "react-dom/client": ["../packages/ui-bindings/react/node_modules/@types/react-dom/client.d.ts"],
+      "vue": ["../packages/ui-bindings/vue/node_modules/vue/dist/vue.d.ts"]
+    }
+  },
+  "include": ["tests", "fixtures/main/src", "playwright.config.ts", "ports.ts"]
+}

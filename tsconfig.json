@@ -2,12 +2,9 @@
   "compilerOptions": {
     "target": "esnext",
     "module": "esnext",
-    "lib": ["es2018", "dom"],
+    "lib": ["es2018", "es2021.weakref", "dom"],
     "declaration": true,
-    "outDir": "./esm",
-    "rootDir": "./",
     "importHelpers": false,
-    "downlevelIteration": true,
     "strict": true,
     "noImplicitAny": true,
     "strictNullChecks": true,
@@ -20,15 +17,15 @@
     "noUnusedParameters": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
-    "moduleResolution": "node",
-    "typeRoots": ["typings", "node_modules/@types"],
-    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "typeRoots": ["typings", "node_modules/@types", "node_modules"],
     "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
-    "experimentalDecorators": true,
+    "types": ["vitest/globals", "node"],
     "paths": {
-      "qiankun": ["./src"]
+      "@qiankunjs/*": ["./packages/*/src"],
+      "single-spa": ["./packages/single-spa/src/single-spa.ts"]
     }
   },
-  "exclude": ["node_modules", "examples"]
+  "exclude": ["node_modules", "examples", "benchmark", "packages/**/dist"]
 }

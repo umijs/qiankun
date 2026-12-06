@@ -1,16 +1,12 @@
 {
   "name": "purehtml",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.html",
+  "private": true,
+  "version": "0.0.0",
+  "description": "qiankun micro app with no build step: static html + vendored jQuery",
   "scripts": {
-    "start": "cross-env PORT=7104 http-server . --cors",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "vite preview --host 0.0.0.0 --port 7104 --strictPort"
   },
-  "author": "",
-  "license": "MIT",
   "devDependencies": {
-    "cross-env": "^7.0.2",
-    "http-server": "^0.12.1"
+    "vite": "^8.1.5"
   }
 }
