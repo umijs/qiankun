@@ -1,0 +1,52 @@
+e2e/fixtures/sub-esm/entry.js
+  h_4e26d9086a757b 33,35-76
+e2e/fixtures/sub-esm/modules/dynamic-module.js
+  h_4e26d9086a757b 1-8
+e2e/tests/esm-capability.spec.ts
+  h_4e26d9086a757b 2-5,86-92,98-104
+e2e/tests/esm-sandbox.spec.ts
+  h_4e26d9086a757b 33-111
+packages/loader/src/__tests__/loadEntry.abort.test.ts
+  h_4e26d9086a757b 65
+packages/loader/src/index.ts
+  h_4e26d9086a757b 12,241-242,250-251,280,282
+packages/sandbox/src/core/compartment/__tests__/index.test.ts
+  h_4e26d9086a757b 18,36,52,114
+packages/sandbox/src/core/compartment/index.ts
+  h_4e26d9086a757b 1-7,256-259
+packages/sandbox/src/index.ts
+  h_4e26d9086a757b 12,17
+packages/sandbox/src/patchers/dynamicAppend/common.ts
+  h_4e26d9086a757b 377-379,384
+packages/shared/src/assets-transpilers/__tests__/asset-disposal.test.ts
+  h_4e26d9086a757b 16
+packages/shared/src/assets-transpilers/__tests__/module-script.test.ts
+  h_4e26d9086a757b 1-2,4,6-7,13,17,23-27,32,36,42,46-103,114-121,124,134,136-173,199,210
+packages/shared/src/assets-transpilers/index.ts
+  h_4e26d9086a757b 83
+packages/shared/src/assets-transpilers/module.ts
+  h_4e26d9086a757b 6-7,9,11,15-52,71,73-79,84-119,128-130,132,134-153
+packages/shared/src/assets-transpilers/script.ts
+  h_4e26d9086a757b 156-157
+packages/shared/src/assets-transpilers/types.ts
+  h_4e26d9086a757b 22-23
+packages/shared/src/esm-sandbox/__tests__/engine.test.ts
+  h_4e26d9086a757b 1393-1548
+packages/shared/src/esm-sandbox/engine.ts
+  h_4e26d9086a757b 28,79-80,344-345,347-354,356-359,361-376,891-917,920-932,937,939,941-955,958,965-970
+packages/shared/src/esm-sandbox/index.ts
+  h_4e26d9086a757b 17,22
+packages/shared/src/esm-sandbox/types.ts
+  h_4e26d9086a757b 60-67,73-74,86-90,97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "17e20ffb17e5822d614938498c26f0a79a3ac487",
+  "prompts": {},
+  "humans": {
+    "h_4e26d9086a757b": {
+      "author": "Kuitos <kuitos.lau@gmail.com>"
+    }
+  }
+}
