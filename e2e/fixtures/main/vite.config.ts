@@ -42,6 +42,8 @@ export default defineConfig({
         writableDom: fileURLToPath(new URL('writable-dom.html', import.meta.url)),
         // real-browser EsmSandboxEngine concurrency race harness
         esmRace: fileURLToPath(new URL('esm-race.html', import.meta.url)),
+        // standalone sandbox driving dynamic stylesheets across mounts, without a micro app
+        sandboxStylesheets: fileURLToPath(new URL('sandbox-stylesheets.html', import.meta.url)),
       },
     },
   },

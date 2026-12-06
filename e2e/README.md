@@ -35,6 +35,7 @@ Suites map to qiankun's core promises:
 - `sandbox-js` — window pollution stays inside the sandbox, main-realm globals stay readable, leaked intervals reclaimed on unmount
 - `esm-sandbox` — ESM entry lifecycles, sandboxed module graph, namespace caching across remounts
 - `style-isolation` — `@scope` based CSS isolation, with a control test documenting the unisolated leak
+- `stylesheet-replay` — dynamic stylesheets replayed on remount keep their cascade order and their owner, driven through a minimal standalone sandbox page
 - `error-handling` — 404 entries and throwing mounts reject cleanly without breaking the main app
 - `multi-instance` — same app twice in independent sandboxes, mixed classic + esm coexistence
 - `nested-sandbox` — qiankun inside qiankun: DOM ownership under chained document proxies (each app owns what its own container receives, including a node the outer app hands to the inner container)
