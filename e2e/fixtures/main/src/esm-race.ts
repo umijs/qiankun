@@ -70,6 +70,21 @@ declare global {
         sandboxValue: unknown;
         mainValue: unknown;
       }>;
+      verifyThrowingOnLoadHook(): Promise<{
+        entryResolved: boolean;
+        entryMountExportType: string;
+        entryLoadCalls: number;
+        entryErrorCalls: number;
+        secondLoadCalls: number;
+        secondErrorCalls: number;
+        thirdRan: boolean;
+        dynamicErrorLoadCalls: number;
+        dynamicErrorErrorCalls: number;
+        dynamicErrorThrew: string;
+        dynamicSyntaxLoadCalls: number;
+        dynamicSyntaxErrorCalls: number;
+        dynamicSyntaxThrew: string;
+      }>;
     };
   }
 }
@@ -229,6 +244,135 @@ window.__ESM_RACE__ = {
     } finally {
       slowProbeGate.resolve();
       await Promise.allSettled([pSlow]);
+      engine.dispose();
+    }
+  },
+
+  async verifyThrowingOnLoadHook() {
+    const view: Record<string, unknown> = {};
+    view.window = view;
+    view.self = view;
+    view.globalThis = view;
+    view.location = window.location;
+
+    const engine = new EsmSandboxEngine({
+      appName: 'esm-throwing-onload',
+      instanceId: 3,
+      entryUrl: esmBaseUrl,
+      fetch: window.fetch.bind(window),
+      getGlobalsView: () => view,
+      globalsBaseSet: ['window', 'location'],
+    });
+
+    let entryLoadCalls = 0;
+    let entryErrorCalls = 0;
+    let secondLoadCalls = 0;
+    let secondErrorCalls = 0;
+    let thirdRan = false;
+    const thirdSettled = createDeferred();
+    let dynamicErrorLoadCalls = 0;
+    let dynamicErrorErrorCalls = 0;
+    let dynamicErrorThrew = 'none';
+    let dynamicSyntaxLoadCalls = 0;
+    let dynamicSyntaxErrorCalls = 0;
+    let dynamicSyntaxThrew = 'none';
+
+    try {
+      engine.registerDocumentModule({
+        url: './entry.js',
+        baseUrl: esmBaseUrl,
+        isEntry: true,
+        onLoad: () => {
+          entryLoadCalls += 1;
+          throw new Error('entry onLoad threw');
+        },
+        onError: () => {
+          entryErrorCalls += 1;
+        },
+      });
+      engine.registerDocumentModule({
+        url: './modules/independent-fast.js',
+        baseUrl: esmBaseUrl,
+        onLoad: () => {
+          secondLoadCalls += 1;
+          throw new SyntaxError('second onLoad threw syntax');
+        },
+        onError: () => {
+          secondErrorCalls += 1;
+        },
+      });
+      engine.registerDocumentModule({
+        code: 'window.__THIRD_DOC_MODULE__ = true;',
+        baseUrl: esmBaseUrl,
+        onLoad: () => {
+          thirdRan = view.__THIRD_DOC_MODULE__ === true;
+          thirdSettled.resolve();
+        },
+        onError: () => {
+          thirdSettled.resolve();
+        },
+      });
+
+      let entryResolved = false;
+      let entryMountExportType = 'none';
+      try {
+        const entryNs = await engine.importDocumentModules();
+        entryResolved = true;
+        entryMountExportType = typeof entryNs?.mount;
+      } catch {
+        entryResolved = false;
+      }
+
+      await thirdSettled.promise;
+
+      try {
+        await engine.evaluateModuleScript({
+          url: './modules/independent-fast.js',
+          baseUrl: esmBaseUrl,
+          onLoad: () => {
+            dynamicErrorLoadCalls += 1;
+            throw new Error('dynamic onLoad threw');
+          },
+          onError: () => {
+            dynamicErrorErrorCalls += 1;
+          },
+        });
+      } catch (e) {
+        dynamicErrorThrew = e instanceof Error ? e.message : String(e);
+      }
+
+      try {
+        await engine.evaluateModuleScript({
+          url: './modules/independent-fast.js',
+          baseUrl: esmBaseUrl,
+          onLoad: () => {
+            dynamicSyntaxLoadCalls += 1;
+            throw new SyntaxError('dynamic onLoad threw syntax');
+          },
+          onError: () => {
+            dynamicSyntaxErrorCalls += 1;
+          },
+        });
+      } catch (e) {
+        dynamicSyntaxThrew = e instanceof Error ? e.message : String(e);
+      }
+
+      return {
+        entryResolved,
+        entryMountExportType,
+        entryLoadCalls,
+        entryErrorCalls,
+        secondLoadCalls,
+        secondErrorCalls,
+        thirdRan,
+        dynamicErrorLoadCalls,
+        dynamicErrorErrorCalls,
+        dynamicErrorThrew,
+        dynamicSyntaxLoadCalls,
+        dynamicSyntaxErrorCalls,
+        dynamicSyntaxThrew,
+      };
+    } finally {
       engine.dispose();
     }
   },

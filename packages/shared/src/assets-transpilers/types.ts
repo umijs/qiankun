@@ -19,6 +19,8 @@ export type BaseTranspilerOpts = BaseLoaderOpts & {
   /** Compartment-shaped module facade; the ESM mechanism stays private to the sandbox package. */
   compartment?: CompartmentModuleFacade;
   styleIsolation?: StyleIsolationOpts;
+  /** @internal set when a script is dynamically appended at runtime rather than parsed from an HTML entry. */
+  dynamicScript?: boolean;
 };
 
 export type AssetsTranspilerOpts = BaseTranspilerOpts;

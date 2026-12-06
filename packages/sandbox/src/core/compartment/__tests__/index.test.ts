@@ -15,6 +15,7 @@ import {
   type CompartmentOptions,
   type DocumentModule,
   type ModuleNamespace,
+  type ModuleScriptInput,
   type Sandbox,
   StandardSandbox,
 } from '../../../index';
@@ -32,6 +33,7 @@ interface QiankunModuleFacadeShape extends Layer4CompartmentShape, CompartmentLo
   evaluateScript(source: string, options?: { sourceURL?: string }): Promise<void>;
   getEsmGlobalsView(): Record<string, unknown>;
   onGlobalSet(listener: (property: PropertyKey) => void): () => void;
+  evaluateModuleScript(module: ModuleScriptInput): Promise<ModuleNamespace>;
   registerDocumentModule(module: DocumentModule): void;
 }
 
@@ -47,6 +49,7 @@ const HOST_EXTENSIONS = [
   'active',
   'defineUnshadowableGlobals',
   'dispose',
+  'evaluateModuleScript',
   'evaluateScript',
   'getEsmGlobalsView',
   'importDocumentModules',
@@ -108,6 +111,7 @@ describe('public API shape', () => {
       'load',
       'importDocumentModules',
       'registerDocumentModule',
+      'evaluateModuleScript',
       'registerImportMap',
       'transformClassicScript',
       'dispose',

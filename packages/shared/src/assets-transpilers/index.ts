@@ -80,3 +80,4 @@ export { transpileStyleText, transpileStyleRule } from './style';
 export type { StyleTranspilerOpts } from './style';
 export { clearStylesheetCache, getStylesheetCacheStats } from './link';
 export { attachChildAssetOwner, disposeCompartmentAssets } from './script';
+export { isConsumedModuleScript } from './module';

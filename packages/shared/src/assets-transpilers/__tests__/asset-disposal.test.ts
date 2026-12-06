@@ -13,6 +13,7 @@ function createCompartment(): CompartmentModuleFacade {
     load: vi.fn().mockResolvedValue(undefined),
     importDocumentModules: vi.fn().mockResolvedValue(undefined),
     registerDocumentModule: vi.fn(),
+    evaluateModuleScript: vi.fn().mockResolvedValue({}),
     registerImportMap: vi.fn(),
     dispose: vi.fn(),
   };

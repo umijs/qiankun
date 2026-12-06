@@ -12,6 +12,7 @@ export default defineConfig({
     alias: {
       '@qiankunjs/sandbox': fromRepo('packages/sandbox/dist/esm/index.js'),
       '@qiankunjs/shared': fromRepo('packages/shared/dist/esm/index.js'),
+      '@qiankunjs/shared-cjs-copy': fromRepo('packages/shared/dist/cjs/index.js'),
       '@qiankunjs/react': fromRepo('packages/ui-bindings/react/dist/esm/index.js'),
       '@qiankunjs/vue': fromRepo('packages/ui-bindings/vue/dist/esm/index.js'),
       '@writable-dom-under-test': fromRepo('packages/loader/src/writable-dom/index.ts'),

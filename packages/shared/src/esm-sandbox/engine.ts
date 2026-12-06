@@ -25,6 +25,7 @@ import type {
   ModuleDescriptor,
   ModuleNamespace,
   Modules,
+  ModuleScriptInput,
   ModuleSource,
   ResolveHook,
 } from './types';
@@ -75,6 +76,8 @@ type ModuleScriptTask = {
   url?: string;
   explicitEntry: boolean;
   modulePromise: Promise<Module>;
+  onLoad?: () => void;
+  onError?: (error: unknown) => void;
 };
 
 type ModuleCredentialsKey = NonNullable<RequestInit['credentials']>;
@@ -338,33 +341,43 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       );
     }
 
-    const { isEntry } = script;
-    const baseUrl = normalizeBaseUrl(script.baseUrl);
-    const url = script.url;
-    const loadContext = this.getModuleLoadContext(script.credentials);
+    const { isEntry, url, onLoad, onError } = script;
+    const modulePromise = this.createModuleTaskPromise(script);
 
-    const modulePromise = (async (): Promise<Module> => {
-      await assertEsmSupport();
+    this.moduleScriptTasks.push({ url, explicitEntry: !!isEntry, modulePromise, onLoad, onError });
+  }
+
+  async evaluateModuleScript(script: ModuleScriptInput): Promise<ModuleNamespace> {
+    this.assertAlive();
+    let module: Module;
+    try {
+      module = await this.createModuleTaskPromise(script);
       this.assertAlive();
-      let module: Module;
-      if (url !== undefined) {
-        const fullSpecifier = this.resolveModuleSpecifier(url, baseUrl);
-        module = await this.ensureModule(fullSpecifier, [], loadContext);
-        this.assertAlive();
-      } else {
-        await prepareEsmLexer();
-        this.assertAlive();
-        const inlineKey = `${baseUrl}#qiankun-inline-module-${this.inlineModuleSeq++}`;
-        const cacheKey = this.getModuleCacheKey(inlineKey, loadContext);
-        const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
-        module = this.createSourceModule(inlineKey, source, undefined, loadContext);
-        this.inlineModules.push(module);
-      }
-      return this.prepareModule(module);
-    })();
-    modulePromise.catch(noop);
+    } catch (e) {
+      if (!this.disposed) script.onError?.(e);
+      throw e;
+    }
 
-    this.moduleScriptTasks.push({ url, explicitEntry: !!isEntry, modulePromise });
+    let namespace: ModuleNamespace;
+    try {
+      namespace = await this.executeModule(module);
+      this.assertAlive();
+    } catch (e) {
+      if (!this.disposed) {
+        // Per HTML spec, module parse/instantiation errors fire 'error'; runtime throws / TLA rejections fire 'load'.
+        // Native import() merges link/parse/eval into one rejection, so SyntaxError is the closest available heuristic
+        // (runtime SyntaxError like JSON.parse() or failed native typed imports may deviate).
+        if (e instanceof SyntaxError) {
+          script.onError?.(e);
+        } else {
+          script.onLoad?.();
+        }
+      }
+      throw e;
+    }
+
+    script.onLoad?.();
+    return namespace;
   }
 
   importDocumentModules(): Promise<ModuleNamespace | undefined> {
@@ -879,26 +892,72 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return namespace;
   }
 
+  private createModuleTaskPromise(script: ModuleScriptInput): Promise<Module> {
+    const baseUrl = normalizeBaseUrl(script.baseUrl);
+    const loadContext = this.getModuleLoadContext(script.credentials);
+
+    const modulePromise = (async (): Promise<Module> => {
+      await assertEsmSupport();
+      this.assertAlive();
+      let module: Module;
+      if (script.url !== undefined) {
+        const fullSpecifier = this.resolveModuleSpecifier(script.url, baseUrl);
+        module = await this.ensureModule(fullSpecifier, [], loadContext);
+        this.assertAlive();
+      } else {
+        await prepareEsmLexer();
+        this.assertAlive();
+        const inlineKey = `${baseUrl}#qiankun-inline-module-${this.inlineModuleSeq++}`;
+        const cacheKey = this.getModuleCacheKey(inlineKey, loadContext);
+        const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
+        module = this.createSourceModule(inlineKey, source, undefined, loadContext);
+        this.inlineModules.push(module);
+      }
+      return this.prepareModule(module);
+    })();
+    modulePromise.catch(noop);
+    return modulePromise;
+  }
+
+  private invokeModuleHook(hookName: 'onLoad' | 'onError', taskUrl: string | undefined, fn: () => void): void {
+    try {
+      fn();
+    } catch (e) {
+      console.error(
+        `[qiankun] ESM module script ${taskUrl ?? '(inline)'} ${hookName} hook of app ${this.opts.appName} threw`,
+        e,
+      );
+    }
+  }
+
   private async executeModuleScripts(entryDeferred: Deferred<ModuleNamespace | undefined>): Promise<void> {
-    // A capability failure is an app loading error even without an explicitly marked entry.
-    await assertEsmSupport();
-    this.assertAlive();
     const tasks = [...this.moduleScriptTasks];
+    try {
+      // A capability failure is an app loading error even without an explicitly marked entry.
+      await assertEsmSupport();
+      this.assertAlive();
+    } catch (e) {
+      if (!this.disposed) {
+        for (const task of tasks) {
+          const { onError } = task;
+          if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
+        }
+      }
+      throw e;
+    }
+
     const explicitEntry = tasks.find((task) => task.explicitEntry);
     const executed: ModuleNamespace[] = [];
 
     for (const task of tasks) {
+      let module: Module;
       try {
-        const module = await task.modulePromise;
+        module = await task.modulePromise;
         this.assertAlive();
-        const namespace = await this.executeModule(module);
-        this.assertAlive();
-        executed.push(namespace);
-        if (task === explicitEntry && !entryDeferred.isSettled()) {
-          entryDeferred.resolve(namespace);
-        }
       } catch (e) {
         if (this.disposed) throw e;
+        const { onError } = task;
+        if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
         if (task === explicitEntry && !entryDeferred.isSettled()) {
           entryDeferred.reject(e);
         } else {
@@ -907,7 +966,42 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
             e,
           );
         }
+        continue;
       }
+
+      let namespace: ModuleNamespace;
+      try {
+        namespace = await this.executeModule(module);
+        this.assertAlive();
+      } catch (e) {
+        if (this.disposed) throw e;
+        // Per HTML spec, module parse/instantiation errors fire 'error'; runtime throws / TLA rejections fire 'load'.
+        // Native import() merges link/parse/eval into one rejection, so SyntaxError is the closest available heuristic
+        // (runtime SyntaxError like JSON.parse() or failed native typed imports may deviate).
+        if (e instanceof SyntaxError) {
+          const { onError } = task;
+          if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
+        } else {
+          const { onLoad } = task;
+          if (onLoad) this.invokeModuleHook('onLoad', task.url, onLoad);
+        }
+        if (task === explicitEntry && !entryDeferred.isSettled()) {
+          entryDeferred.reject(e);
+        } else {
+          console.error(
+            `[qiankun] ESM module script ${task.url ?? '(inline)'} of app ${this.opts.appName} failed to execute`,
+            e,
+          );
+        }
+        continue;
+      }
+
+      executed.push(namespace);
+      if (task === explicitEntry && !entryDeferred.isSettled()) {
+        entryDeferred.resolve(namespace);
+      }
+      const { onLoad } = task;
+      if (onLoad) this.invokeModuleHook('onLoad', task.url, onLoad);
     }
 
     if (!explicitEntry && !entryDeferred.isSettled()) {

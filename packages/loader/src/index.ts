@@ -9,6 +9,7 @@ import {
   attachChildAssetOwner,
   Deferred,
   disposeCompartmentAssets,
+  isConsumedModuleScript,
   prepareDeferredQueue,
   QiankunError,
 } from '@qiankunjs/shared';
@@ -237,6 +238,8 @@ export async function loadEntry<T>(
 
           const script = transformedNode as unknown as HTMLScriptElement;
 
+          const isEsmModule = isConsumedModuleScript(script);
+
           // the script have no src attribute after transpile, indicating that the script needs to wait for the src to be filled
           if (deferScriptMode && !script.hasAttribute('src')) {
             queueDeferScript();
@@ -244,8 +247,8 @@ export async function loadEntry<T>(
 
           // A classic defer script evaluates after the stream ends, so its load/error event is
           // the tail of the DOM-write phase (module/importmap scripts are engine-neutralized —
-          // they never fire load and their evaluation is awaited via importDocumentModules).
-          if (deferScriptMode && script.dataset.esm !== 'true' && !script.type.includes('importmap')) {
+          // module evaluation is awaited via importDocumentModules).
+          if (deferScriptMode && !isEsmModule && !script.type.includes('importmap')) {
             deferScriptExecutions.push(
               new Promise<void>((resolve) => {
                 const settleExecution = () => {
@@ -274,9 +277,9 @@ export async function loadEntry<T>(
 
             foundEntryScript = true;
 
-            // ESM entry scripts stay inert (no src is ever set), their completion signal is the
+            // ESM entry scripts are already neutralized in place; their completion signal is the
             // engine entry namespace promise rather than the script element onload
-            if (compartment && script.dataset.esm === 'true') {
+            if (compartment && isEsmModule) {
               foundEsmEntryScript = true;
               return transformedNode;
             }

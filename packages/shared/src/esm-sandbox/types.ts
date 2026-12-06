@@ -57,15 +57,21 @@ export type ImportHook = (fullSpecifier: string) => Promise<ModuleDescriptor>;
 /** Descriptor table consulted before importHook. Redirects use canonical keys. */
 export type Modules = Record<string, ModuleDescriptor>;
 
-type DocumentModuleOptions = {
+export type DocumentModuleHooks = {
+  /** Invoked when a module script settles without a fetch/link/parse error (matching HTML script load semantics). */
+  onLoad?: () => void;
+  /** Invoked when module fetching, resolution, capability check, or parse/instantiation fails. */
+  onError?: (error: unknown) => void;
+};
+
+type ModuleScriptOptions = DocumentModuleHooks & {
   baseUrl: string;
-  isEntry?: boolean;
   /** Fetch credentials inherited by this document module and its static dependency graph. */
   credentials?: RequestInit['credentials'];
 };
 
-/** A document module is either external or inline, never both (or neither). */
-export type DocumentModule = DocumentModuleOptions &
+/** A module script is either external or inline, never both (or neither). */
+export type ModuleScriptInput = ModuleScriptOptions &
   (
     | {
         url: string;
@@ -77,12 +83,18 @@ export type DocumentModule = DocumentModuleOptions &
       }
   );
 
+/** A document module script parsed from an HTML entry, optionally marked as the entry script. */
+export type DocumentModule = ModuleScriptInput & {
+  isEntry?: boolean;
+};
+
 /** Structural facade consumed by the loader and DOM asset transpilers. */
 export interface CompartmentModuleFacade {
   import(specifier: string): Promise<ModuleNamespace>;
   load(specifier: string): Promise<void>;
   importDocumentModules(): Promise<ModuleNamespace | undefined>;
   registerDocumentModule(module: DocumentModule): void;
+  evaluateModuleScript(module: ModuleScriptInput): Promise<ModuleNamespace>;
   registerImportMap(mapText: string, baseUrl: string): void;
   dispose(): void;
 }

@@ -263,7 +263,13 @@ function isBlocking(node: any): node is HTMLElement {
     (node.blocking === 'render' ||
       (node.tagName === 'SCRIPT' &&
         node.src &&
-        !(node.noModule || node.type === 'module' || node.hasAttribute('async') || node.hasAttribute('defer'))) ||
+        // [qiankun] HTML §4.12.1.1 matches "module" ASCII case-insensitively
+        !(
+          node.noModule ||
+          node.type?.toLowerCase() === 'module' ||
+          node.hasAttribute('async') ||
+          node.hasAttribute('defer')
+        )) ||
       (node.tagName === 'LINK' &&
         node.rel === 'stylesheet' &&
         // [qiankun] an href-less stylesheet link is inert and must not block the walk
@@ -275,7 +281,9 @@ function isBlocking(node: any): node is HTMLElement {
 // [qiankun] see the async note in the walk above
 function isSyncScript(node: any): node is HTMLScriptElement {
   return (
-    node.tagName === 'SCRIPT' && !!node.src && !(node.noModule || node.type === 'module' || node.hasAttribute('async'))
+    node.tagName === 'SCRIPT' &&
+    !!node.src &&
+    !(node.noModule || node.type?.toLowerCase() === 'module' || node.hasAttribute('async'))
   );
 }
 
@@ -288,7 +296,7 @@ function getPreloadLink(node: any, owner: Document) {
           link = owner.createElement('link');
           // [qiankun] raw attribute so the transformer can resolve it against the app entry
           link.href = node.getAttribute('src');
-          if (node.getAttribute('type') === 'module') {
+          if (node.getAttribute('type')?.toLowerCase() === 'module') {
             link.rel = 'modulepreload';
           } else {
             link.rel = 'preload';

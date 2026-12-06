@@ -101,7 +101,7 @@ The third argument to `WritableDOMStream` is a callback invoked once for **every
 
 Inside this callback, qiankun calls `nodeTransformer(clone, transformerOpts)`. The default node transpiler (`defaultNodeTransformer`) hands the work to `transpileAssets`, which dispatches by tag name:
 
-- `SCRIPT` → `transpileScript` — classic scripts are wrapped and pointed at a blob URL scoped inside the sandbox; module scripts are tagged `data-esm="true"` and handed to the [ESM sandbox](/concepts/esm-sandbox) engine.
+- `SCRIPT` → `transpileScript` — classic scripts are wrapped and pointed at a blob URL scoped inside the sandbox; module scripts are neutralized in place (keeping their resolved `src` with `data-consumed="true"`) and handed to the [ESM sandbox](/concepts/esm-sandbox) engine.
 - `LINK` → `transpileLink` — external stylesheets and preloads, rewritten when [style isolation](/concepts/style-isolation) is on.
 - `STYLE` → `transpileStyle` — transpiled only when `sandbox.styleIsolation` is on, otherwise passed through as-is.
 
@@ -159,7 +159,7 @@ In a Webpack UMD build the entry attribute lands on the runtime/main bundle; in 
 An entry script takes one of two execution paths, decided per script:
 
 - **Classic path** (`<script src="..." entry>`, UMD/global build). qiankun binds `onload`/`onerror` to the script. When it finishes loading, the entry is resolved out of the sandbox — see [How the app's exports are discovered](#how-the-app-s-exports-are-discovered) below.
-- **ESM path** (`<script type="module" ... entry>`). Transpilation marks the script with `data-esm="true"` and removes its `src` to prevent direct evaluation. The loader calls `importDocumentModules()` through the structural Compartment facade and resolves the entry from its returned namespace; it does not depend directly on `EsmSandboxEngine`. See [ESM sandbox internals](/internals/esm-sandbox) for module processing.
+- **ESM path** (`<script type="module" ... entry>`). Transpilation neutralizes the element in place (preserving its resolved `src`, setting `data-consumed="true"`, and tracking it internally as consumed) to prevent native evaluation. The loader calls `importDocumentModules()` through the structural Compartment facade and resolves the entry from its returned namespace; it does not depend directly on `EsmSandboxEngine`. See [ESM sandbox internals](/internals/esm-sandbox) for module processing.
 
 Module scripts are registered during streaming and evaluated in document order through `compartment.importDocumentModules()` after the stream ends. `onDOMStreamSettled` waits for module evaluation and Classic defer scripts to finish. It is separate from the entry-lifecycle Promise, which may resolve for a Classic entry while the HTML tail is still being written.
 

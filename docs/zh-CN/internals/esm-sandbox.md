@@ -25,7 +25,7 @@ ESM 引擎不重新实现模块解析，而是组合现有的 [HTML Entry](/zh-C
 
 流式加载器根据 DOM 节点类型分发脚本（`packages/shared/src/assets-transpilers/module.ts`）：
 
-- **`<script type="module">`**：无论包含 `src` 还是内联源码，均交给 ESM 引擎。转译器移除 `src`，将原地址保存在 `data-src`，并添加 `data-esm="true"`，以阻止浏览器直接获取或执行原始 URL，从而避免绕过沙箱。
+- **`<script type="module">`**：无论包含 `src` 还是内联源码，均交给 ESM 引擎。对于外部模块脚本，转译器会将其 `src` 规范化为绝对地址，并通过无浏览上下文的 `createHTMLDocument('')` 与 `adoptNode` 在原节点上锁定 `already started` 状态，同时打上 `data-consumed="true"`；对于内联模块脚本，则清空源码文本并打上 `data-consumed="true"`。这样既保留真实的 `src` 属性与节点引用，也阻止浏览器原生加载器发起请求或执行原始模块。
 - **`<script type="importmap">`**：由 qiankun 解析。元素类型会改写为 `qiankun-importmap`，防止浏览器将微应用 import map 合并到主应用文档。
 - **Classic `<script>` 或 `text/javascript`**：继续由 Classic 转译器处理，即通过 `with (this)` 包装后生成 blob。同一份 HTML Entry 可以同时包含 Classic 和 ESM 脚本。
 

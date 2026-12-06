@@ -27,7 +27,7 @@ The engine exists only when `sandbox` is enabled (its default). It is constructe
 
 Dispatch happens by DOM node type in the loader's streaming pipeline (`packages/shared/src/assets-transpilers/module.ts`):
 
-- **`<script type="module">`** (with `src` or inline) is routed to the engine. The transpiler removes the `src` attribute and stashes it on `data-src`, stamping `data-esm="true"`, so the browser's native loader never fetches or executes the original URL — which would bypass the sandbox entirely.
+- **`<script type="module">`** (with `src` or inline) is routed to the engine. For external module scripts, the transpiler resolves `src` to its canonical URL, locks `already started` in place via a browsing-context-less `createHTMLDocument('')` + `adoptNode`, and sets `data-consumed="true"`; for inline module scripts, it clears the inline text and sets `data-consumed="true"`. This keeps the real `src` attribute and node identity intact while preventing the browser's native loader from fetching or executing the original module.
 - **`<script type="importmap">`** is parsed by qiankun itself. The element's `type` is rewritten to `qiankun-importmap` so the browser never merges the sub-app's map into the host document's import map.
 - **Classic `<script>` / `text/javascript`** continues through the classic transpiler (the `with (this)` blob path). Mixing classic and ESM scripts in one HTML entry is supported.
 

@@ -374,11 +374,14 @@ export function getOverwrittenAppendChildOrInsertBefore(
           const scriptElement = element as HTMLScriptElement;
           const { compartment, dynamicExternalSyncScriptDeferredList, nodeTransformer, fetch } = sandboxConfig;
 
-          const externalSyncMode = scriptElement.hasAttribute('src') && !scriptElement.hasAttribute('async');
+          const isModuleScript = scriptElement.type.toLowerCase() === 'module';
+          const externalSyncMode =
+            !isModuleScript && scriptElement.hasAttribute('src') && !scriptElement.hasAttribute('async');
 
           let transformerOpts: AssetsTranspilerOpts = {
             compartment,
             fetch,
+            dynamicScript: true,
           };
 
           let queueSyncScript: () => void;
