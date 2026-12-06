@@ -30,6 +30,85 @@ test.describe('esm sub app under sandbox', () => {
     await expect(page.getByTestId('esm-counters')).toHaveText('mount:1,importedCount:1');
   });
 
+  test('preserves real src and data-consumed on external module scripts without triggering native fetches', async ({
+    page,
+    request,
+  }) => {
+    const entryPath = '/entry.js';
+    const entryUrl = `${SUB_ESM_ORIGIN}${entryPath}`;
+    await request.get(`${SUB_ESM_ORIGIN}/__e2e__/reset-request-count?path=${entryPath}`);
+
+    const status = await loadApp(page, 'sub-esm');
+    expect(status).toBe('MOUNTED');
+
+    const container = page.locator('#container-sub-esm');
+    const entryScript = container.locator(`script[type="module"][entry][src="${entryUrl}"][data-consumed="true"]`);
+    await expect(entryScript).toHaveCount(1);
+
+    const domState = await entryScript.evaluate((node) => {
+      const s = node as HTMLScriptElement;
+      return {
+        src: s.getAttribute('src'),
+        dataSrc: s.dataset.src,
+        dataEsm: s.dataset.esm,
+        consumed: s.dataset.consumed,
+        inDocumentScripts: Array.from(document.scripts).includes(s),
+      };
+    });
+    expect(domState).toEqual({
+      src: entryUrl,
+      dataSrc: undefined,
+      dataEsm: undefined,
+      consumed: 'true',
+      inDocumentScripts: true,
+    });
+
+    // Only the sandbox pipeline fetched entry.js — never the browser's native script loader.
+    const initiators = await page.evaluate(
+      (url) => performance.getEntriesByName(url).map((entry) => (entry as PerformanceResourceTiming).initiatorType),
+      entryUrl,
+    );
+    expect(initiators).not.toContain('script');
+
+    // Moving the element or mutating its src must stay permanently inert (`already started = true`).
+    await entryScript.evaluate((node, url) => {
+      const s = node as HTMLScriptElement;
+      document.body.appendChild(s);
+      s.setAttribute('src', `${url}?retrigger=1`);
+    }, entryUrl);
+
+    const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${entryPath}`);
+    expect(((await counter.json()) as { count: number }).count).toBe(1);
+    expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
+  });
+
+  test('evaluates dynamically appended external and inline module scripts after sealing with load/error events', async ({
+    page,
+    request,
+  }) => {
+    const dynamicPath = '/modules/dynamic-module.js';
+    const dynamicUrl = `${SUB_ESM_ORIGIN}${dynamicPath}`;
+    await request.get(`${SUB_ESM_ORIGIN}/__e2e__/reset-request-count?path=${dynamicPath}`);
+
+    const status = await loadApp(page, 'sub-esm');
+    expect(status).toBe('MOUNTED');
+
+    await page.getByTestId('esm-append-dynamic-module').click();
+
+    await expect(page.getByTestId('esm-dynamic-module')).toHaveText('dynamic-esm-ok');
+    await expect(page.getByTestId('esm-dynamic-load')).toHaveText(
+      `loaded:${dynamicUrl}:true:none:sha384-fakeHashShouldNotTriggerNativeSri`,
+    );
+    await expect(page.getByTestId('esm-dynamic-error')).toHaveText('error-fired');
+    await expect(page.getByTestId('esm-dynamic-inline')).toHaveText('inline-ok');
+    await expect(page.getByTestId('esm-dynamic-inline-meta')).toHaveText('text:0:consumed:true');
+
+    const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${dynamicPath}`);
+    expect(((await counter.json()) as { count: number }).count).toBe(1);
+    expect(await readMainRealmGlobal(page, '__DYNAMIC_ESM_POLLUTION__')).toBeUndefined();
+    expect(await readMainRealmGlobal(page, '__DYNAMIC_INLINE_ESM__')).toBeUndefined();
+  });
+
   test('mounts when CSP allows blob scripts but omits unsafe-eval', async ({ page }) => {
     const response = await page.goto('/?csp-no-eval');
     expect(response?.ok()).toBe(true);

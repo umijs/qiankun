@@ -1,4 +1,10 @@
-import { EsmSandboxEngine, QiankunError, type DocumentModule, type ModuleNamespace } from '@qiankunjs/shared';
+import {
+  EsmSandboxEngine,
+  QiankunError,
+  type DocumentModule,
+  type ModuleNamespace,
+  type ModuleScriptInput,
+} from '@qiankunjs/shared';
 import { nativeDocument, nativeGlobal } from '../../consts';
 import { markNodeForNativePassthrough } from '../nativePassthrough';
 import { esmDestructurableGlobals } from '../esm-globals';
@@ -245,6 +251,10 @@ export class Compartment implements CompartmentLoaderFacade {
 
   registerDocumentModule(module: DocumentModule): void {
     this.getModuleEngine().registerDocumentModule(module);
+  }
+
+  evaluateModuleScript(module: ModuleScriptInput): Promise<ModuleNamespace> {
+    return this.getModuleEngine().evaluateModuleScript(module);
   }
 
   registerImportMap(mapText: string, baseUrl: string): void {

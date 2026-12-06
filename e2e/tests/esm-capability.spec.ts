@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { SUB_APP_ENTRIES } from '../ports';
-import { type E2EWindow, loadApp } from './helpers';
+import { PORTS, SUB_APP_ENTRIES } from '../ports';
+import { type E2EWindow, loadApp, readMainRealmGlobal } from './helpers';
+
+const SUB_ESM_ORIGIN = `http://localhost:${PORTS['sub-esm']}`;
 
 type OutcomeWindow = E2EWindow & {
   __E2E__: {
@@ -81,10 +83,23 @@ for (const explicitEntry of [true, false]) {
   });
 }
 
-test('an enforced CSP blocking probe import maps returns a diagnostic check failure', async ({ page }) => {
+test('an enforced CSP blocking probe import maps returns a diagnostic check failure without natively loading module scripts', async ({
+  page,
+  request,
+}) => {
+  const entryPath = '/entry.js';
+  await request.get(`${SUB_ESM_ORIGIN}/__e2e__/reset-request-count?path=${entryPath}`);
+
   await page.goto('/?csp-no-inline-script');
   await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.loadDetached('sub-esm'));
   const outcome = await page.evaluate(() => (window as unknown as OutcomeWindow).__E2E__.mountOutcome('sub-esm'));
   expect(outcome).toMatchObject({ frameworkError: { code: 'esm-capability-check-failed' } });
   await expect(page.locator('iframe[data-qiankun="esm-capability"]')).toHaveCount(0);
+
+  // Even though the neutralized `<script type="module" src=".../entry.js">` entered the live DOM
+  // before the engine rejected, inert-document locking (`already started = true`) must prevent
+  // every browser engine (Chromium, WebKit, Firefox) from natively fetching or executing it.
+  const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${entryPath}`);
+  expect(((await counter.json()) as { count: number }).count).toBe(0);
+  expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
 });

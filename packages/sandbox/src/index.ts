@@ -9,10 +9,12 @@ export type { Free, IsolationPlugin, IsolationPluginConfig, IsolationPluginConte
 export type {
   CompartmentModuleFacade,
   DocumentModule,
+  DocumentModuleHooks,
   ImportHook,
   ModuleDescriptor,
   ModuleNamespace,
   Modules,
+  ModuleScriptInput,
   ModuleSource,
   PrecompileModuleSourceOpts,
   ResolveHook,

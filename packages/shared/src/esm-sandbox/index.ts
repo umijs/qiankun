@@ -14,10 +14,12 @@ export { scanReferencedGlobals } from './identifier-scan';
 export type {
   CompartmentModuleFacade,
   DocumentModule,
+  DocumentModuleHooks,
   ImportHook,
   ModuleDescriptor,
   ModuleNamespace,
   Modules,
+  ModuleScriptInput,
   ModuleSource,
   ResolveHook,
 } from './types';

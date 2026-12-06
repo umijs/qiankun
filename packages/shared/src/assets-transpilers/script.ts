@@ -153,8 +153,8 @@ export default function transpileScript(
   try {
     // ESM sandbox branch: module scripts and sub app import maps are taken over by the engine
     if (compartment) {
-      if (script.type === 'module') {
-        return transpileModuleScript(script, baseURI, compartment, opts);
+      if (script.type.toLowerCase() === 'module') {
+        return transpileModuleScript(script, baseURI, compartment, opts, scope.controller.signal);
       }
       if (isImportMapScriptType(script.type)) {
         const transformed = consumeImportMapScript(script, baseURI, compartment);

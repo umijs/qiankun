@@ -3,15 +3,52 @@
  * @since 2026-07-04
  * DOM-level entry of the ESM transpiler pipeline (RFC §9/§12):
  * `<script type="module">` elements are neutralized in place and their execution is taken over by
- * the Compartment module facade (evaluated in document order once the HTML stream ends),
- * since a module script with a src attribute would immediately trigger the native loader and bypass
- * the sandbox completely.
+ * the Compartment module facade (document modules evaluated in order once the HTML stream ends;
+ * dynamically appended modules evaluated immediately).
  */
-import type { CompartmentModuleFacade } from '../esm-sandbox';
+import { type CompartmentModuleFacade } from '../esm-sandbox';
 import { resolveUrl } from '../utils';
-import type { ScriptTranspilerOpts } from './types';
+import { type ScriptTranspilerOpts } from './types';
 
 const consumedImportMapType = 'qiankun-importmap';
+
+// Unforgeable per-element record of module scripts taken over by qiankun:
+// avoids leaking `data-esm` / `data-src` attributes into the live DOM and prevents
+// spoofed `data-consumed="true"` attributes in raw HTML from bypassing sandboxing.
+const consumedModuleScripts = new WeakSet<HTMLScriptElement>();
+const inertDocuments = new WeakMap<Document, Document>();
+
+export const isConsumedModuleScript = (script: HTMLScriptElement): boolean => consumedModuleScripts.has(script);
+
+function getInertDocument(ownerDocument: Document): Document {
+  let inertDoc = inertDocuments.get(ownerDocument);
+  if (!inertDoc) {
+    inertDoc = ownerDocument.implementation.createHTMLDocument('');
+    inertDocuments.set(ownerDocument, inertDoc);
+  }
+  return inertDoc;
+}
+
+/**
+ * Mark an external module script as `already started` in place before it enters the live DOM:
+ * per HTML §4.12.1.1 (prepare the script element), connecting a `<script type="module" src="...">`
+ * to a browsing-context-less Document sets `already started = true` (Step 9) and returns early
+ * because scripting is disabled (Step 12) — before any network fetch, CSP check, SRI check, or
+ * native event queueing. Adopting the exact same node back keeps its identity and real `src`
+ * attribute while permanently preventing native browser execution.
+ */
+function neutralizeExternalModuleScript(script: HTMLScriptElement, entireUrl: string): void {
+  const { ownerDocument } = script;
+  const inertDoc = getInertDocument(ownerDocument);
+  script.setAttribute('src', entireUrl);
+  // Only connect into an inert document that genuinely has no browsing context (defaultView === null):
+  // real browsers set `already started = true` (Step 9) and return before fetching (Step 12), whereas
+  // DOM shims that attach a defaultView to createHTMLDocument() would attempt to load the script.
+  if (inertDoc.defaultView === null) {
+    inertDoc.body.appendChild(script);
+    ownerDocument.adoptNode(script);
+  }
+}
 
 // mirror the classic remote-script credentials mapping (script.ts) so cross-origin module fetches
 // preserve cookies for `crossorigin=use-credentials` sub apps (RFC §8)
@@ -31,23 +68,55 @@ export function transpileModuleScript(
   baseURI: string,
   compartment: CompartmentModuleFacade,
   opts: ScriptTranspilerOpts,
+  signal?: AbortSignal,
 ): HTMLScriptElement {
-  const { scriptTranspiledDeferred } = opts;
+  const { scriptTranspiledDeferred, dynamicScript } = opts;
+
+  if (consumedModuleScripts.has(script)) {
+    scriptTranspiledDeferred?.resolve();
+    return script;
+  }
+
   const srcAttribute = script.getAttribute('src');
 
   if (srcAttribute) {
     const entireUrl = resolveUrl(srcAttribute, baseURI);
-    // remove the src to prevent the native module loader from fetching and executing the original URL
-    script.removeAttribute('src');
-    script.dataset.src = entireUrl;
-    script.dataset.esm = 'true';
+    neutralizeExternalModuleScript(script, entireUrl);
+    script.dataset.consumed = 'true';
+    consumedModuleScripts.add(script);
 
-    compartment.registerDocumentModule({
-      url: entireUrl,
-      baseUrl: baseURI,
-      isEntry: script.hasAttribute('entry'),
-      credentials: getCredentials(script.crossOrigin),
-    });
+    const dispatchModuleEvent = (type: 'load' | 'error') => {
+      if (signal?.aborted) return;
+      script.dispatchEvent(new Event(type));
+    };
+    const credentials = getCredentials(script.crossOrigin);
+    const onLoad = () => dispatchModuleEvent('load');
+    const onError = () => dispatchModuleEvent('error');
+
+    if (dynamicScript) {
+      void compartment
+        .evaluateModuleScript({
+          url: entireUrl,
+          baseUrl: baseURI,
+          credentials,
+          onLoad,
+          onError,
+        })
+        .catch((error: unknown) => {
+          if (!signal?.aborted) {
+            console.error(`[qiankun] dynamic ESM module script ${entireUrl} failed to execute`, error);
+          }
+        });
+    } else {
+      compartment.registerDocumentModule({
+        url: entireUrl,
+        baseUrl: baseURI,
+        isEntry: script.hasAttribute('entry'),
+        credentials,
+        onLoad,
+        onError,
+      });
+    }
 
     // module scripts never join the classic defer script chain, they are implicitly deferred
     scriptTranspiledDeferred?.resolve();
@@ -56,17 +125,32 @@ export function transpileModuleScript(
 
   const code = script.textContent;
   if (code) {
-    // inline module (second walk pass with the grafted text): take the code over and leave a
-    // harmless comment behind, the live script element executes it as an inert module
-    script.textContent = '/* qiankun: inline module consumed, executed via the ESM sandbox pipeline */';
-    script.dataset.esm = 'true';
+    // Clear inline code completely (rather than leaving a comment) so the live `<script type="module">`
+    // exits at HTML §4.12.1.1 Step 5 without triggering inline CSP checks under strict policies.
+    script.textContent = '';
     script.dataset.consumed = 'true';
+    consumedModuleScripts.add(script);
 
-    compartment.registerDocumentModule({
-      code,
-      baseUrl: baseURI,
-      credentials: getCredentials(script.crossOrigin),
-    });
+    const credentials = getCredentials(script.crossOrigin);
+    if (dynamicScript) {
+      void compartment
+        .evaluateModuleScript({
+          code,
+          baseUrl: baseURI,
+          credentials,
+        })
+        .catch((error: unknown) => {
+          if (!signal?.aborted) {
+            console.error('[qiankun] dynamic inline ESM module script failed to execute', error);
+          }
+        });
+    } else {
+      compartment.registerDocumentModule({
+        code,
+        baseUrl: baseURI,
+        credentials,
+      });
+    }
 
     scriptTranspiledDeferred?.resolve();
     return script;
