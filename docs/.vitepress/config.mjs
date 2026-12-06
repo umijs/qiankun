@@ -17,7 +17,7 @@ const enNav = [
       { text: 'Releases', link: 'https://github.com/umijs/qiankun/releases' },
       { text: 'Roadmap', link: 'https://github.com/umijs/qiankun/discussions/1378' },
       { text: 'Community', link: 'https://github.com/umijs/qiankun/discussions' },
-      { text: 'Contributing', link: 'https://github.com/umijs/qiankun/blob/next/.github/CONTRIBUTING.md' },
+      { text: 'Contributing', link: 'https://github.com/umijs/qiankun/blob/master/.github/CONTRIBUTING.md' },
     ],
   },
 ]
@@ -168,7 +168,7 @@ const zhNav = [
       { text: '更新日志', link: 'https://github.com/umijs/qiankun/releases' },
       { text: '路线图', link: 'https://github.com/umijs/qiankun/discussions/1378' },
       { text: '社区讨论', link: 'https://github.com/umijs/qiankun/discussions' },
-      { text: '参与贡献', link: 'https://github.com/umijs/qiankun/blob/next/.github/CONTRIBUTING.md' },
+      { text: '参与贡献', link: 'https://github.com/umijs/qiankun/blob/master/.github/CONTRIBUTING.md' },
     ],
   },
 ]
@@ -418,7 +418,7 @@ export default withMermaid(
           nav: enNav,
           sidebar: enSidebar,
           editLink: {
-            pattern: 'https://github.com/umijs/qiankun/edit/next/docs/:path',
+            pattern: 'https://github.com/umijs/qiankun/edit/master/docs/:path',
             text: 'Edit this page on GitHub',
           },
           footer: {
@@ -435,7 +435,7 @@ export default withMermaid(
           nav: zhNav,
           sidebar: zhSidebar,
           editLink: {
-            pattern: 'https://github.com/umijs/qiankun/edit/next/docs/:path',
+            pattern: 'https://github.com/umijs/qiankun/edit/master/docs/:path',
             text: '在 GitHub 上编辑此页',
           },
           docFooter: { prev: '上一页', next: '下一页' },

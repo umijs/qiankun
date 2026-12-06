@@ -66,3 +66,24 @@ test('uses a newer v* release tag when it is ahead of the last version commit', 
     assert.equal(commits.length, 1);
     assert.equal(commits[0].subject, 'feat(qiankun): next feature');
   }));
+
+test('ignores an older side-branch v* tag merged after the latest version commit', (t) =>
+  withTempRepo(t, ({ dir, runGit, commit }) => {
+    commit('chore: root');
+    runGit('checkout', '-b', 'legacy');
+    commit('chore: legacy release');
+    runGit('tag', 'v2.10.16');
+
+    runGit('checkout', '-');
+    commit('chore: update versions (rc)');
+    runGit('tag', 'v3.0.0-rc.22');
+    commit('feat(qiankun): feature 1');
+    commit('feat(qiankun): feature 2');
+    const versionSha = commit('chore: update versions (#3207)');
+
+    // Merging the legacy branch makes v2.10.16 closer by graph distance than v3.0.0-rc.22
+    // before the v3.0.0 tag is created.
+    runGit('merge', '-s', 'ours', '--no-edit', 'legacy');
+
+    assert.equal(latestChangesetBaseline(dir), versionSha);
+  }));

@@ -6,7 +6,7 @@
   "linked": [],
   "access": "public",
   "privatePackages": false,
-  "baseBranch": "next",
+  "baseBranch": "master",
   "updateInternalDependencies": "patch",
   "ignore": [],
   "___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH": {

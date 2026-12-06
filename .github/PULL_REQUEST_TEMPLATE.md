@@ -1,11 +1,11 @@
 <!--
 Thank you for your pull request. Please review below requirements.
 Bug fixes and new features should include tests.
-Contributors guide: https://github.com/umijs/qiankun/blob/next/.github/CONTRIBUTING.md
+Contributors guide: https://github.com/umijs/qiankun/blob/master/.github/CONTRIBUTING.md
 
 感谢您贡献代码。请确认下列 checklist 的完成情况。
 Bug 修复和新功能必须包含测试。
-Contributors guide: https://github.com/umijs/qiankun/blob/next/.github/CONTRIBUTING.md
+Contributors guide: https://github.com/umijs/qiankun/blob/master/.github/CONTRIBUTING.md
 -->
 
 ##### Checklist

@@ -67,19 +67,20 @@ function isAncestor(ancestor, descendant, cwd = ROOT) {
 /**
  * Lower bound for deriving pending changesets.
  *
- * Picks the newer of the latest `v*` release tag and the latest Changesets
- * version commit. In stable mode `changeset version` deletes `.changeset/*.md`
- * before `changeset publish` creates the new `v*` tag, so on the Version PR
- * merge push the version commit is newer than the previous tag — advancing the
- * baseline to it prevents regenerating already-consumed changesets and blocking
- * `changeset publish`.
+ * Picks the release tag when it is at or after the latest Changesets version
+ * commit; otherwise advances to the version commit. In stable mode `changeset
+ * version` deletes `.changeset/*.md` before `changeset publish` (or publishing
+ * a draft GitHub Release) creates the new `v*` tag, and merging a legacy branch
+ * (such as 2.x `master` carrying `v2.*`) can also expose an older side-branch
+ * tag closer in graph distance. Preferring `versionCommit` whenever it is not
+ * yet an ancestor of `tag` prevents regenerating already-consumed changesets.
  */
 export function latestChangesetBaseline(cwd = ROOT) {
   const tag = latestReleaseTag(cwd);
   const versionCommit = latestVersionCommit(cwd);
   if (!tag) return versionCommit;
   if (!versionCommit) return tag;
-  return !isAncestor(versionCommit, tag, cwd) && isAncestor(tag, versionCommit, cwd) ? versionCommit : tag;
+  return isAncestor(versionCommit, tag, cwd) ? tag : versionCommit;
 }
 
 /**

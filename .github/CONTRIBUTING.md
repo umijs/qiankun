@@ -77,17 +77,17 @@ For major features or breaking changes, please create an Issue first to discuss:
 
 ### 2. Create a Branch
 
-Create a feature branch based on the `next` branch (default development branch):
+Create a feature branch based on the `master` branch (default development branch):
 
 ```bash
-git checkout next
-git pull origin next
+git checkout master
+git pull origin master
 git checkout -b feature/your-feature-name
 # or
 git checkout -b fix/bug-description
 ```
 
-Note: The project uses `next` as the main development branch (as configured in changeset).
+Note: The project uses `master` as the main development branch (as configured in changeset).
 
 ### 3. Code Development
 
@@ -316,7 +316,7 @@ When submitting feature requests, please:
 
 ## Release Process
 
-This project uses commit-driven release automation built on [Changesets](https://github.com/changesets/changesets). Ordinary pull requests do **not** add a `.changeset/*.md` file. Release metadata is derived from the Conventional Commits merged into `next`.
+This project uses commit-driven release automation built on [Changesets](https://github.com/changesets/changesets). Ordinary pull requests do **not** add a `.changeset/*.md` file. Release metadata is derived from the Conventional Commits merged into `master`.
 
 See [`.changeset/README.md`](../.changeset/README.md) for the bump rules and full release flow.
 
@@ -328,7 +328,7 @@ See [`.changeset/README.md`](../.changeset/README.md) for the bump rules and ful
 
 ### For Maintainers
 
-1. Merge the pull request into `next`. The `Changesets` workflow scans the unreleased commits and creates or updates the `chore: update versions` pull request.
+1. Merge the pull request into `master`. The `Changesets` workflow scans the unreleased commits and creates or updates the `chore: update versions` pull request.
 2. Review the package versions and changelog entries in that release pull request.
 3. Merge the release pull request. The workflow publishes the changed packages and creates one aggregated GitHub Release.
 

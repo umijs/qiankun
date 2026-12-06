@@ -3,7 +3,7 @@ name: Changesets
 on:
   push:
     branches:
-      - next
+      - master
 
 permissions:
   id-token: write

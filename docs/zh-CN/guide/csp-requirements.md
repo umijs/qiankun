@@ -73,7 +73,7 @@ JSON、CSS、WASM 等带类型的模块导入会保留原始 URL，交由浏览�
 2. 在目标浏览器中分别验证首次加载、动态资源加载、卸载后重新挂载，以及实际使用的 ESM 和样式隔离路径。
 3. 查看控制台的 CSP 违规信息，区分被阻止的是 Blob 脚本、内联 import map、内联脚本或样式，还是 fetch 的目标来源。
 
-仓库中的 [Classic CSP 用例](https://github.com/umijs/qiankun/blob/next/e2e/tests/sandbox-js.spec.ts)、[ESM CSP 用例](https://github.com/umijs/qiankun/blob/next/e2e/tests/esm-sandbox.spec.ts)和[独立沙箱用例](https://github.com/umijs/qiankun/blob/next/e2e/tests/standalone-sandbox.spec.ts)覆盖了不含 `'unsafe-eval'` 的策略。这些用例仍放行 Blob 和内联内容，不能作为 nonce 策略已经受支持的依据。
+仓库中的 [Classic CSP 用例](https://github.com/umijs/qiankun/blob/master/e2e/tests/sandbox-js.spec.ts)、[ESM CSP 用例](https://github.com/umijs/qiankun/blob/master/e2e/tests/esm-sandbox.spec.ts)和[独立沙箱用例](https://github.com/umijs/qiankun/blob/master/e2e/tests/standalone-sandbox.spec.ts)覆盖了不含 `'unsafe-eval'` 的策略。这些用例仍放行 Blob 和内联内容，不能作为 nonce 策略已经受支持的依据。
 
 如果业务代码、第三方依赖或开发工具自身调用 `eval` / `new Function`，它们仍可能触发 CSP 拦截；qiankun 不依赖这些调用，不代表微应用也没有这类调用。
 

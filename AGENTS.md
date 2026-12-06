@@ -1,6 +1,6 @@
 # QIANKUN PROJECT KNOWLEDGE BASE
 
-**Updated:** 2026-07-06 · **Commit:** dcc42ae4 · **Branch:** next (qiankun 3.0, active dev)
+**Updated:** 2026-07-06 · **Commit:** dcc42ae4 · **Branch:** master (qiankun 3.0)
 
 Qiankun is a micro-frontend framework built on [single-spa](https://github.com/single-spa/single-spa). v3 rewrites the runtime around **streaming HTML-entry loading**, a **Proxy-membrane JS sandbox**, and native **ESM-sandbox** execution. It is a pnpm monorepo built with Vite 8; `tsc` emits package declarations.
 

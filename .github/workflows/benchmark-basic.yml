@@ -3,10 +3,10 @@ name: Basic Performance Gate
 on:
   pull_request:
     branches:
-      - next
+      - master
   push:
     branches:
-      - next
+      - master
   merge_group:
     types:
       - checks_requested

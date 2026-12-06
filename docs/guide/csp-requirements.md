@@ -73,7 +73,7 @@ Adding a nonce or hash to the same source list makes browsers ignore `'unsafe-in
 2. In your target browsers, exercise initial loading, dynamic resources, remounting after unmount, and the ESM and style isolation paths your application uses.
 3. Inspect CSP console reports to distinguish blocked Blob scripts, inline import maps, inline scripts or styles, and fetch destinations.
 
-The repository's [Classic CSP tests](https://github.com/umijs/qiankun/blob/next/e2e/tests/sandbox-js.spec.ts), [ESM CSP tests](https://github.com/umijs/qiankun/blob/next/e2e/tests/esm-sandbox.spec.ts), and [standalone sandbox test](https://github.com/umijs/qiankun/blob/next/e2e/tests/standalone-sandbox.spec.ts) cover policies without `'unsafe-eval'`. These tests still allow Blob URLs and inline content; they do not establish support for nonce policies.
+The repository's [Classic CSP tests](https://github.com/umijs/qiankun/blob/master/e2e/tests/sandbox-js.spec.ts), [ESM CSP tests](https://github.com/umijs/qiankun/blob/master/e2e/tests/esm-sandbox.spec.ts), and [standalone sandbox test](https://github.com/umijs/qiankun/blob/master/e2e/tests/standalone-sandbox.spec.ts) cover policies without `'unsafe-eval'`. These tests still allow Blob URLs and inline content; they do not establish support for nonce policies.
 
 Application code, third-party dependencies, or development tools that call `eval` / `new Function` can still trigger CSP violations. qiankun's independence from those calls does not mean your micro-apps are free of them.
 

@@ -3,7 +3,7 @@ name: Deploy Docs to Cloudflare Pages
 on:
   push:
     branches:
-      - next
+      - master
     paths:
       - "docs/**"
       - ".github/workflows/cloudflare-pages.yml"
@@ -13,7 +13,7 @@ on:
       - ".github/workflows/cloudflare-pages.yml"
   workflow_dispatch:
 
-# Scope concurrency per ref so a PR preview and the production (next) deploy
+# Scope concurrency per ref so a PR preview and the production (master) deploy
 # never cancel each other; a newer push to the same ref supersedes the old one.
 concurrency:
   group: cloudflare-pages-${{ github.event.pull_request.number || github.ref_name }}
@@ -30,7 +30,7 @@ jobs:
       pull-requests: write
     env:
       # PRs deploy to a stable per-PR preview branch (pr-<number>); pushes and
-      # manual runs deploy under their own ref name (next => production).
+      # manual runs deploy under their own ref name (master => production).
       DEPLOY_BRANCH: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref_name }}
 
     steps:
