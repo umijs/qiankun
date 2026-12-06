@@ -1,0 +1,20 @@
+docs/api/configuration.md
+  h_4e26d9086a757b 106
+docs/concepts/lifecycle-and-props.md
+  h_4e26d9086a757b 86,91
+docs/errors/lifecycle-missing.md
+  h_4e26d9086a757b 34
+docs/zh-CN/concepts/lifecycle-and-props.md
+  h_4e26d9086a757b 86,91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8d868c25f8c21a73b2736439434788dfc6266401",
+  "prompts": {},
+  "humans": {
+    "h_4e26d9086a757b": {
+      "author": "Kuitos <kuitos.lau@gmail.com>"
+    }
+  }
+}
