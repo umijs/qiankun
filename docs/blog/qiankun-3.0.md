@@ -1,6 +1,8 @@
-# Announcing qiankun 3.0
+# qiankun 3.0: A Micro-Frontend Runtime for Modern Browsers
 
 > Three years since our last major release
+
+![qiankun 3.0: A Micro-Frontend Runtime for Modern Browsers](/blog/qiankun-3.0-cover-en.png)
 
 Since open-sourcing 1.0 in 2019 and evolving into a micro-app loader in 2.0 in 2020, qiankun has powered a large number of enterprise web applications. Yet 2.x was designed for the Webpack UMD and IE-compatibility era. As Vite, native ESM, and newer web standards became the norm, stacking more features on top of 2.x's foundation was no longer sustainable.
 
