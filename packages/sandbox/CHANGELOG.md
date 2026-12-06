@@ -1,5 +1,54 @@
 # @qiankunjs/sandbox
 
+## 1.0.0
+
+### Major Changes
+
+- 5d7d92a: Release 1.0.0 alongside qiankun 3.0.0
+
+### Minor Changes
+
+- feat(qiankun): unload micro app generations and release owned resources (#3204)
+- 1c5458c: feat(qiankun): container occupancy gate + sandbox pipeline-mark internalization (#3169)
+- 1c5458c: feat(sandbox): align Compartment module loading (#3159)
+- 1c5458c: feat(qiankun): expose compartment sandbox configuration and plugins (#3160)
+- 1c5458c: feat(sandbox): expose standalone sandbox controller (#3161)
+- feat(sandbox): route insertAdjacentElement through the dynamic append pipeline (#3223)
+- feat: add typed exports for published packages (#3189)
+- feat(esm-sandbox): detect unsupported native ESM environments (#3216)
+- feat: add stable qiankun error codes and solution links (#3199)
+
+### Patch Changes
+
+- 1c5458c: refactor(sandbox): align Compartment global and classic-script semantics (#3155)
+- perf(esm-sandbox): isolate module source fetch cache (#3196)
+- fix(sandbox): patch virtual head before document access
+- 1c5458c: fix(sandbox): lazily mirror globals and expand performance benchmarks (#3148)
+- 1c5458c: fix: make preloads consumable, unclog the stylesheet ledger, and stabilize the perf gate (#3163)
+- fix(sandbox): keep dynamic stylesheets in their sandbox and order across remounts (#3228)
+- refactor: narrow the public qiankun API surface (#3200)
+- fix(esm-sandbox): preserve real src and data-consumed on ESM script elements (#3233)
+- 1c5458c: refactor(sandbox): converge dynamic DOM attribution on the insertion point (#3165)
+- fix(style-isolation): preserve CSS-in-JS animations and updates (#3229)
+- fix: strengthen browser behavior coverage and runtime isolation (#3224)
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies [1c5458c]
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies [5d7d92a]
+  - @qiankunjs/shared@1.0.0
+
 ## 0.1.0-rc.18
 
 ### Minor Changes
