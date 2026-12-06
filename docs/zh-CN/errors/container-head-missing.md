@@ -1,5 +1,7 @@
 # container-head-missing：容器内缺少 head 节点
 
+[English](/errors/container-head-missing)
+
 ## 触发原因
 
 沙箱访问代理 `document.head`，或重新挂载时恢复 head 中的样式，但容器内没有容器协议要求的 `<qiankun-head>` 节点。

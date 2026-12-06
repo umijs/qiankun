@@ -424,8 +424,8 @@ if (window.__POWERED_BY_QIANKUN__) {
 
 ## 相关内容
 
-- [AppConfiguration](/zh-CN/api/configuration)——各配置项的完整说明。
-- [生命周期钩子（`LifeCycles`）](/zh-CN/api/lifecycles)——框架级钩子参考。
-- [registerMicroApps](/zh-CN/api/register-micro-apps) 和 [loadMicroApp](/zh-CN/api/load-micro-app)——使用这些类型的 API。
-- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)——生命周期参数的传递方式。
-- [从 qiankun 2.x 迁移](/zh-CN/cookbook/migrate-from-2x)——不兼容类型变更。
+- [AppConfiguration](/zh-CN/api/configuration)：各配置项的完整说明。
+- [生命周期钩子（`LifeCycles`）](/zh-CN/api/lifecycles)：框架级钩子参考。
+- [registerMicroApps](/zh-CN/api/register-micro-apps) 和 [loadMicroApp](/zh-CN/api/load-micro-app)：使用这些类型的 API。
+- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)：生命周期参数的传递方式。
+- [从 qiankun 2.x 迁移](/zh-CN/cookbook/migrate-from-2x)：不兼容类型变更。

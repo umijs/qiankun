@@ -1,5 +1,7 @@
 # app-unloaded：微应用已销毁
 
+[English](/errors/app-unloaded)
+
 ## 触发原因
 
 微应用已经通过 `unload()`、`unloadMicroApp()` 或 `unloadApplication()` 销毁，或者因为 `bootstrap` 失败被 qiankun 销毁（此时错误的 `cause` 是那次 `bootstrap` 错误），相关代码仍在使用已销毁的实例：

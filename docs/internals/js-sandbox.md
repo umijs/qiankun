@@ -146,7 +146,7 @@ There's a single external option, on [`AppConfiguration`](/api/configuration):
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sandbox` | `boolean` | `true` | Enables the JS sandbox. Set it to `false` to run the app directly in the main app's real global scope. |
+| `sandbox` | `boolean \| SandboxConfiguration` | `true` | Enables the JS sandbox. Set it to `false` to run the app directly in the main app's real global scope, or pass an object to configure the sandbox while keeping isolation enabled. |
 
 ```ts
 import { registerMicroApps } from 'qiankun';

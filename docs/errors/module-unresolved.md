@@ -1,5 +1,7 @@
 # module-unresolved: Unresolved module specifier
 
+[中文](/zh-CN/errors/module-unresolved)
+
 ## Cause
 
 The default module resolver received a bare specifier that matches neither the micro app's import map nor its `modules` configuration, and cannot be resolved as a URL-like specifier.

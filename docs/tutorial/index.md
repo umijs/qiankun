@@ -1,6 +1,6 @@
 # Tutorial: build a main app and a micro-app
 
-This tutorial builds a small qiankun setup by hand. You will create two independent React applications and use `loadMicroApp` to mount one inside the other. No qiankun scaffolder is involved, so the application contract remains visible without introducing route orchestration or runtime internals.
+This tutorial builds a small qiankun setup by hand. You will create two independent React applications and use `loadMicroApp` to mount one inside the other. No Agent skill is involved, so the application contract remains visible without introducing route orchestration or runtime internals.
 
 For the shortest path to a working project, follow [Getting started](/guide/getting-started) instead.
 

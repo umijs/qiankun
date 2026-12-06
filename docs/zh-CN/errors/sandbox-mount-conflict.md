@@ -1,5 +1,7 @@
 # sandbox-mount-conflict：沙箱挂载状态冲突
 
+[English](/errors/sandbox-mount-conflict)
+
 ## 触发原因
 
 调用沙箱控制器的 `mount()` 时，沙箱不处于可挂载的状态：

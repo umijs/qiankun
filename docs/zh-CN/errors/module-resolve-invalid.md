@@ -1,5 +1,7 @@
 # module-resolve-invalid：模块解析结果无效
 
+[English](/errors/module-resolve-invalid)
+
 ## 触发原因
 
 `resolveHook` 的返回值不是非空字符串。

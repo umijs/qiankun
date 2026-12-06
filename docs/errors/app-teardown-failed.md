@@ -1,5 +1,7 @@
 # app-teardown-failed: Micro app teardown failed
 
+[中文](/zh-CN/errors/app-teardown-failed)
+
 ## Cause
 
 The final cleanup step of disposing of a micro app threw a value that is not an `Error`, such as a string. This step includes the sandbox's own cleanup and the `dispose` hooks of custom sandbox plugins.

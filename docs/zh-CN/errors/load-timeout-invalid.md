@@ -1,5 +1,7 @@
 # load-timeout-invalid：加载超时配置无效
 
+[English](/errors/load-timeout-invalid)
+
 ## 触发原因
 
 应用配置中的 `loadTimeout` 不是有限的非负数，例如负数、`NaN` 或 `Infinity`。

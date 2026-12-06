@@ -114,7 +114,7 @@ sequenceDiagram
 
 ## 相关内容
 
-- [registerMicroApps](/zh-CN/api/register-micro-apps)——注册路由驱动的微应用。
-- [start](/zh-CN/api/start)——启动 single-spa 的路由处理并派发生命周期事件。
-- [应用间共享状态与通信](/zh-CN/cookbook/communicate-between-apps)——v3 中替代 2.x 全局状态 API 的方案。
-- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)——微应用挂载阶段在完整生命周期中的位置。
+- [registerMicroApps](/zh-CN/api/register-micro-apps)：注册路由驱动的微应用。
+- [start](/zh-CN/api/start)：启动 single-spa 的路由处理并派发生命周期事件。
+- [应用间共享状态与通信](/zh-CN/cookbook/communicate-between-apps)：v3 中替代 2.x 全局状态 API 的方案。
+- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)：微应用挂载阶段在完整生命周期中的位置。

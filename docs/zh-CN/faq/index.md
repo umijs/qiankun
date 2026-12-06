@@ -14,15 +14,15 @@
 
 应先在网络（Network）面板中定位首个失败请求，检查最终 URL、响应状态和 `Access-Control-Allow-Origin`。启用样式隔离后，外部 CSS 资源同样需要正确配置 CORS。
 
-## 为什么出现 `more than one entry script` 错误？
+## 为什么出现 `entry-duplicate`（入口脚本重复）错误？
 
-一个 HTML Entry 最多只能包含一个带有 `entry` 属性的外部脚本。请勿为多个代码分块手动添加该标记；应由构建插件标记实际入口。相关约定见 [HTML Entry](/zh-CN/concepts/html-entry-loading)。
+一个 HTML Entry 最多只能包含一个带有 `entry` 属性的外部脚本。请勿为多个代码分块手动添加该标记；应由构建插件标记实际入口。相关约定见 [HTML Entry](/zh-CN/concepts/html-entry-loading)，排查方法见 [entry-duplicate：`entry` 脚本重复](/zh-CN/errors/entry-duplicate)。
 
-## 为什么出现 `lifecycle functions not found` 错误？
+## 为什么出现 `lifecycle-missing`（生命周期导出不完整）错误？
 
 微应用必须导出 `bootstrap`、`mount` 和 `unmount`。原生 ESM 应用可使用具名导出或默认生命周期对象；Classic 构建则需要正确配置打包输出。
 
-应先按照对应的 [Vite](/zh-CN/cookbook/prepare-a-vite-app) 或 [Webpack](/zh-CN/cookbook/prepare-a-webpack-app) 指南检查入口配置，再查看[生命周期契约](/zh-CN/concepts/lifecycle-and-props)。
+应先按照对应的 [Vite](/zh-CN/cookbook/prepare-a-vite-app) 或 [Webpack](/zh-CN/cookbook/prepare-a-webpack-app) 指南检查入口配置，再查看[微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)和 [lifecycle-missing：生命周期导出不完整](/zh-CN/errors/lifecycle-missing)。
 
 ## 支持 Vite 和原生 ESM 吗？
 

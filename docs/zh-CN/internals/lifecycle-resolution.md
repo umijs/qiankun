@@ -4,7 +4,7 @@
 
 qiankun 通过 HTML Entry 加载微应用，而不是直接导入约定的模块。因此，入口脚本执行完成后，qiankun 需要从其导出中解析生命周期函数，并在对应阶段调用这些函数。本页说明微应用的导出约定、生命周期对象的解析顺序、主应用钩子与微应用生命周期的区别，以及 props 和运行时标记的传递方式。
 
-如果只需了解如何在微应用中导出生命周期，请参阅[教程](/zh-CN/tutorial/build-the-micro-app)、[Vite 接入指南](/zh-CN/cookbook/prepare-a-vite-app)或 [Webpack 接入指南](/zh-CN/cookbook/prepare-a-webpack-app)。
+如果只需了解如何在微应用中导出生命周期，请参阅[教程](/zh-CN/tutorial/build-the-micro-app)、[接入 Vite 应用](/zh-CN/cookbook/prepare-a-vite-app)或[接入 Webpack 应用](/zh-CN/cookbook/prepare-a-webpack-app)。
 
 ## 微应用导出约定
 
@@ -221,7 +221,7 @@ if (window.__POWERED_BY_QIANKUN__) {
 }
 ```
 
-对于 Webpack 应用，需要将 `__INJECTED_PUBLIC_PATH_BY_QIANKUN__` 赋给 `__webpack_public_path__`，以便延迟加载的代码分块根据正确的源（origin）解析。具体配置见 [Webpack 接入指南](/zh-CN/cookbook/prepare-a-webpack-app)。
+对于 Webpack 应用，需要将 `__INJECTED_PUBLIC_PATH_BY_QIANKUN__` 赋给 `__webpack_public_path__`，以便延迟加载的代码分块根据正确的源（origin）解析。具体配置见[接入 Webpack 应用](/zh-CN/cookbook/prepare-a-webpack-app)。
 
 ## 重新挂载与 `unload`
 

@@ -1,5 +1,7 @@
 # module-rewrite-invalid：模块改写区间异常
 
+[English](/errors/module-rewrite-invalid)
+
 ## 触发原因
 
 ESM 源码改写时，两个修改区间发生了不符合包含关系的部分重叠，或纯文本替换区间中出现了子修改区间。这表示引擎的内部改写约束未得到满足。

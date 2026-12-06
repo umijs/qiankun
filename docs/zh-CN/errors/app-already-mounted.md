@@ -1,5 +1,7 @@
 # app-already-mounted：微应用已挂载
 
+[English](/errors/app-already-mounted)
+
 ## 触发原因
 
 调用句柄的 `mount()` 时，轮到这次挂载执行时应用已经处于挂载状态。常见情形：

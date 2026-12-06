@@ -1,5 +1,7 @@
 # compartment-disposed: Disposed isolation instance
 
+[中文](/zh-CN/errors/compartment-disposed)
+
 ## Cause
 
 Code attempted to use a Compartment or ESM execution instance after `dispose()`, or disposal canceled unfinished work. Common cases:

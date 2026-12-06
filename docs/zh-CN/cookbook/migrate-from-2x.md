@@ -386,7 +386,7 @@ try {
 
 ## 运行环境与工具链下限
 
-- **开发工具链**：本仓库要求 Node `^22.15.0 || >=24.0.0` 和 `pnpm@11.13.1`。接入项目还应满足其构建工具的要求；这不是浏览器运行时的 Node 依赖。
+- **开发工具链**：qiankun 浏览器运行时本身不依赖 Node 版本；接入项目只需满足自身构建工具（Vite / Webpack）及 `@qiankunjs/bundler-plugin` 所需的 Node 版本。
 - **浏览器**：以[浏览器支持](/zh-CN/guide/browser-support)为准，分别评估基础运行时、原生 ESM 和样式隔离。v3 不支持 IE，也不会自动退化成快照沙箱。
 
 调用 `start()` 之前，应先使用 v3 新增的 [`isRuntimeCompatible`](/zh-CN/api/is-runtime-compatible) 检查所需的运行时能力：

@@ -1,5 +1,7 @@
 # module-hooks-conflict: Conflicting module hooks
 
+[中文](/zh-CN/errors/module-hooks-conflict)
+
 ## Cause
 
 The configuration provides both `importHook` and `loadHook`, but they do not reference the same function.

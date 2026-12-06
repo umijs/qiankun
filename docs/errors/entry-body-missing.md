@@ -1,5 +1,7 @@
 # entry-body-missing: Missing entry response body
 
+[中文](/zh-CN/errors/entry-body-missing)
+
 ## Cause
 
 The HTML entry response has a `null` `Response.body`, so the loader cannot obtain a response stream for parsing.

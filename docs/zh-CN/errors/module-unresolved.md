@@ -1,5 +1,7 @@
 # module-unresolved：模块说明符无法解析
 
+[English](/errors/module-unresolved)
+
 ## 触发原因
 
 默认模块解析器遇到裸模块说明符，但微应用的导入映射（import map）和 `modules` 配置均未命中，且该说明符不能按 URL 形式解析。

@@ -1,5 +1,7 @@
 # module-registration-sealed: Document module registration is closed
 
+[中文](/zh-CN/errors/module-registration-sealed)
+
 ## Cause
 
 The first call to `importDocumentModules()` closes the document module set to further registration. Calling `registerDocumentModule()` afterward throws this error.

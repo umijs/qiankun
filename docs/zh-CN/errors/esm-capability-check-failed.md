@@ -1,10 +1,12 @@
 # esm-capability-check-failed：ESM 能力检测未完成
 
+[English](/errors/esm-capability-check-failed)
+
 ## 触发原因
 
 ESM 能力检测的同源 iframe 无法访问、初始化失败、脚本被强制 CSP 拦截，或检测在 5 秒内未完成。该错误表示检测受到环境限制，不能据此认定浏览器不支持动态多 import map。
 
-检测会清理 iframe、事件处理器和临时 blob URL，结果在同一宿主文档中复用。若应用配置的 `loadTimeout` 更早到期，宿主可能先收到 `load-timeout`。
+检测会清理 iframe、事件处理器和临时 blob URL，结果在同一宿主文档中复用。若应用配置的 `loadTimeout` 更早到期，主应用可能先收到 `load-timeout`。
 
 ## 排查步骤
 

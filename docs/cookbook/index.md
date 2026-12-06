@@ -24,31 +24,6 @@ This is the collection of hands-on recipes for the common jobs you'll do with qi
 | [Extend the sandbox with plugins](/cookbook/sandbox-plugins) | Write an isolation plugin so your own side effects are captured, released, and rebuilt along with the built-in ones. |
 | [Use the sandbox standalone](/cookbook/standalone-sandbox) | Reach for `@qiankunjs/sandbox` on its own to isolate third-party scripts without loading a whole micro-app. |
 
-## Quick routing
-
-Not sure which recipe to open? Match it to your goal.
-
-```mermaid
-flowchart TD
-  A[What do you want to do?] --> B[Styles pollute across apps]
-  A --> C[First paint or navigation feels slow]
-  A --> D[A micro-app fails to load or mount]
-  A --> E[Apps need to share data]
-  A --> F[Coming from qiankun 2.x]
-  A --> G[Get a sub-app ready to be loaded]
-  A --> H[Show more than one app at once]
-
-  B --> B1[Enable style isolation]
-  C --> C1[Optimize loading]
-  D --> D1[Handle errors]
-  E --> E1[Communicate between apps]
-  F --> F1[Migrate from 2.x]
-  G --> G1{Which bundler?}
-  G1 -->|Vite| G2[Prepare a Vite app]
-  G1 -->|Webpack| G3[Prepare a Webpack app]
-  H --> H1[Run multiple instances]
-```
-
 ::: tip Use loadMicroApp by default
 Recipes pass [`AppConfiguration`](/api/configuration) as the second argument to [`loadMicroApp`](/api/load-micro-app) by default. Route-driven apps put the same configuration in an app's `configuration` field for `registerMicroApps`; field definitions and defaults are maintained only in the configuration reference.
 :::

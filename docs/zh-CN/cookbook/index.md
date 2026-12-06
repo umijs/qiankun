@@ -24,31 +24,6 @@
 | [用插件扩展沙箱](/zh-CN/cookbook/sandbox-plugins) | 编写隔离插件，让自定义副作用与内置插件一样被捕获、释放和重建。 |
 | [独立使用沙箱](/zh-CN/cookbook/standalone-sandbox) | 单独使用 `@qiankunjs/sandbox` 隔离第三方脚本，无需加载完整的微应用。 |
 
-## 按目标选择指南
-
-可根据具体任务选择对应指南：
-
-```mermaid
-flowchart TD
-  A[需要完成什么任务?] --> B[避免应用间的样式冲突]
-  A --> C[缩短首次加载或切换耗时]
-  A --> D[排查微应用加载或挂载失败]
-  A --> E[在应用之间共享数据]
-  A --> F[从 qiankun 2.x 迁移]
-  A --> G[将现有应用改造为微应用]
-  A --> H[同时显示多个微应用]
-
-  B --> B1[启用样式隔离]
-  C --> C1[优化加载]
-  D --> D1[处理错误]
-  E --> E1[应用间通信]
-  F --> F1[从 2.x 迁移]
-  G --> G1{使用哪种构建工具?}
-  G1 -->|Vite| G2[接入 Vite 应用]
-  G1 -->|Webpack| G3[接入 Webpack 应用]
-  H --> H1[运行多个实例]
-```
-
 ::: tip 默认使用 loadMicroApp
 本节示例默认将 [`AppConfiguration`](/zh-CN/api/configuration) 作为 [`loadMicroApp`](/zh-CN/api/load-micro-app) 的第二个参数传入。对于由路由驱动的应用，可将同一配置写入 `registerMicroApps` 的应用 `configuration` 字段。完整字段和默认值见配置参考。
 :::
@@ -59,6 +34,6 @@ qiankun v3 已移除 2.x 中的 `initGlobalState`、`onGlobalStateChange` 和 `s
 
 ## 相关
 
-- [API 总览](/zh-CN/api/)——所有公开导出和类型
-- [加载一个微应用实例](/zh-CN/concepts/architecture)——`loadMicroApp` 的运行模型
-- [常见问题](/zh-CN/faq/index)——常见问题及简要解答
+- [API 总览](/zh-CN/api/)：所有公开导出和类型
+- [加载一个微应用实例](/zh-CN/concepts/architecture)：`loadMicroApp` 的运行模型
+- [常见问题](/zh-CN/faq/index)：常见问题及简要解答

@@ -1,5 +1,7 @@
 # sandbox-mount-conflict: Sandbox mount state conflict
 
+[中文](/zh-CN/errors/sandbox-mount-conflict)
+
 ## Cause
 
 `mount()` was called on a sandbox controller that is not in a mountable state:

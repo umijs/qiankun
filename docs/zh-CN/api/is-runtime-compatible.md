@@ -63,7 +63,7 @@ ESM 沙箱会在首次加载模块前单独执行异步能力检测，通过 `mo
 
 ## 相关内容
 
-- [`loadMicroApp`](/zh-CN/api/load-micro-app)。
+- [loadMicroApp](/zh-CN/api/load-micro-app)。
 - [原生 ESM 支持](/zh-CN/concepts/esm-sandbox)。
 - [浏览器支持](/zh-CN/guide/browser-support)。
 - [快速上手](/zh-CN/guide/getting-started)。

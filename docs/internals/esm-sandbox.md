@@ -85,7 +85,7 @@ A non-entry module that throws, including through rejected top-level `await`, is
 
 The engine works with two layers of import map, and they never mix:
 
-- **The sub-app's own map** (`<script type="importmap">`) is parsed into an internal table (`bareSpecifier → absolute URL`) and used only to resolve the sub-app's bare specifiers. Only the `imports` field is honored — `scopes` is parsed, warned about, and ignored in v1.
+- **The sub-app's own map** (`<script type="importmap">`) is parsed into an internal table (`bareSpecifier → absolute URL`) and used only to resolve the sub-app's bare specifiers. Only the `imports` field is honored — `scopes` is parsed, warned about, and ignored in the current version.
 - **The injected runtime map** maps `<instanceKey>/<absoluteUrl>` to the blob URL the browser actually imports.
 
 Native import maps are document-level, append-only, and first-wins on conflict. Isolation between instances therefore rests entirely on the instance key:
@@ -97,7 +97,7 @@ instanceKey = `__qk_${appName}_${instanceId}_${++instanceSeq}__`
 `instanceSeq` is a global monotonic counter that is **never reused**, so a retired key can never collide with a live entry. Only fresh entries are appended; a genuine collision on the same specifier with a different target logs a `console.error` (the browser silently keeps the first).
 
 ::: info Long-lived shells accumulate entries
-Because import-map entries are irrevocable in a real document, a shell that repeatedly loads and unloads micro-apps accumulates dead entries — unbounded string growth over the page's lifetime. This is a documented v1 limitation.
+Because import-map entries are irrevocable in a real document, a shell that repeatedly loads and unloads micro-apps accumulates dead entries — unbounded string growth over the page's lifetime. This is a documented limitation of the current version.
 :::
 
 ## Realm bridge and redeclaration probing

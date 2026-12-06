@@ -1,5 +1,7 @@
 # module-redirect-cycle: Module redirect cycle
 
+[中文](/zh-CN/errors/module-redirect-cycle)
+
 ## Cause
 
 A module descriptor redirect chain reaches the same canonical specifier again, such as `a -> b -> a`.

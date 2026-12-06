@@ -1,5 +1,7 @@
 # container-required: Missing app container
 
+[中文](/zh-CN/errors/container-required)
+
 ## Cause
 
 Style isolation was enabled without a `container` option, or a DOM isolation plugin could not obtain a container while running or rebuilding side effects.

@@ -1,5 +1,7 @@
 # lifecycle-missing：生命周期导出不完整
 
+[English](/errors/lifecycle-missing)
+
 ## 触发原因
 
 qiankun 未能从微应用入口取得完整的生命周期对象。入口的命名导出、默认导出、沙箱最后写入的全局属性，以及以应用名称命名的全局属性，均未同时提供 `bootstrap`、`mount` 和 `unmount` 三个函数。
@@ -12,9 +14,24 @@ qiankun 未能从微应用入口取得完整的生命周期对象。入口的命
 
 ## 解决办法
 
-ESM 入口可以分别导出三个生命周期函数，也可以默认导出包含这三个函数的对象。非 ESM 脚本应通过构建工具的库导出配置，将完整生命周期对象暴露给沙箱。修正导出后重新构建并部署微应用；仅在源码中声明函数而未导出，不能满足此要求。
+ESM 入口可以分别导出三个生命周期函数，也可以默认导出包含这三个函数的对象：
+
+```ts
+export async function bootstrap() {}
+export async function mount(props: { container: HTMLElement }) {
+  // 在 props.container 内渲染应用
+}
+export async function unmount() {
+  // 销毁应用实例并释放资源
+}
+```
+
+非 ESM 脚本应通过构建工具的库导出配置（推荐使用 `@qiankunjs/bundler-plugin`），将完整生命周期对象暴露给沙箱。修正导出后重新构建并部署微应用；仅在源码中声明函数而未导出，不能满足此要求。
 
 ## 相关内容
 
+- [微应用生命周期与 props](/zh-CN/concepts/lifecycle-and-props)
+- [接入 Vite 应用](/zh-CN/cookbook/prepare-a-vite-app)
+- [接入 Webpack 应用](/zh-CN/cookbook/prepare-a-webpack-app)
 - [错误码与解决办法](/zh-CN/errors/)
 - [lifecycle-missing: Missing lifecycle exports](/errors/lifecycle-missing)

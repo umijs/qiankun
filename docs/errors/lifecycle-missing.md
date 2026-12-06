@@ -1,5 +1,7 @@
 # lifecycle-missing: Missing lifecycle exports
 
+[中文](/zh-CN/errors/lifecycle-missing)
+
 ## Cause
 
 qiankun could not obtain a complete lifecycle object from the micro app entry. The entry's named exports, default export, the last global property written in the sandbox, and the global property named after the app all failed to provide `bootstrap`, `mount`, and `unmount` as functions.
@@ -12,9 +14,24 @@ qiankun could not obtain a complete lifecycle object from the micro app entry. T
 
 ## Solution
 
-An ESM entry can export the three lifecycle functions individually or default-export an object containing them. For a classic script entry, configure the bundler's library output to expose the complete lifecycle object to the sandbox. Rebuild and deploy after correcting the exports; declaring the functions without exporting them does not satisfy this requirement.
+An ESM entry can export the three lifecycle functions individually or default-export an object containing them:
+
+```ts
+export async function bootstrap() {}
+export async function mount(props: { container: HTMLElement }) {
+  // Render inside props.container
+}
+export async function unmount() {
+  // Destroy the app instance and release resources
+}
+```
+
+For a classic script entry, configure the bundler's library output (recommended: `@qiankunjs/bundler-plugin`) to expose the complete lifecycle object to the sandbox. Rebuild and deploy after correcting the exports; declaring the functions without exporting them does not satisfy this requirement.
 
 ## Related
 
+- [Micro-app lifecycle and props](/concepts/lifecycle-and-props)
+- [Prepare a Vite micro-app](/cookbook/prepare-a-vite-app)
+- [Make a Webpack app qiankun-ready](/cookbook/prepare-a-webpack-app)
 - [Error codes and solutions](/errors/)
 - [lifecycle-missing：生命周期导出不完整](/zh-CN/errors/lifecycle-missing)
