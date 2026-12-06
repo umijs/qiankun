@@ -25,9 +25,9 @@
 
 # qiankun（乾坤）
 
-> [!WARNING]
+> [!NOTE]
 >
-> 🚧 qiankun 3.0 正在密集开发中，进展见[路线图](https://github.com/umijs/qiankun/discussions/1378)。在找 qiankun 2.x？它的文档在 [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)。
+> qiankun 3.0 已正式发布，详见[发布说明](https://www.qiankunjs.com/zh-CN/blog/qiankun-3.0)与 [2.x 升级指南](https://www.qiankunjs.com/zh-CN/cookbook/migrate-from-2x)。在找 qiankun 2.x？它的文档在 [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)。
 
 > 乾为天，坤为地，乾坤即宇宙——正如它的名字，qiankun 可以承载一切。
 
@@ -164,7 +164,7 @@ pnpm start:example
 
 ## 🎯 路线图
 
-qiankun 3.0 正在密集开发中，计划与相关讨论见 [3.0 路线图](https://github.com/umijs/qiankun/discussions/1378)。
+qiankun 3.0 已正式发布（详见[发布说明](https://www.qiankunjs.com/zh-CN/blog/qiankun-3.0)），后续规划与讨论见 [3.0 路线图](https://github.com/umijs/qiankun/discussions/1378)。
 
 ## 🤝 参与贡献
 
