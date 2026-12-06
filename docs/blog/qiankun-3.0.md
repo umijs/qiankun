@@ -254,10 +254,11 @@ npx skills add umijs/qiankun
 
 To see it in action right away, visit the live demo at [examples.qiankunjs.com](https://examples.qiankunjs.com). It includes both React and Vue hosts, micro-apps across multiple stacks, and a standalone sandbox demo where you can test global variables, timers, and style isolation directly.
 
-Full docs and API references live at [www.qiankunjs.com](/). If you run into issues, feel free to open an issue on GitHub 👻.
+Alongside 3.0, we also launched a redesigned logo and a standalone documentation site at [www.qiankunjs.com](/), with refreshed tutorials, cookbooks, API references, error troubleshooting guides, and runtime internals. The previous site at `qiankun.umijs.org` redirects automatically, and the 2.x documentation remains archived at [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org). If you run into issues, feel free to open an issue on GitHub 👻.
 
 - GitHub: [https://github.com/umijs/qiankun](https://github.com/umijs/qiankun)
 - Documentation: [https://www.qiankunjs.com](https://www.qiankunjs.com)
+- 2.x Docs Archive: [https://v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)
 - Live examples: [https://examples.qiankunjs.com](https://examples.qiankunjs.com)
 - 3.0 Roadmap: [https://github.com/umijs/qiankun/discussions/1378](https://github.com/umijs/qiankun/discussions/1378)
 
