@@ -1,0 +1,16 @@
+README.md
+  h_4e26d9086a757b 197
+README.zh-CN.md
+  h_4e26d9086a757b 197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8880a91c39c12ac17f2382684966e340c5a8530e",
+  "prompts": {},
+  "humans": {
+    "h_4e26d9086a757b": {
+      "author": "Kuitos <kuitos.lau@gmail.com>"
+    }
+  }
+}
