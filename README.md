@@ -194,6 +194,7 @@ Thanks to all the contributors!
 
 - [single-spa](https://github.com/single-spa/single-spa) — what an awesome meta-framework for micro-frontends!
 - [writable-dom](https://github.com/marko-js/writable-dom/) — utility to stream HTML content into a live document.
+- [es-module-lexer](https://github.com/guybedford/es-module-lexer) — fast, lightweight ES module lexer powering the native ESM sandbox.
 
 ## 📄 License
 

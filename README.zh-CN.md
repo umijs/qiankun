@@ -194,6 +194,7 @@ pnpm run ci          # CI 跑的内容：build + eslint + prettier
 
 - [single-spa](https://github.com/single-spa/single-spa) —— 出色的微前端元框架！
 - [writable-dom](https://github.com/marko-js/writable-dom/) —— 将 HTML 内容流式写入现存文档的工具库。
+- [es-module-lexer](https://github.com/guybedford/es-module-lexer) —— 轻量高速的 ES 模块词法分析器，为原生 ESM 沙箱提供底层支撑。
 
 ## 📄 协议
 
