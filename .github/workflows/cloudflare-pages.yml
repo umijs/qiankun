@@ -28,6 +28,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    environment:
+      name: ${{ github.event_name != 'pull_request' && github.ref_name == 'master' && 'Production' || 'Preview' }}
+      url: ${{ github.event_name != 'pull_request' && github.ref_name == 'master' && 'https://www.qiankunjs.com' || steps.deploy.outputs.alias_url }}
     env:
       # PRs deploy to a stable per-PR preview branch (pr-<number>); pushes and
       # manual runs deploy under their own ref name (master => production).
