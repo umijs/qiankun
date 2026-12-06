@@ -83,12 +83,12 @@ await microApp.mount();
 
 ## 运行时标记
 
-微应用在 qiankun 中运行时，代理 `window` 上会注入两个只读约定标记：
+微应用在 qiankun 中运行时，qiankun 会在**该微应用自己沙箱内的 `window`** 上注入两个运行时标记，不会写入主应用的全局 `window`（仅在关闭沙箱 `sandbox: false` 时才会写入全局 `window`）：
 
 - `window.__POWERED_BY_QIANKUN__`：值为 `true`，用于区分微应用是由 qiankun 加载还是独立运行（独立运行时自行渲染，嵌入时交由 `mount` 渲染）。
 - `window.__INJECTED_PUBLIC_PATH_BY_QIANKUN__`：值为入口 URL 的源与目录，Webpack 微应用通常在入口顶部将其赋给 `__webpack_public_path__`，确保异步分块从微应用自身的源加载。
 
-类型定义见[类型参考](/zh-CN/api/types#window-扩展)。
+微应用只需在自身运行上下文中读取这两个标记，不应手动修改；类型定义见[类型参考](/zh-CN/api/types#window-扩展)。
 
 ## 挂载、卸载与重新挂载
 

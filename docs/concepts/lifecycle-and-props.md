@@ -83,12 +83,12 @@ Host lifecycle hooks (`beforeLoad`, `beforeMount`, `afterMount`, `beforeUnmount`
 
 ## Runtime flags
 
-When a micro-app runs inside qiankun, two runtime flags are set on its sandboxed `window`:
+When a micro-app runs inside qiankun, qiankun injects two runtime flags onto **that micro-app's own sandbox `window`**, not the host's global `window` (they are written to the global `window` only when `sandbox: false`):
 
 - `window.__POWERED_BY_QIANKUN__`: `true` while managed by qiankun, used to skip standalone rendering and let `mount` render instead.
 - `window.__INJECTED_PUBLIC_PATH_BY_QIANKUN__`: the origin and directory of the entry URL, typically assigned to `__webpack_public_path__` at the top of a Webpack entry so lazy chunks resolve against the micro-app's own origin.
 
-See [Types reference](/api/types) for the `Window` augmentation.
+Micro-apps should read these flags from their own execution context and avoid mutating them. See [Types reference](/api/types#window-augmentations) for the `Window` augmentation.
 
 ## Mount, unmount, and remount
 

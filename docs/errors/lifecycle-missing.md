@@ -31,7 +31,7 @@ For a classic script entry, configure the bundler's library output (recommended:
 ## Related
 
 - [Micro-app lifecycle and props](/concepts/lifecycle-and-props)
-- [Make a Vite app qiankun-ready](/cookbook/prepare-a-vite-app)
+- [Prepare a Vite micro-app](/cookbook/prepare-a-vite-app)
 - [Make a Webpack app qiankun-ready](/cookbook/prepare-a-webpack-app)
 - [Error codes and solutions](/errors/)
 - [lifecycle-missing：生命周期导出不完整](/zh-CN/errors/lifecycle-missing)
