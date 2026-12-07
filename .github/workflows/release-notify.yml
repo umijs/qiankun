@@ -3,6 +3,12 @@ name: Release Notify
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to notify (defaults to latest release)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -11,114 +17,112 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare DingTalk payload
+        id: payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          node - <<'EOF'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+
+          let release;
+          if (process.env.GITHUB_EVENT_NAME === 'release') {
+            const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+            release = event.release;
+          } else {
+            const tag = (process.env.INPUT_TAG || '').trim();
+            const endpoint = tag
+              ? `repos/${process.env.GITHUB_REPOSITORY}/releases/tags/${encodeURIComponent(tag)}`
+              : `repos/${process.env.GITHUB_REPOSITORY}/releases/latest`;
+            release = JSON.parse(execFileSync('gh', ['api', endpoint], { encoding: 'utf8' }));
+          }
+
+          const cleanedBody = (release.body || '').replace(/<!--[\s\S]*?-->\s*/g, '').trim();
+          const title = `qiankun ${release.tag_name} 发布公告`;
+          let text = `# qiankun [${release.tag_name}](${release.html_url}) 发布公告\n\n${cleanedBody}`;
+
+          const maxTotalBytes = 18000;
+          if (Buffer.byteLength(text, 'utf8') > maxTotalBytes) {
+            const suffix = `\n\n…\n\n完整内容请查看：[GitHub Release](${release.html_url})`;
+            const maxBytes = maxTotalBytes - Buffer.byteLength(suffix, 'utf8');
+            let truncated = text;
+            while (Buffer.byteLength(truncated, 'utf8') > maxBytes) {
+              truncated = truncated.slice(0, -100);
+            }
+            const lastNewline = truncated.lastIndexOf('\n');
+            if (lastNewline > 0) truncated = truncated.slice(0, lastNewline);
+            text = truncated + suffix;
+          }
+
+          const body = JSON.stringify({
+            msgtype: 'markdown',
+            markdown: { title, text },
+          });
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `body=${body}\n`);
+          EOF
+
       - name: Send DingGroup1 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_1_TOKEN }}
           secret: ${{ secrets.DING_GROUP_1_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup2 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_2_TOKEN }}
           secret: ${{ secrets.DING_GROUP_2_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup3 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_3_TOKEN }}
           secret: ${{ secrets.DING_GROUP_3_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup4 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_4_TOKEN }}
           secret: ${{ secrets.DING_GROUP_4_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup5 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_5_TOKEN }}
           secret: ${{ secrets.DING_GROUP_5_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup6 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_6_TOKEN }}
           secret: ${{ secrets.DING_GROUP_6_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup7 Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_7_TOKEN }}
           secret: ${{ secrets.DING_GROUP_7_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroupInc Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
         with:
           dingToken: ${{ secrets.DING_GROUP_INC_TOKEN }}
           secret: ${{ secrets.DING_GROUP_INC_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "qiankun ${{github.event.release.tag_name}} 发布公告",
-                  "text": "# qiankun [${{github.event.release.tag_name}}](${{github.event.release.html_url}}) 发布公告\n${{github.event.release.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
