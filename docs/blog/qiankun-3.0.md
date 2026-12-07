@@ -1,10 +1,10 @@
 # qiankun 3.0: A Micro-Frontend Runtime for Modern Browsers
 
-> Three years since our last major release
+> Three years since the last major release of qiankun 😲
 
 ![qiankun 3.0: A Micro-Frontend Runtime for Modern Browsers](/blog/qiankun-3.0-cover-en.png)
 
-Since open-sourcing 1.0 in 2019 and evolving into a micro-app loader in 2.0 in 2020, qiankun has powered a large number of enterprise web applications. Yet 2.x was designed for the Webpack UMD and IE-compatibility era. As Vite, native ESM, and newer web standards became the norm, stacking more features on top of 2.x's foundation was no longer sustainable.
+Since open-sourcing 1.0 in 2019 and evolving into a micro-app loader in 2.0 in 2020, qiankun has brought micro-frontend capabilities to a large number of enterprise web applications. Yet 2.x was designed for the Webpack UMD and IE-compatibility era. As Vite, native ESM, and newer web standards became the norm, stacking more features on top of 2.x's foundation was no longer sustainable.
 
 Instead of patching 2.x further, we rewrote the runtime from the ground up for modern browsers in qiankun 3.0.
 
@@ -17,8 +17,8 @@ New features:
 - Style isolation built on native CSS `@scope`
 - Standalone JS sandbox in `@qiankunjs/sandbox`
 - Official `<MicroApp />` components for React (`@qiankunjs/react`) and Vue (`@qiankunjs/vue`)
-- Unified bundler plugin `@qiankunjs/bundler-plugin` for Webpack 4/5 and Vite
-- Official Agent Skill (`npx skills add umijs/qiankun`) so coding agents can scaffold v3 integrations directly
+- Unified bundler plugin `@qiankunjs/bundler-plugin` for Webpack 4 / 5 and Vite
+- Official Agent Skill (`npx skills add umijs/qiankun`) so coding agents can help you get the most out of qiankun
 
 Architecture & API changes:
 
@@ -30,11 +30,15 @@ Architecture & API changes:
 
 ### Client-Side Streaming Rendering
 
-Most web servers already stream HTML responses. Traditionally, that optimization relied on the server and only helped initial page loads; subsequent route transitions into micro-apps could not stream.
+Most web servers already stream HTML responses. Traditionally, that optimization relied on the server and only benefited server-rendered initial page loads—subsequent route transitions and client-heavy SPAs could not take advantage of it.
 
-Before 3.0, qiankun's HTML Entry loader was serial as well. It waited for the full HTML response, extracted `<link>` and `<script>` tags with regular expressions, and finally fetched and executed scripts with `eval`. Even when the server streamed HTML, the client gained nothing from it.
+Before 3.0, qiankun's HTML Entry loader was serial as well: it waited for the full HTML response, extracted `<link>` and `<script>` tags with regular expressions, and finally fetched and executed scripts with `eval`. Even when the server streamed HTML, the client gained nothing from it.
 
-3.0 rewrites `@qiankunjs/loader` around client-side streaming rendering. As chunks arrive from the HTML response stream, the loader incrementally parses and writes them into the micro-app container while virtualizing `<head>` as `<qiankun-head>`. Subsequent micro-app switches stream just like first-load pages:
+3.0 rewrites `@qiankunjs/loader` to provide client-side streaming rendering. As chunks arrive from the HTML response stream, qiankun incrementally parses and writes them into the micro-app container while virtualizing `<head>` as `<qiankun-head>`. Subsequent micro-app switches stream just like first-load pages:
+
+![Comparison of qiankun 2.x serial loading vs 3.0 client-side streaming rendering](/blog/streaming-rendering-en.gif)
+
+Timeline comparison:
 
 ```mermaid
 gantt
@@ -144,9 +148,9 @@ Micro-apps stay in the main document. Inline `<style>` tags, external stylesheet
 
 Alongside the runtime itself, 3.0 ships three companion capabilities as standalone packages:
 
-- `@qiankunjs/sandbox` is the Proxy-membrane JS sandbox, enabled by default with IE support dropped. Even outside a micro-frontend architecture, you can import it standalone to isolate globals, timers, and event listeners of trusted third-party scripts.
+- `@qiankunjs/sandbox` is a JS sandbox rewritten around the Proxy + Membrane pattern, enabled by default with IE support dropped. Even outside a micro-frontend architecture, you can import it standalone to isolate globals, timers, and event listeners of trusted third-party scripts.
 - `@qiankunjs/react` and `@qiankunjs/vue` ship official `<MicroApp />` components. After 2.0 introduced `loadMicroApp`, most teams had to write their own wrapper component; 3.0 builds in loading and error boundary slots so micro-apps behave like regular components.
-- `@qiankunjs/bundler-plugin` supports both Webpack 4/5 and Vite, removing the need to hand-configure `library`, `libraryTarget`, `jsonpFunction`, and related options.
+- `@qiankunjs/bundler-plugin` supports both Webpack 4 / 5 and Vite, removing the need to hand-configure `library`, `libraryTarget`, `jsonpFunction`, and related options.
 
 3.0 also trims features outside a micro-frontend framework's scope. `initGlobalState` has been removed—pass your own store or event bus via `props` instead—and global options on `start()` now live at the application level.
 
@@ -154,7 +158,7 @@ Alongside the runtime itself, 3.0 ships three companion capabilities as standalo
 
 Here are the most common changes when upgrading from 2.x to 3.0. For the full reference, see [Migrating from qiankun 2.x](/cookbook/migrate-from-2x).
 
-### 1. `entry` as an HTML URL, `container` as an `HTMLElement`
+### 1. `entry` only accepts HTML Entry, `container` only accepts `HTMLElement`
 
 ```diff
  registerMicroApps([
@@ -191,7 +195,7 @@ Here are the most common changes when upgrading from 2.x to 3.0. For the full re
 +start();
 ```
 
-### 3. Switch micro-apps to `@qiankunjs/bundler-plugin`
+### 3. Bundler integration plugin `@qiankunjs/bundler-plugin`
 
 Webpack:
 
@@ -246,7 +250,7 @@ Install:
 npm i qiankun
 ```
 
-If you use a coding agent such as Claude Code or Cursor, install the official Agent Skill to generate host and micro-app setups following 3.0 conventions:
+If you use a coding agent such as Claude Code or Codex, install the official Skill to generate host and micro-app setups following 3.0 conventions:
 
 ```bash
 npx skills add umijs/qiankun
@@ -256,11 +260,11 @@ To see it in action right away, visit the live demo at [examples.qiankunjs.com](
 
 Alongside 3.0, we also launched a redesigned logo and a standalone documentation site at [www.qiankunjs.com](/), with refreshed tutorials, cookbooks, API references, error troubleshooting guides, and runtime internals. The previous site at `qiankun.umijs.org` redirects automatically, and the 2.x documentation remains archived at [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org). If you run into issues, feel free to open an issue on GitHub 👻.
 
-- GitHub: [https://github.com/umijs/qiankun](https://github.com/umijs/qiankun)
-- Documentation: [https://www.qiankunjs.com](https://www.qiankunjs.com)
-- 2.x Docs Archive: [https://v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)
-- Live examples: [https://examples.qiankunjs.com](https://examples.qiankunjs.com)
-- 3.0 Roadmap: [https://github.com/umijs/qiankun/discussions/1378](https://github.com/umijs/qiankun/discussions/1378)
+- GitHub: [umijs/qiankun](https://github.com/umijs/qiankun)
+- Documentation: [www.qiankunjs.com](https://www.qiankunjs.com)
+- 2.x Docs Archive: [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)
+- Live examples: [examples.qiankunjs.com](https://examples.qiankunjs.com)
+- 3.0 Roadmap: [3.0 Roadmap (#1378)](https://github.com/umijs/qiankun/discussions/1378)
 
 ## Acknowledgements
 
