@@ -9,109 +9,92 @@ permissions:
 
 jobs:
   notify:
+    if: github.event.discussion.category.name == 'Announcements'
     runs-on: ubuntu-latest
     steps:
+      - name: Prepare DingTalk payload
+        id: payload
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+
+          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const discussion = event.discussion;
+          const cleanedBody = (discussion.body || '').replace(/<!--[\s\S]*?-->\s*/g, '').trim();
+          let text = `# 新闻播报📢 [${discussion.title}](${discussion.html_url})\n\n${cleanedBody}`;
+
+          const maxTotalBytes = 18000;
+          if (Buffer.byteLength(text, 'utf8') > maxTotalBytes) {
+            const suffix = `\n\n…\n\n完整内容请查看：[GitHub Discussion](${discussion.html_url})`;
+            const maxBytes = maxTotalBytes - Buffer.byteLength(suffix, 'utf8');
+            let truncated = text;
+            while (Buffer.byteLength(truncated, 'utf8') > maxBytes) {
+              truncated = truncated.slice(0, -100);
+            }
+            const lastNewline = truncated.lastIndexOf('\n');
+            if (lastNewline > 0) truncated = truncated.slice(0, lastNewline);
+            text = truncated + suffix;
+          }
+
+          const body = JSON.stringify({
+            msgtype: 'markdown',
+            markdown: { title: 'Qiankun News', text },
+          });
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `body=${body}\n`);
+          EOF
+
       - name: Send DingGroup1 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_1_TOKEN }}
           secret: ${{ secrets.DING_GROUP_1_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup2 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_2_TOKEN }}
           secret: ${{ secrets.DING_GROUP_2_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup3 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_3_TOKEN }}
           secret: ${{ secrets.DING_GROUP_3_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup4 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_4_TOKEN }}
           secret: ${{ secrets.DING_GROUP_4_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup5 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_5_TOKEN }}
           secret: ${{ secrets.DING_GROUP_5_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup6 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_6_TOKEN }}
           secret: ${{ secrets.DING_GROUP_6_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
 
       - name: Send DingGroup7 Anouncement Notify
+        continue-on-error: true
         uses: zcong1993/actions-ding@d4587a67d30b6bf767cd4ed338d17d7237c18a74 # master
-        if: github.event.discussion.category.name == 'Announcements'
         with:
           dingToken: ${{ secrets.DING_GROUP_7_TOKEN }}
           secret: ${{ secrets.DING_GROUP_7_SIGN }}
-          body: |
-            {
-              "msgtype": "markdown",
-              "markdown": {
-                  "title": "Qiankun News",
-                  "text": "# 新闻播报📢 [${{github.event.discussion.title}}](${{github.event.discussion.html_url}}) \n${{github.event.discussion.body}}",
-              }
-            }
+          body: ${{ steps.payload.outputs.body }}
