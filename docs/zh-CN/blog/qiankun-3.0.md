@@ -1,10 +1,10 @@
 # qiankun 3.0：面向现代浏览器的微前端运行时
 
-> 距离上一次正式版本发布已经 3 年了
+> 距离上一次 qiankun 正式版本发布已过去 3 年😲
 
 ![qiankun 3.0：面向现代浏览器的微前端运行时](/blog/qiankun-3.0-cover-zh.png)
 
-从 2019 年 1.0 开源、2020 年 2.0 转向「微应用加载器」到现在，在很长一段时间里，qiankun 服务了大量中后台应用。但 2.x 毕竟是当年面向 Webpack UMD 和 IE 兼容期写出来的架构，随着 Vite、原生 ESM 和新的浏览器标准陆续普及，2.x 在底层上已经很难继续往上叠功能了。
+从 2019 年 1.0 开源、2020 年 2.0 转向「微应用加载器」到现在，qiankun 为大量中后台应用提供了微前端能力。但 2.x 毕竟是当年面向 Webpack UMD 和 IE 兼容期写出来的架构，随着 Vite、原生 ESM 和新的浏览器标准陆续普及，2.x 在底层上已经很难继续往上叠功能了。
 
 所以 3.0 我们没有在 2.x 上继续修补，而是面向现代浏览器把运行时重新写了一遍。
 
@@ -17,8 +17,8 @@
 - 基于原生 CSS `@scope` 的样式隔离
 - 可独立使用的 JS 沙箱 `@qiankunjs/sandbox`
 - 官方 React 与 Vue 的 `<MicroApp />` 组件，分别由 `@qiankunjs/react` 和 `@qiankunjs/vue` 提供
-- 统一支持 Webpack 4/5 和 Vite 的构建插件 `@qiankunjs/bundler-plugin`
-- 官方 Agent Skill，执行 `npx skills add umijs/qiankun` 后可让 coding agent 直接生成接入代码
+- 统一支持 Webpack 4 / 5 和 Vite 的构建插件 `@qiankunjs/bundler-plugin`
+- 官方 Agent Skill，执行 `npx skills add umijs/qiankun` 后可让 coding agent 直接帮你用好 qiankun
 
 架构与 API 调整：
 
@@ -30,13 +30,15 @@
 
 ### 客户端流式渲染
 
-大部分 Web 服务器本身就支持流式响应 HTML。过去这种优化依赖服务端，只对首屏生效，次屏通过路由切换微应用时无法流式渲染。
+大部分 Web 服务器本身就支持流式响应 HTML。过去这种优化依赖服务端，只对首屏且使用服务端渲染的页面生效，次屏以及强依赖客户端的 SPA 应用则享受不到。
 
-qiankun 3.0 之前加载 HTML Entry 也是串行的。加载器会先等完整 HTML 响应返回，再用正则从整段文本里提取 `<link>` 和 `<script>`，最后拉取脚本并用 `eval` 执行。即便服务端做了流式响应，前端也吃不到收益。
+qiankun 3.0 之前加载 HTML Entry 也是串行的：加载器会先等完整 HTML 响应返回，再用正则从整段文本里提取 `<link>` 和 `<script>`，最后拉取脚本并用 `eval` 执行。即便服务端做了流式响应，前端也享受不到收益。
 
-3.0 重写了 `@qiankunjs/loader`，切到了客户端流式渲染方案。加载器在接收 HTML 响应流的同时增量解析，把内容流式写入微应用容器，并将 `<head>` 虚拟化为 `<qiankun-head>`，次屏切换微应用时也能和首屏一样边接收边渲染：
+3.0 重写了 `@qiankunjs/loader`，提供了客户端流式渲染方案。qiankun 在接收 HTML 响应流的同时增量解析，把内容流式写入微应用容器，并将 `<head>` 虚拟化为 `<qiankun-head>`，次屏切换微应用时也能和首屏一样边接收边渲染：
 
 ![qiankun 2.x 串行加载与 3.0 客户端流式渲染对比](/blog/streaming-rendering-zh.gif)
+
+时序图对比：
 
 ```mermaid
 gantt
@@ -105,7 +107,7 @@ flowchart LR
   Native -.->|"全局读写"| Proxy
 ```
 
-引擎会为每个微应用实例生成带递增序号的唯一 `instanceKey`，将静态依赖改写为 `<instanceKey>/<url>` 写入动态 import map，并接管动态 `import()` 和 `import.meta`；同时在模块顶部从当前实例的 `__qk_view` 解构 `window`、`document` 等全局对象。同一微应用加载多个实例时，模块图和全局状态互不串扰；全程通过 `blob:` 模块执行，CSP 只需放开 `blob:`，不要求 `'unsafe-eval'`。
+引擎会为每个微应用实例生成带递增序号的唯一 `instanceKey`，将静态依赖改写为 `<instanceKey>/<url>` 写入动态 import map，并接管动态 `import()` 和 `import.meta`；同时在模块顶部从当前实例的 `__qk_view` 解构 `window`、`document` 等全局对象。同一微应用加载多个实例时，模块图和全局状态互不干扰；全程通过 `blob:` 模块执行，CSP 只需放开 `blob:`，不要求 `'unsafe-eval'`。
 
 因为模块最终仍由浏览器原生加载和求值，`import`/`export`、动态 `import()`、top-level `await`、循环依赖和 live binding 都能正常工作。配合 `@qiankunjs/bundler-plugin/vite`，Vite 开发服务器和生产构建都可以直接接入，微应用只需从入口模块直接导出生命周期，不再需要打成 UMD 或挂到 `window` 上：
 
@@ -146,9 +148,9 @@ loadMicroApp(
 
 除了运行时本身，3.0 还把三块配套能力拆成独立包提供了出来：
 
-- `@qiankunjs/sandbox` 是基于 Proxy 隔离膜重写的 JS 沙箱，默认开启，不再兼容 IE。即使不做微前端，也可以单独引入它来隔离可信第三方脚本的全局变量、定时器和事件监听。
+- `@qiankunjs/sandbox` 是基于 Proxy + Membrane 思路重写的 JS 沙箱，默认开启，不再兼容 IE。即使不做微前端，也可以单独引入它来隔离可信第三方脚本的全局变量、定时器和事件监听。
 - `@qiankunjs/react` 和 `@qiankunjs/vue` 提供了官方 `<MicroApp />` 组件。2.0 推出 `loadMicroApp` 后，大部分业务都要自己包一层组件；3.0 直接内置了加载态和错误边界插槽，微应用当普通组件用就行。
-- `@qiankunjs/bundler-plugin` 同时支持 Webpack 4/5 和 Vite，省去手写 `library`、`libraryTarget`、`jsonpFunction` 等构建配置的工作。
+- `@qiankunjs/bundler-plugin` 同时支持 Webpack 4 / 5 和 Vite，省去手写 `library`、`libraryTarget`、`jsonpFunction` 等构建配置的工作。
 
 3.0 也砍掉了不属于微前端框架职责的功能。全局通信 `initGlobalState` 已移除，推荐直接通过 `props` 传入业务自己的 store 或事件总线；`start()` 上的全局配置也全部收归到应用级。
 
@@ -156,7 +158,7 @@ loadMicroApp(
 
 下面列几个 2.x 升到 3.0 最常见的改动，完整对照可以看文档里的 [从 qiankun 2.x 迁移](/zh-CN/cookbook/migrate-from-2x)。
 
-### 1. `entry` 改为 HTML URL，`container` 改为 `HTMLElement`
+### 1. `entry` 仅支持 HTML Entry，`container` 仅支持 `HTMLElement`
 
 ```diff
  registerMicroApps([
@@ -193,7 +195,7 @@ loadMicroApp(
 +start();
 ```
 
-### 3. 微应用改用 `@qiankunjs/bundler-plugin`
+### 3. 提供 bundler 集成插件 `@qiankunjs/bundler-plugin`
 
 Webpack：
 
@@ -248,7 +250,7 @@ await app.unload();  // 彻底销毁
 npm i qiankun
 ```
 
-如果使用 Claude Code、Cursor 这类 coding agent，可以直接安装官方 Agent Skill，让它按 3.0 的约定生成主应用和微应用配置：
+如果使用 Claude Code、Codex 这类 coding agent，可以直接安装官方 Skill，让它按 3.0 的约定生成主应用和微应用配置：
 
 ```bash
 npx skills add umijs/qiankun
@@ -258,11 +260,11 @@ npx skills add umijs/qiankun
 
 配合 3.0 发布，我们也启用了全新的 Logo 和独立域名官网 [www.qiankunjs.com](/zh-CN/)，重新整理了上手教程、实用指南、API 参考、错误码排查和运行时原理等全套文档。原官网 `qiankun.umijs.org` 已自动重定向至新站，2.x 文档归档在 [v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)。试用过程中遇到问题欢迎到 GitHub 提 issue 👻。
 
-- GitHub：[https://github.com/umijs/qiankun](https://github.com/umijs/qiankun)
-- 文档：[https://www.qiankunjs.com/zh-CN/](https://www.qiankunjs.com/zh-CN/)
-- 2.x 归档文档：[https://v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)
-- 在线示例：[https://examples.qiankunjs.com](https://examples.qiankunjs.com)
-- 3.0 路线图：[https://github.com/umijs/qiankun/discussions/1378](https://github.com/umijs/qiankun/discussions/1378)
+- GitHub：[umijs/qiankun](https://github.com/umijs/qiankun)
+- 文档：[www.qiankunjs.com](https://www.qiankunjs.com/zh-CN/)
+- 2.x 归档文档：[v2.qiankun.umijs.org](https://v2.qiankun.umijs.org)
+- 在线示例：[examples.qiankunjs.com](https://examples.qiankunjs.com)
+- 3.0 路线图：[3.0 Roadmap (#1378)](https://github.com/umijs/qiankun/discussions/1378)
 
 ## 致谢
 
