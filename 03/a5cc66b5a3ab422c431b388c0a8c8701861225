@@ -1,0 +1,16 @@
+skills/qiankun/SKILL.md
+  h_4e26d9086a757b 19
+skills/qiankun/references/create-micro-app.md
+  h_4e26d9086a757b 7,10-11,36,84,135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "03a5cc66b5a3ab422c431b388c0a8c8701861225",
+  "prompts": {},
+  "humans": {
+    "h_4e26d9086a757b": {
+      "author": "Kuitos <kuitos.lau@gmail.com>"
+    }
+  }
+}
