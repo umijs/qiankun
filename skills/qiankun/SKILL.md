@@ -29,11 +29,11 @@ Determine these, asking the user only when not inferable from context:
 
 Package versions — install stable releases from the default `latest` dist-tag; omit the tag in installation commands:
 
-| Package | Dist-tag | Goes in |
-| --- | --- | --- |
-| `qiankun` | `latest` | main app `dependencies` |
+| Package                               | Dist-tag | Goes in                                       |
+| ------------------------------------- | -------- | --------------------------------------------- |
+| `qiankun`                             | `latest` | main app `dependencies`                       |
 | `@qiankunjs/react` / `@qiankunjs/vue` | `latest` | main app `dependencies` (optional UI binding) |
-| `@qiankunjs/bundler-plugin` | `latest` | sub app `devDependencies` |
+| `@qiankunjs/bundler-plugin`           | `latest` | sub app `devDependencies`                     |
 
 ## Key facts
 
