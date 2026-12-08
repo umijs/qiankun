@@ -16,7 +16,7 @@ Read only the reference file(s) the task at hand needs:
 | --- | --- |
 | Create a micro (sub) app, or convert an existing Vite app | [references/create-micro-app.md](references/create-micro-app.md) |
 | Create a main (host) app | [references/create-main-app.md](references/create-main-app.md) |
-| Anything else — migration, style isolation, sandbox, debugging | https://qiankun.umijs.org and `examples/` in https://github.com/umijs/qiankun |
+| Anything else — migration, style isolation, sandbox, debugging | https://www.qiankunjs.com and `examples/` in https://github.com/umijs/qiankun |
 
 ## Before you start
 
@@ -40,7 +40,7 @@ Package versions — install stable releases from the default `latest` dist-tag;
 These invariants shape every task below:
 
 - **Vite sub apps need no dedicated build mode.** qiankun 3 loads `<script type="module">` natively through its ESM sandbox — regular `vite dev` / `vite build` output is qiankun-ready as-is.
-- The JS sandbox is **on by default**. CSS isolation is opt-in per app via `styleIsolation: true` (runtime CSS `@scope`).
+- The JS sandbox is **on by default**. Enable CSS isolation per app with `{ sandbox: { styleIsolation: true } }` (requires browser support for CSS `@scope`).
 - A sub app must stay **runnable standalone**: when not loaded by qiankun (`window.__POWERED_BY_QIANKUN__` is undefined) it renders itself directly.
 - **Always unmount** what you mount. `loadMicroApp` returns a handle whose `.unmount()` must be called when the app leaves; the `MicroApp` component bindings do this automatically on component unmount. Unmounted instances stay cached for reuse by app name; only `.unload()` / `unloadMicroApp(name)` releases them, and the bindings never call those.
 - Webpack sub apps use `@qiankunjs/bundler-plugin/webpack` instead of the Vite plugin; see the docs.

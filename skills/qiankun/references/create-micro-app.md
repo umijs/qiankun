@@ -4,10 +4,11 @@ Prerequisites: the shared facts in [SKILL.md](../SKILL.md) — app name, framewo
 
 For a **new** app, start at step 1. To **convert an existing Vite app**, skip to step 2 — the conversion is exactly steps 2–4 and touches nothing else (no changes to `index.html`, `App` components, or build scripts).
 
-1. Scaffold with the official Vite scaffolder (templates: `react-ts`, `react`, `vue-ts`, `vue`):
+1. Scaffold with the official Vite scaffolder (templates: `react-ts`, `react`, `vue-ts`, `vue`; this example creates `sub-app`):
 
    ```bash
-   pnpm create vite <app-name> --template react-ts
+   pnpm create vite sub-app --template react-ts
+   cd sub-app
    ```
 
 2. Add the bundler plugin:
@@ -32,7 +33,7 @@ For a **new** app, start at step 1. To **convert an existing Vite app**, skip to
    });
    ```
 
-4. Rewrite the entry to export qiankun lifecycles, using the template below for the app's framework. Replace `<app-name>` with the actual registered name in both templates.
+4. Rewrite the entry to export qiankun lifecycles, using the template below for the app's framework. Replace `sub-app` with the actual registered name in both templates.
 
 ## React entry template (`src/main.tsx`)
 
@@ -80,7 +81,7 @@ export async function unmount(_props: { container?: Element }) {
 
 if (window.__POWERED_BY_QIANKUN__) {
   // classic-mode fallback: expose the lifecycles on window under the REGISTERED app name
-  window['<app-name>'] = { bootstrap, mount, update, unmount };
+  window['sub-app'] = { bootstrap, mount, update, unmount };
 } else {
   render();
 }
@@ -131,7 +132,7 @@ export async function unmount(_props: { container?: Element }) {
 
 if (window.__POWERED_BY_QIANKUN__) {
   // classic-mode fallback: expose the lifecycles on window under the REGISTERED app name
-  window['<app-name>'] = { bootstrap, mount, update, unmount };
+  window['sub-app'] = { bootstrap, mount, update, unmount };
 } else {
   render();
 }
