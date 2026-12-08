@@ -16,7 +16,7 @@ Read only the reference file(s) the task at hand needs:
 | --- | --- |
 | Create a micro (sub) app, or convert an existing Vite app | [references/create-micro-app.md](references/create-micro-app.md) |
 | Create a main (host) app | [references/create-main-app.md](references/create-main-app.md) |
-| Anything else — migration, style isolation, sandbox, debugging | https://qiankun.umijs.org and `examples/` in https://github.com/umijs/qiankun |
+| Anything else — migration, style isolation, sandbox, debugging | https://www.qiankunjs.com and `examples/` in https://github.com/umijs/qiankun |
 
 ## Before you start
 
