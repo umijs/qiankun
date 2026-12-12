@@ -106,8 +106,8 @@ export async function mountMicroApp({
       setLoading?.(false);
     })
     .catch((err: Error) => {
-      setError?.(err);
       setLoading?.(false);
+      setError?.(err);
     });
 
   // A load or bootstrap failure rejects mountPromise too, which reports it above; reporting these
@@ -124,49 +124,70 @@ export function updateMicroApp({
   microApp,
   microAppProps,
   setLoading,
+  setError,
 }: {
   name?: string;
   microApp?: MicroAppType;
   microAppProps?: Record<string, unknown>;
   setLoading?: (loading: boolean) => void;
+  setError?: (error?: Error) => void;
 }) {
   if (!microApp) return;
 
   // 首次更新以 mountPromise 为起点，确保更新发生在 mount 完成之后。这里只能是「补上起点」，不能
   // 「跳过本次更新」—— 否则宿主传入的第一次 props 变更会被直接吞掉。
-  microApp._updatingPromise ??= microApp.mountPromise;
+  // Swallow mount rejection on the update chain so prop changes after a failed mount never emit
+  // unhandled rejections (mountMicroApp already reported the failure).
+  microApp._updatingPromise ??= microApp.mountPromise.then(
+    () => null,
+    () => null,
+  );
   microApp._updatingTimestamp ??= Date.now();
 
   // 确保 microApp.update 调用是跟组件状态变更顺序一致的，且后一个微应用更新必须等待前一个更新完成
-  microApp._updatingPromise = microApp._updatingPromise.then(() => {
-    const canUpdate = (app: MicroAppType) =>
-      app.update && app.getStatus() === AppOrParcelStatus.MOUNTED && !app._unmounting;
-    if (canUpdate(microApp)) {
-      const props = {
-        ...microAppProps,
-        setLoading(l: boolean) {
-          setLoading?.(l);
-        },
-      };
+  microApp._updatingPromise = microApp._updatingPromise
+    .then(() => {
+      const canUpdate = (app: MicroAppType) =>
+        app.update && app.getStatus() === AppOrParcelStatus.MOUNTED && !app._unmounting;
+      if (canUpdate(microApp)) {
+        const props = {
+          ...microAppProps,
+          setLoading(l: boolean) {
+            setLoading?.(l);
+          },
+        };
 
-      if (process.env.NODE_ENV === 'development') {
-        const updatingTimestamp = microApp._updatingTimestamp!;
-        if (Date.now() - updatingTimestamp < 200) {
-          console.warn(
-            `[@qiankunjs/ui-shared] It seems like microApp ${name} is updating too many times in a short time(200ms), you may need to do some optimization to avoid the unnecessary re-rendering.`,
-          );
+        if (process.env.NODE_ENV === 'development') {
+          const updatingTimestamp = microApp._updatingTimestamp!;
+          if (Date.now() - updatingTimestamp < 200) {
+            console.warn(
+              `[@qiankunjs/ui-shared] It seems like microApp ${name} is updating too many times in a short time(200ms), you may need to do some optimization to avoid the unnecessary re-rendering.`,
+            );
+          }
+
+          console.info(`[@qiankunjs/ui-shared] MicroApp ${name} is updating with props: `, props);
+          microApp._updatingTimestamp = Date.now();
         }
 
-        console.info(`[@qiankunjs/ui-shared] MicroApp ${name} is updating with props: `, props);
-        microApp._updatingTimestamp = Date.now();
+        // 返回 microApp.update 形成链式调用
+        return microApp.update?.(props);
       }
 
-      // 返回 microApp.update 形成链式调用
-      return microApp.update?.(props);
-    }
-
-    return void 0;
-  });
+      return null;
+    })
+    .then(
+      () => null,
+      (err: unknown) => {
+        // Recover the update chain so a single failed update neither emits an unhandled rejection
+        // nor permanently poisons subsequent updates.
+        if (setError) {
+          setError(err instanceof Error ? err : new Error(String(err)));
+        } else {
+          console.error(`[@qiankunjs/ui-shared] MicroApp ${name ?? ''} update failed`, err);
+        }
+        return null;
+      },
+    );
 }
 
 /** An app still mounting or already mounted, including one running an update. */
