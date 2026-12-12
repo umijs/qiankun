@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SUB_APP_ENTRIES } from '../ports';
-import { type E2EWindow, loadApp, unmountApp } from './helpers';
+import { type E2EWindow, loadApp, remountApp, unmountApp } from './helpers';
 
 const BLUE = 'rgb(0, 0, 255)';
 const RED = 'rgb(255, 0, 0)';
@@ -148,6 +148,70 @@ test.describe('runtime style isolation (@scope)', () => {
       '__qk_sub-classic_infinite',
       '__qk_sub-classic_linear',
     ]);
+  });
+
+  test('6-digit hex escapes, Tailwind escaped selectors, pseudo-classes, and CSSOM warm remount stay isolated', async ({
+    page,
+  }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+    const check = () =>
+      page.evaluate(() => {
+        const container = document.querySelector('[data-name="sub-classic"]')!;
+        const head = container.querySelector('qiankun-head')!;
+        if (!head.querySelector('[data-testid="escape-style"]')) {
+          const style = document.createElement('style');
+          style.dataset.testid = 'escape-style';
+          style.textContent = String.raw`
+            @\00006beyframes hexSpin { to { opacity: .6 } }
+            .content-\[\'a\'\] { color: rgb(11, 22, 33); }
+            .a\{b { content: "\e600"; }
+            animation:hover { color: rgb(44, 55, 66); }
+            h1 { ani\00006dation: hexSpin 10s paused both; }
+          `;
+          head.appendChild(style);
+        }
+        if (!head.querySelector('[data-testid="cssom-remount-style"]')) {
+          const cssomStyle = document.createElement('style');
+          cssomStyle.dataset.testid = 'cssom-remount-style';
+          head.appendChild(cssomStyle);
+          cssomStyle.sheet!.insertRule('h1 { letter-spacing: 2px; }', 0);
+        }
+        const h1 = container.querySelector('h1')!;
+        const cssomStyle = head.querySelector<HTMLStyleElement>('[data-testid="cssom-remount-style"]')!;
+        const cssomTexts = Array.from(cssomStyle.sheet!.cssRules).map((rule) => rule.cssText);
+        const escapedEl =
+          container.querySelector('[data-testid="tw-probe"]') ??
+          (() => {
+            const el = document.createElement('span');
+            el.dataset.testid = 'tw-probe';
+            el.className = "content-['a']";
+            container.appendChild(el);
+            return el;
+          })();
+        return {
+          animationNames: h1.getAnimations().map((a) => (a as CSSAnimation).animationName),
+          twColor: getComputedStyle(escapedEl).color,
+          letterSpacing: getComputedStyle(h1).letterSpacing,
+          cssomScopeCount: cssomTexts.join('\n').match(/@scope/g)?.length ?? 0,
+        };
+      });
+
+    expect(await check()).toEqual({
+      animationNames: ['__qk_sub-classic_hexSpin'],
+      twColor: 'rgb(11, 22, 33)',
+      letterSpacing: '2px',
+      cssomScopeCount: 1,
+    });
+
+    await unmountApp(page, 'sub-classic');
+    await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.remount('sub-classic'));
+
+    expect(await check()).toEqual({
+      animationNames: ['__qk_sub-classic_hexSpin'],
+      twColor: 'rgb(11, 22, 33)',
+      letterSpacing: '2px',
+      cssomScopeCount: 1,
+    });
   });
 
   test('two isolated apps keep same-name animations independent after text updates', async ({ page }) => {
@@ -605,5 +669,246 @@ test.describe('runtime style isolation (@scope)', () => {
     });
     await expect(page.getByTestId('classic-title')).toHaveText('classic mounted');
     await expect(page.locator('#main-title')).toHaveCSS('color', BLUE);
+  });
+
+  test('concurrent sibling @import rules are prefetched in parallel and preserve document cascade order', async ({
+    page,
+  }) => {
+    const SLOW_COLOR = 'rgb(200, 10, 10)';
+    const FAST_COLOR = 'rgb(10, 140, 20)';
+    const baseEntry = SUB_APP_ENTRIES['sub-classic'];
+    const styleUrl = new URL('/style.css', baseEntry).href;
+    const slowUrl = new URL('/slow.css', baseEntry).href;
+    const fastUrl = new URL('/fast.css', baseEntry).href;
+
+    let markSlowRequested!: () => void;
+    let markFastRequested!: () => void;
+    let releaseSlow!: () => void;
+    let releaseFast!: () => void;
+    const slowRequested = new Promise<void>((resolve) => {
+      markSlowRequested = resolve;
+    });
+    const fastRequested = new Promise<void>((resolve) => {
+      markFastRequested = resolve;
+    });
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    const fastGate = new Promise<void>((resolve) => {
+      releaseFast = resolve;
+    });
+
+    const responseOrder: string[] = [];
+
+    await page.route(styleUrl, async (route) => {
+      await route.fulfill({
+        contentType: 'text/css',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: `@import url('./slow.css');\n@import './fast.css';`,
+      });
+    });
+
+    await page.route(slowUrl, async (route) => {
+      markSlowRequested();
+      await slowGate;
+      responseOrder.push('slow');
+      await route.fulfill({
+        contentType: 'text/css',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: `
+          h1 { color: ${SLOW_COLOR}; }
+          [data-testid="classic-title"] { letter-spacing: 3px; }
+          #main-title { color: ${SLOW_COLOR}; }
+        `,
+      });
+    });
+
+    await page.route(fastUrl, async (route) => {
+      markFastRequested();
+      await fastGate;
+      responseOrder.push('fast');
+      await route.fulfill({
+        contentType: 'text/css',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: `
+          h1 { color: ${FAST_COLOR}; }
+          #main-title { color: ${FAST_COLOR}; }
+        `,
+      });
+    });
+
+    const loadPromise = loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+    try {
+      // Holding slow.css until fast.css is also observed proves both sibling @import
+      // requests were dispatched concurrently rather than serially.
+      await Promise.all([slowRequested, fastRequested]);
+
+      // Deliver fast.css first and confirm the browser receives it before releasing slow.css.
+      const fastResponse = page.waitForResponse(fastUrl);
+      releaseFast();
+      await fastResponse;
+      releaseSlow();
+    } finally {
+      releaseFast();
+      releaseSlow();
+    }
+
+    expect(await loadPromise).toBe('MOUNTED');
+    expect(responseOrder).toEqual(['fast', 'slow']);
+
+    // fast.css is imported second in document order, so its color wins even though slow.css arrived later.
+    await expect(page.getByTestId('classic-title')).toHaveCSS('color', FAST_COLOR);
+    // Non-conflicting rules from slow.css are still applied.
+    await expect(page.getByTestId('classic-title')).toHaveCSS('letter-spacing', '3px');
+    // Neither imported stylesheet leaks outside the app container.
+    await expect(page.locator('#main-title')).toHaveCSS('color', BLUE);
+  });
+
+  test('Tailwind escaped selectors, iconfont fast-path, mixed CSS, and CSS-in-JS warm remount stay isolated without double-wrapping', async ({
+    page,
+  }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+
+    await page.evaluate(() => {
+      const container = document.querySelector('[data-name="sub-classic"]')!;
+      const head = container.querySelector('qiankun-head')!;
+
+      // Pure Tailwind + iconfont stylesheet (no animation/keyframes tokens -> fast-path).
+      const fastPathStyle = document.createElement('style');
+      fastPathStyle.dataset.testid = 'tw-iconfont-fastpath';
+      fastPathStyle.textContent = String.raw`
+        .hover\:bg-blue-500 { background-color: rgb(59, 130, 246); }
+        .w-1\/2 { width: 50%; }
+        .content-\[\'a\'\] { color: rgb(15, 118, 110); }
+        .icon-home::before { content: "\e600"; }
+      `;
+      head.appendChild(fastPathStyle);
+
+      // Mixed stylesheet combining Tailwind escaped selectors, iconfont, and real animations.
+      const mixedStyle = document.createElement('style');
+      mixedStyle.dataset.testid = 'tw-iconfont-mixed';
+      mixedStyle.textContent = String.raw`
+        @keyframes twPulse { from { opacity: 0.4; } to { opacity: 0.4; } }
+        .hover\:bg-blue-500.tw-mixed { animation: twPulse 10s paused both; }
+        .icon-mixed::before { content: "\e601"; }
+      `;
+      head.appendChild(mixedStyle);
+
+      // CSS-in-JS (empty textContent + CSSOM insertRule) with plain, animated, and already-@scope rules.
+      const cssomStyle = document.createElement('style');
+      cssomStyle.dataset.testid = 'cssinjs-cssom-remount';
+      head.appendChild(cssomStyle);
+      cssomStyle.sheet!.insertRule(String.raw`.w-1\/2 { border-top: 3px solid rgb(12, 34, 56); }`, 0);
+      cssomStyle.sheet!.insertRule('.tw-cssom-anim { animation: twPulse 10s paused both; }', 1);
+      cssomStyle.sheet!.insertRule(
+        String.raw`@scope ([data-name="sub-classic"]) { .hover\:bg-blue-500 { letter-spacing: 4px; } }`,
+        2,
+      );
+    });
+
+    const probeAndMeasure = () =>
+      page.evaluate(() => {
+        const container = document.querySelector('[data-name="sub-classic"]')!;
+        const head = container.querySelector('qiankun-head')!;
+
+        const ensureProbes = (parent: Element, marker: string) => {
+          let wrapper = parent.querySelector<HTMLElement>(`[data-testid="${marker}"]`);
+          if (!wrapper) {
+            wrapper = document.createElement('div');
+            wrapper.dataset.testid = marker;
+            wrapper.style.width = '200px';
+            wrapper.innerHTML = [
+              `<div class="hover:bg-blue-500" data-probe="hover-bg">hover</div>`,
+              `<div class="w-1/2" data-probe="w-half">half</div>`,
+              `<span class="content-['a']" data-probe="content-a">content</span>`,
+              `<span class="icon-home" data-probe="icon-home"></span>`,
+              `<div class="hover:bg-blue-500 tw-mixed" data-probe="tw-mixed">mixed</div>`,
+              `<span class="icon-mixed" data-probe="icon-mixed"></span>`,
+              `<div class="tw-cssom-anim" data-probe="cssom-anim">anim</div>`,
+            ].join('');
+            parent.appendChild(wrapper);
+          }
+          return wrapper;
+        };
+
+        const readProbes = (wrapper: HTMLElement) => {
+          const hoverBg = wrapper.querySelector('[data-probe="hover-bg"]')!;
+          const wHalf = wrapper.querySelector('[data-probe="w-half"]')!;
+          const contentA = wrapper.querySelector('[data-probe="content-a"]')!;
+          const iconHome = wrapper.querySelector('[data-probe="icon-home"]')!;
+          const twMixed = wrapper.querySelector('[data-probe="tw-mixed"]')!;
+          const iconMixed = wrapper.querySelector('[data-probe="icon-mixed"]')!;
+          const cssomAnim = wrapper.querySelector('[data-probe="cssom-anim"]')!;
+          return {
+            hoverBgColor: getComputedStyle(hoverBg).backgroundColor,
+            hoverLetterSpacing: getComputedStyle(hoverBg).letterSpacing,
+            halfWidth: getComputedStyle(wHalf).width,
+            halfBorderTop: getComputedStyle(wHalf).borderTopWidth,
+            contentColor: getComputedStyle(contentA).color,
+            iconHomeBefore: getComputedStyle(iconHome, '::before').content,
+            mixedAnimations: twMixed.getAnimations().map((a) => (a as CSSAnimation).animationName),
+            mixedOpacity: getComputedStyle(twMixed).opacity,
+            iconMixedBefore: getComputedStyle(iconMixed, '::before').content,
+            cssomAnimations: cssomAnim.getAnimations().map((a) => (a as CSSAnimation).animationName),
+          };
+        };
+
+        const subWrapper = ensureProbes(container, 'tw-sub-probes');
+        const hostWrapper = ensureProbes(document.body, 'tw-host-probes');
+
+        const fastPathStyle = head.querySelector<HTMLStyleElement>('[data-testid="tw-iconfont-fastpath"]');
+        const mixedStyle = head.querySelector<HTMLStyleElement>('[data-testid="tw-iconfont-mixed"]');
+        const cssomStyle = head.querySelector<HTMLStyleElement>('[data-testid="cssinjs-cssom-remount"]');
+        const cssomRuleTexts = cssomStyle?.sheet ? Array.from(cssomStyle.sheet.cssRules, (r) => r.cssText) : [];
+
+        return {
+          sub: readProbes(subWrapper),
+          host: readProbes(hostWrapper),
+          fastPathScopeCount: fastPathStyle?.textContent.match(/@scope/g)?.length ?? 0,
+          mixedScopeCount: mixedStyle?.textContent.match(/@scope/g)?.length ?? 0,
+          cssomRuleCount: cssomRuleTexts.length,
+          cssomRuleScopeCounts: cssomRuleTexts.map((text) => text.match(/@scope/g)?.length ?? 0),
+        };
+      });
+
+    const expected = {
+      sub: {
+        hoverBgColor: 'rgb(59, 130, 246)',
+        hoverLetterSpacing: '4px',
+        halfWidth: '100px',
+        halfBorderTop: '3px',
+        contentColor: 'rgb(15, 118, 110)',
+        iconHomeBefore: '"\uE600"',
+        mixedAnimations: ['__qk_sub-classic_twPulse'],
+        mixedOpacity: '0.4',
+        iconMixedBefore: '"\uE601"',
+        cssomAnimations: ['__qk_sub-classic_twPulse'],
+      },
+      host: {
+        hoverBgColor: 'rgba(0, 0, 0, 0)',
+        hoverLetterSpacing: 'normal',
+        halfWidth: '200px',
+        halfBorderTop: '0px',
+        contentColor: 'rgb(0, 0, 0)',
+        iconHomeBefore: 'none',
+        mixedAnimations: [],
+        mixedOpacity: '1',
+        iconMixedBefore: 'none',
+        cssomAnimations: [],
+      },
+      fastPathScopeCount: 1,
+      mixedScopeCount: 1,
+      cssomRuleCount: 3,
+      cssomRuleScopeCounts: [1, 1, 1],
+    };
+
+    expect(await probeAndMeasure()).toEqual(expected);
+
+    // Warm remount twice: recorded text and CSSOM sheets replay without double-wrapping @scope.
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      await unmountApp(page, 'sub-classic');
+      await remountApp(page, 'sub-classic');
+      expect(await probeAndMeasure()).toEqual(expected);
+    }
   });
 });

@@ -18,10 +18,13 @@ export type StyleTranspilerOpts = {
 
 const FONT_FACE_RE = /@font-face\s*\{[^}]*(?:\{[^}]*\}[^}]*)*\}/g;
 const NAMESPACE_RE = /@namespace\s+[^;]+;/g;
-const IMPORT_URL_RE = /@import\s+url\(\s*["']?([^"')]+)["']?\s*\)\s*;?/g;
-const IMPORT_STRING_RE = /@import\s+["']([^"']+)["']\s*;?/g;
+const IMPORT_RE = /@import\s+(?:url\(\s*["']?([^"')]+)["']?\s*\)|["']([^"']+)["'])\s*;?/g;
+const IMPORT_TEST_RE = /@import\s+(?:url\(\s*["']?[^"')]+["']?\s*\)|["'][^"']+["'])/;
 
-function extractAtRules(cssText: string, regex: RegExp): { extracted: string[]; remaining: string } {
+function extractAtRules(cssText: string, regex: RegExp, keyword: string): { extracted: string[]; remaining: string } {
+  if (!cssText.includes(keyword)) {
+    return { extracted: [], remaining: cssText };
+  }
   const extracted: string[] = [];
   const remaining = cssText.replace(regex, (match) => {
     extracted.push(match);
@@ -33,6 +36,7 @@ function extractAtRules(cssText: string, regex: RegExp): { extracted: string[]; 
 const CSS_URL_RE = /url\(\s*["']?(?!(?:data|blob|https?):)([^"')]+)["']?\s*\)/g;
 
 function resolveRelativeCSSUrls(cssText: string, baseURL: string): string {
+  if (!cssText.includes('url(')) return cssText;
   return cssText.replace(CSS_URL_RE, (match, relativePath: string) => {
     try {
       const absoluteUrl = new URL(relativePath, baseURL).toString();
@@ -54,31 +58,48 @@ function resolveImportUrl(url: string, baseURL?: string): string {
   }
 }
 
+type PrefetchedImport = { ok: true; css: string } | { ok: false; error: unknown };
+
+async function fetchImportCss(resolvedUrl: string, fetchFn: typeof globalThis.fetch): Promise<PrefetchedImport> {
+  try {
+    const res = await fetchFn(resolvedUrl);
+    return { ok: true, css: await res.text() };
+  } catch (error: unknown) {
+    return { ok: false, error };
+  }
+}
+
 async function inlineImports(
   cssText: string,
   fetchFn: typeof globalThis.fetch,
   baseURL?: string,
   visited: Set<string> = new Set(),
   signal?: AbortSignal,
+  prefetched: Map<string, Promise<PrefetchedImport>> = new Map(),
 ): Promise<string> {
-  const imports: Array<{ fullMatch: string; url: string }> = [];
+  if (!cssText.includes('@import')) return cssText;
 
-  const urlRe = new RegExp(IMPORT_URL_RE.source, 'g');
-  for (let match = urlRe.exec(cssText); match !== null; match = urlRe.exec(cssText)) {
-    imports.push({ fullMatch: match[0], url: match[1] });
+  const imports: Array<{ fullMatch: string; resolvedUrl: string }> = [];
+  const importRe = new RegExp(IMPORT_RE.source, 'g');
+  for (let match = importRe.exec(cssText); match !== null; match = importRe.exec(cssText)) {
+    const url = match[1] || match[2];
+    imports.push({ fullMatch: match[0], resolvedUrl: resolveImportUrl(url, baseURL) });
   }
 
-  const strRe = new RegExp(IMPORT_STRING_RE.source, 'g');
-  for (let match = strRe.exec(cssText); match !== null; match = strRe.exec(cssText)) {
-    if (!imports.some((i) => i.url === match[1])) {
-      imports.push({ fullMatch: match[0], url: match[1] });
+  if (imports.length === 0) return cssText;
+
+  signal?.throwIfAborted();
+
+  // Prefetch independent sibling @import URLs concurrently while still consuming in document order.
+  for (const { resolvedUrl } of imports) {
+    if (!visited.has(resolvedUrl) && !prefetched.has(resolvedUrl)) {
+      prefetched.set(resolvedUrl, fetchImportCss(resolvedUrl, fetchFn));
     }
   }
 
   let result = cssText;
-  for (const { fullMatch, url } of imports) {
+  for (const { fullMatch, resolvedUrl } of imports) {
     signal?.throwIfAborted();
-    const resolvedUrl = resolveImportUrl(url, baseURL);
 
     if (visited.has(resolvedUrl)) {
       warn(`Duplicate @import detected for "${resolvedUrl}", skipping.`);
@@ -86,27 +107,28 @@ async function inlineImports(
       continue;
     }
 
-    try {
-      visited.add(resolvedUrl);
-      const res = await fetchFn(resolvedUrl);
-      let importedCSS = await res.text();
-      importedCSS = resolveRelativeCSSUrls(importedCSS, resolvedUrl);
-      importedCSS = await inlineImports(importedCSS, fetchFn, resolvedUrl, visited, signal);
-      result = result.replace(fullMatch, importedCSS);
-    } catch {
+    visited.add(resolvedUrl);
+    const fetched = await (prefetched.get(resolvedUrl) ?? fetchImportCss(resolvedUrl, fetchFn));
+    prefetched.delete(resolvedUrl);
+
+    if (!fetched.ok) {
       signal?.throwIfAborted();
       warn(`Failed to fetch @import "${resolvedUrl}", leaving as-is. This may be due to CORS restrictions.`);
+      continue;
     }
+
+    signal?.throwIfAborted();
+    let importedCSS = resolveRelativeCSSUrls(fetched.css, resolvedUrl);
+    importedCSS = await inlineImports(importedCSS, fetchFn, resolvedUrl, visited, signal, prefetched);
+    result = result.replace(fullMatch, () => importedCSS);
   }
 
   return result;
 }
 
 function hasStyleImports(cssText: string): boolean {
-  const hasImports = IMPORT_URL_RE.test(cssText) || IMPORT_STRING_RE.test(cssText);
-  IMPORT_URL_RE.lastIndex = 0;
-  IMPORT_STRING_RE.lastIndex = 0;
-  return hasImports;
+  if (!cssText.includes('@import')) return false;
+  return IMPORT_TEST_RE.test(cssText);
 }
 
 export function transpileStyleText(cssText: string, opts: StyleTranspilerOpts): string | Promise<string> {
@@ -126,8 +148,12 @@ function transpileStyleTextSync(cssText: string, opts: StyleTranspilerOpts): str
   const { appName, scopeRoot } = opts;
 
   const resolved = opts.baseURL ? resolveRelativeCSSUrls(cssText, opts.baseURL) : cssText;
-  const { extracted: fontFaces, remaining: afterFontFace } = extractAtRules(resolved, FONT_FACE_RE);
-  const { extracted: namespaces, remaining: afterNamespace } = extractAtRules(afterFontFace, NAMESPACE_RE);
+  const { extracted: fontFaces, remaining: afterFontFace } = extractAtRules(resolved, FONT_FACE_RE, '@font-face');
+  const { extracted: namespaces, remaining: afterNamespace } = extractAtRules(
+    afterFontFace,
+    NAMESPACE_RE,
+    '@namespace',
+  );
 
   let scopedContent = namespaceAnimations(afterNamespace, appName);
   scopedContent = scopedContent.trim();
@@ -161,13 +187,13 @@ export function transpileStyleRule(ruleText: string, opts: Pick<StyleTranspilerO
   }
 
   // @font-face must remain global — scoping it breaks font loading
-  if (FONT_FACE_RE.test(trimmed)) {
+  if (trimmed.includes('@font-face') && FONT_FACE_RE.test(trimmed)) {
     FONT_FACE_RE.lastIndex = 0;
     return trimmed;
   }
 
   // @namespace must remain global
-  if (NAMESPACE_RE.test(trimmed)) {
+  if (trimmed.includes('@namespace') && NAMESPACE_RE.test(trimmed)) {
     NAMESPACE_RE.lastIndex = 0;
     return trimmed;
   }
