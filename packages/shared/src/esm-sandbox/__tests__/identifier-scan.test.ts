@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scanReferencedGlobals } from '../identifier-scan';
+import { isLiveBindableDunderName, scanReferencedGlobals } from '../identifier-scan';
 
 const baseSet = new Set(['window', 'document', 'console', 'history', 'location', 'fetch']);
 
@@ -27,5 +27,19 @@ describe('scanReferencedGlobals', () => {
     const result = scanReferencedGlobals(source, baseSet);
     expect(result).toContain('window');
     expect(result).toContain('document');
+  });
+});
+
+describe('isLiveBindableDunderName', () => {
+  it('fast-rejects non-dunder, too-short, internal, prototype, and invalid tokens', () => {
+    expect(isLiveBindableDunderName('window')).toBe(false);
+    expect(isLiveBindableDunderName('____')).toBe(false);
+    expect(isLiveBindableDunderName('__foo')).toBe(false);
+    expect(isLiveBindableDunderName('foo__')).toBe(false);
+    expect(isLiveBindableDunderName('__qk_view__')).toBe(false);
+    expect(isLiveBindableDunderName('__proto__')).toBe(false);
+    expect(isLiveBindableDunderName('__a-b__')).toBe(false);
+    expect(isLiveBindableDunderName('__X__')).toBe(true);
+    expect(isLiveBindableDunderName('__VUE_OPTIONS_API__')).toBe(true);
   });
 });

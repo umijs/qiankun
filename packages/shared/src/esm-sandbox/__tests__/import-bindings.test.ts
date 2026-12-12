@@ -52,4 +52,10 @@ describe('parseImportBindings', () => {
   it('does not treat a // inside a specifier URL as a comment', () => {
     expect(parseImportBindings(`import App from 'https://cdn.example.com/App.js';`)).toEqual(['App']);
   });
+
+  it('terminates line comments on single CR and Unicode line terminators', () => {
+    expect(parseImportBindings(`import { x as //hey\rwindow } from './x.js';`)).toEqual(['window']);
+    expect(parseImportBindings(`import { x as //hey\u2028document } from './x.js';`)).toEqual(['document']);
+    expect(parseImportBindings(`import { x as //hey\u2029location } from './x.js';`)).toEqual(['location']);
+  });
 });
