@@ -316,6 +316,10 @@ export class Compartment implements CompartmentLoaderFacade {
     return this.membrane.modifications;
   }
 
+  protected hasOwnGlobalProperty(key: PropertyKey): boolean {
+    return this.membrane.hasOwnTargetProperty(key);
+  }
+
   private prepareClassicScript(source: string, sourceURL?: string): string {
     const transformedSource = this.transforms.reduce((result, transform) => transform(result), source);
     const sourceMapURL = sourceURL ? `//# sourceURL=${sourceURL}\n` : '';

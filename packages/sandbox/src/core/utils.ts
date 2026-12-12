@@ -15,6 +15,12 @@ const isWeakKey = (value: unknown): value is object =>
 
 const functionBoundedValueMap = new WeakMap<object, WeakMap<object, WeakMap<CallableFunction, CallableFunction>>>();
 
+/** Drop cached rebound functions for a disposed proxy receiver so revoked proxies pinned in module maps cannot leak them. */
+export function evictReboundFnCache(target: unknown, receiver: unknown): void {
+  if (!isWeakKey(target) || !isWeakKey(receiver)) return;
+  functionBoundedValueMap.get(target)?.delete(receiver);
+}
+
 export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T {
   if (typeof fn !== 'function') {
     return fn;

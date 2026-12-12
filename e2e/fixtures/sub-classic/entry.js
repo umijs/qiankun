@@ -80,6 +80,52 @@
         frozen: Object.isFrozen(bootstrapContext),
       });
       root.appendChild(probe);
+
+      if (props && props.listenerProbe) {
+        var hits = props.listenerProbe;
+        // H1: 4 distinct listeners on the same event type
+        for (var i = 0; i < 4; i++) {
+          (function (idx) {
+            window.addEventListener('qiankun:e2e-multi', function () {
+              hits.multi.push(idx);
+            });
+          })(i);
+        }
+        // H2a: once listener removed before firing without passing options
+        var onceFn = function () {
+          hits.onceRemoved += 1;
+        };
+        window.addEventListener('qiankun:e2e-once', onceFn, { once: true });
+        window.removeEventListener('qiankun:e2e-once', onceFn);
+
+        // H2b: passive listener removed without options, then re-added
+        var passiveFn = function () {
+          hits.passiveReadded += 1;
+        };
+        window.addEventListener('qiankun:e2e-passive', passiveFn, { passive: true });
+        window.removeEventListener('qiankun:e2e-passive', passiveFn);
+        window.addEventListener('qiankun:e2e-passive', passiveFn, { passive: true });
+
+        // H2c: once listener with EventListenerObject ({ handleEvent })
+        window.addEventListener(
+          'qiankun:e2e-obj-once',
+          {
+            handleEvent: function () {
+              hits.objOnce += 1;
+            },
+          },
+          { once: true },
+        );
+
+        // H2d: AbortSignal cleanup then re-add of same listener
+        var ac = new AbortController();
+        var signalFn = function () {
+          hits.signalReadded += 1;
+        };
+        window.addEventListener('qiankun:e2e-signal', signalFn, { signal: ac.signal });
+        ac.abort();
+        window.addEventListener('qiankun:e2e-signal', signalFn);
+      }
       return Promise.resolve();
     },
     unmount: function () {
