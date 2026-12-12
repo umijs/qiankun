@@ -42,8 +42,8 @@ interface Instance {
 interface Generation {
   name: string;
   entry: string;
-  /** The container of the most recent instance. */
-  container?: HTMLElement;
+  /** WeakRef to the most recent instance's container so idle generations never retain detached DOM. */
+  container?: WeakRef<HTMLElement>;
   /** Reclamation allows retained handles to cold-load; explicit unload remains terminal. */
   reclaimed?: boolean;
   /** Set once the load succeeded. */
@@ -65,6 +65,8 @@ interface Generation {
    * generation reused across many containers does not accumulate every handle it ever served.
    */
   instances: Set<Instance>;
+  /** Weak refs to every instance created on this generation so unload can also release retired handles. */
+  allInstances: Set<WeakRef<Instance>>;
   /**
    * Instances that are mounted or waiting to mount, in call order. A generation owns one sandbox
    * and one set of lifecycles, so it can only be mounted into one container at a time; the
@@ -175,7 +177,8 @@ function findGeneration(name: string, entry: string, container: HTMLElement): Ge
   const candidates = (generations.get(name) ?? []).filter((generation) => generation.entry === entry);
   const sameContainer = candidates.find(
     (generation) =>
-      generation.container === container || generation.queue.some((instance) => instance.container === container),
+      generation.container?.deref() === container ||
+      generation.queue.some((instance) => instance.container === container),
   );
   if (sameContainer) return sameContainer;
   // An idle generation mounts right away, so every idle one comes before any draining one.
@@ -324,6 +327,16 @@ function unloadGeneration(generation: Generation, reason: unknown = unloadedErro
           instance.operations.clear();
           for (const key of Object.keys(instance.props)) delete instance.props[key];
         }
+        // Also clear any still-live retired handles that dropped out of `generation.instances`.
+        for (const ref of generation.allInstances) {
+          const instance = ref.deref();
+          if (!instance) continue;
+          instance.config = undefined;
+          instance.parcel = undefined;
+          instance.operations.clear();
+          for (const key of Object.keys(instance.props)) delete instance.props[key];
+        }
+        generation.allInstances.clear();
         generation.instances.clear();
         generation.queue.length = 0;
         generation.config = undefined;
@@ -398,6 +411,12 @@ export function loadMicroApp<T extends ObjectType>(
   };
 }
 
+function bindGenerationDispose(owner: Generation): (dispose: () => Promise<void>) => void {
+  return (dispose) => {
+    owner.dispose = dispose;
+  };
+}
+
 function loadMicroAppCycle<T extends ObjectType>(
   app: LoadableApp<T>,
   configuration?: AppConfiguration,
@@ -411,12 +430,13 @@ function loadMicroAppCycle<T extends ObjectType>(
     const owner: Generation = {
       name,
       entry,
-      container,
+      container: new WeakRef(container),
       idleSince: 0,
       bootstrapped: new Deferred<void>(),
       stopped: new AbortController(),
       loading: new AbortController(),
       instances: new Set(),
+      allInstances: new Set(),
       queue: [],
     };
     generation = owner;
@@ -431,9 +451,7 @@ function loadMicroAppCycle<T extends ObjectType>(
     const startLoad = () =>
       loadApp(app, configuration, lifeCycles, {
         signal: owner.loading.signal,
-        onDispose: (dispose) => {
-          owner.dispose = dispose;
-        },
+        onDispose: bindGenerationDispose(owner),
       });
     // Right after a failure the load waits out the cooldown before loadApp starts, so the wait does
     // not count against loadTimeout; unload cancels it like any other load wait.
@@ -459,7 +477,7 @@ function loadMicroAppCycle<T extends ObjectType>(
     );
   }
   idleCache.delete(generation);
-  generation.container = container;
+  generation.container = new WeakRef(container);
   if (!started) start();
   return {
     generation,
@@ -484,80 +502,94 @@ function createHandle(
     done: new Deferred<void>(),
   };
   generation.instances.add(instance);
+  // Prune dead WeakRefs before adding so long-lived generations do not accumulate empty WeakRef shells.
+  for (const ref of generation.allInstances) {
+    if (!ref.deref()) generation.allInstances.delete(ref);
+  }
+  generation.allInstances.add(new WeakRef(instance));
   generation.queue.push(instance);
   const { signal } = generation.stopped;
-  const parcel = mountRootParcel(async () => {
-    instance.config = (await untilStopped(generation.config!, signal))(container, app);
-    signal.throwIfAborted();
-    return {
-      name: generation.name,
-      bootstrap: async (hookProps) => {
-        if (signal.aborted) return;
-        if (cached) {
-          await untilStopped(generation.bootstrapped.promise, signal).catch((error: unknown) => {
-            if (!signal.aborted) throw error;
-          });
-          return;
-        }
-        try {
-          await invoke(instance.config?.bootstrap, hookProps);
-          generation.bootstrapped.resolve();
-          // The app is healthy again: a fresh instance need not wait out an earlier failure.
-          failedAt.delete(failureKey(generation.name, generation.entry));
-        } catch (error) {
-          // A generation that never bootstrapped can neither mount nor be reused: unload it. The
-          // unload reason is this error, so every sibling waiting on the generation — its
-          // bootstrap shared, its handle promises pending — rejects with it rather than with
-          // app-unloaded; later calls on the retained handles get app-unloaded caused by it.
-          generation.failure = error;
-          recordFailure(generation);
-          generation.bootstrapped.reject(error);
-          void unloadGeneration(generation, error).catch(() => undefined);
-          throw error;
-        }
-      },
-      mount: async (hookProps) => {
-        // Instances of one generation share one sandbox and one set of lifecycles, so they mount
-        // one at a time whichever container they target, remounts through retained handles
-        // included; the container gate only serializes a single element. `done` only resolves,
-        // so this wait can end early solely through unload.
-        const predecessors = generation.queue.slice(0, generation.queue.indexOf(instance));
-        await untilStopped(Promise.all(predecessors.map((previous) => previous.done.promise)), signal).catch(
-          () => undefined,
-        );
-        if (signal.aborted) return;
-        instance.active = true;
-        try {
-          await invoke(instance.config?.mount, hookProps);
-          instance.failure = undefined;
-        } catch (error) {
-          // Unload cancels the framework waits inside the mount chain. Resolve as a no-op mount
-          // instead of failing: unload unmounts the MOUNTED parcel right after, which clears the
-          // container and releases its hold, and single-spa does not report the cancellation as
-          // an application error.
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unload aborts it meanwhile
+  let parcel: Parcel;
+  try {
+    parcel = mountRootParcel(async () => {
+      instance.config = (await untilStopped(generation.config!, signal))(container, app);
+      signal.throwIfAborted();
+      return {
+        name: generation.name,
+        bootstrap: async (hookProps) => {
           if (signal.aborted) return;
-          instance.failure = error;
-          throw error;
-        }
-      },
-      unmount: async (hookProps) => {
-        try {
-          if (instance.active) await invoke(instance.config?.unmount, hookProps);
-        } finally {
-          finish(instance, generation);
-        }
-      },
-      ...(instance.config.update
-        ? {
-            update: async (hookProps: ObjectType) => {
-              signal.throwIfAborted();
-              await invoke(instance.config?.update, hookProps);
-            },
+          if (cached) {
+            await untilStopped(generation.bootstrapped.promise, signal).catch((error: unknown) => {
+              if (!signal.aborted) throw error;
+            });
+            return;
           }
-        : {}),
-    };
-  }, props);
+          try {
+            await invoke(instance.config?.bootstrap, hookProps);
+            generation.bootstrapped.resolve();
+            // The app is healthy again: a fresh instance need not wait out an earlier failure.
+            failedAt.delete(failureKey(generation.name, generation.entry));
+          } catch (error) {
+            // A generation that never bootstrapped can neither mount nor be reused: unload it. The
+            // unload reason is this error, so every sibling waiting on the generation — its
+            // bootstrap shared, its handle promises pending — rejects with it rather than with
+            // app-unloaded; later calls on the retained handles get app-unloaded caused by it.
+            generation.failure = error;
+            recordFailure(generation);
+            generation.bootstrapped.reject(error);
+            void unloadGeneration(generation, error).catch(() => undefined);
+            throw error;
+          }
+        },
+        mount: async (hookProps) => {
+          // Instances of one generation share one sandbox and one set of lifecycles, so they mount
+          // one at a time whichever container they target, remounts through retained handles
+          // included; the container gate only serializes a single element. `done` only resolves,
+          // so this wait can end early solely through unload.
+          const predecessors = generation.queue.slice(0, generation.queue.indexOf(instance));
+          await untilStopped(Promise.all(predecessors.map((previous) => previous.done.promise)), signal).catch(
+            () => undefined,
+          );
+          if (signal.aborted) return;
+          instance.active = true;
+          try {
+            await invoke(instance.config?.mount, hookProps);
+            instance.failure = undefined;
+          } catch (error) {
+            // Unload cancels the framework waits inside the mount chain. Resolve as a no-op mount
+            // instead of failing: unload unmounts the MOUNTED parcel right after, which clears the
+            // container and releases its hold, and single-spa does not report the cancellation as
+            // an application error.
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unload aborts it meanwhile
+            if (signal.aborted) return;
+            instance.failure = error;
+            throw error;
+          }
+        },
+        unmount: async (hookProps) => {
+          try {
+            if (instance.active) await invoke(instance.config?.unmount, hookProps);
+          } finally {
+            finish(instance, generation);
+          }
+        },
+        ...(instance.config.update
+          ? {
+              update: async (hookProps: ObjectType) => {
+                signal.throwIfAborted();
+                await invoke(instance.config?.update, hookProps);
+              },
+            }
+          : {}),
+      };
+    }, props);
+  } catch (error) {
+    finish(instance, generation);
+    if (!cached && !generation.instances.size) {
+      void unloadGeneration(generation, error).catch(() => undefined);
+    }
+    throw error;
+  }
   instance.parcel = parcel;
   instance.lifecycle = parcel.mountPromise;
   // The initial chain covers an entered bootstrap, which unload must wait for as well.

@@ -11,7 +11,10 @@
   var unmountShouldFail = false;
 
   global['sub-misbehaving'] = {
-    bootstrap: function () {
+    bootstrap: function (context) {
+      if (context && typeof context.entry === 'string' && context.entry.indexOf('fail=bootstrap') !== -1) {
+        return Promise.reject(new Error('deliberate bootstrap failure'));
+      }
       return Promise.resolve();
     },
     mount: function (props) {
@@ -30,6 +33,12 @@
         document.documentElement.setAttribute('data-leak-ticks', String(ticks));
       }, 50);
 
+      return Promise.resolve();
+    },
+    update: function (props) {
+      if (props && props.behavior === 'update-error') {
+        return Promise.reject(new Error('deliberate update failure'));
+      }
       return Promise.resolve();
     },
     unmount: function () {

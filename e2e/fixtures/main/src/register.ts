@@ -23,14 +23,34 @@ registerMicroApps([
     container,
     activeRule: (location) => !!location.hash?.startsWith('#/multiscript'),
   },
+  {
+    name: 'sub-bootstrap-fail',
+    entry: `${SUB_APP_ENTRIES['sub-misbehaving']}?fail=bootstrap`,
+    container,
+    activeRule: (location) => !!location.hash?.startsWith('#/bootstrap-fail'),
+  },
 ]);
 
 start();
 
 declare global {
   interface Window {
-    __ROUTE_E2E__: { unload: typeof unloadApplication };
+    __ROUTE_E2E__: {
+      unload: typeof unloadApplication;
+      liveCompartments: () => number;
+      containerHasPatchedAppend: () => boolean;
+      dynamicAppendRefCount: () => number;
+    };
   }
 }
 
-window.__ROUTE_E2E__ = { unload: unloadApplication };
+window.__ROUTE_E2E__ = {
+  unload: unloadApplication,
+  liveCompartments: () => Object.keys(window).filter((key) => key.startsWith('__compartment_globalThis__')).length,
+  containerHasPatchedAppend: () => Object.prototype.hasOwnProperty.call(container, 'appendChild'),
+  dynamicAppendRefCount: () => {
+    const state = Reflect.get(window, Symbol.for('qiankun.dynamicAppend.sharedState')) as
+      { domPrototypePatch?: { refCount: number } } | undefined;
+    return state?.domPrototypePatch?.refCount ?? 0;
+  },
+};

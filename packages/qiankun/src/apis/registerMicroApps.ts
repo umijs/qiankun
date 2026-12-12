@@ -4,6 +4,7 @@ import type { StartOpts } from '@qiankunjs/single-spa';
 import { registerApplication, start as startSingleSpa } from '@qiankunjs/single-spa';
 import loadApp from '../core/loadApp';
 import type { AppConfiguration, LifeCycles, ObjectType, RegistrableApp } from '../types';
+import { toArray } from '../utils';
 
 export let started = false;
 
@@ -30,13 +31,27 @@ export function registerMicroApps<T extends ObjectType>(apps: Array<RegistrableA
         // The loader indicator hooks live INSIDE loadApp's mount chain: appended out here they
         // would run within the container hold ② but outside its failure fallback, and a throwing
         // indicator would leak the hold forever (single-spa never runs a broken app's chains).
-        return (
-          await loadApp(
-            { name, entry, container, props, loader },
-            { ...frameworkConfiguration, ...configuration },
-            lifeCycles,
-          )
-        )(container);
+        const getter = await loadApp(
+          { name, entry, container, props, loader },
+          { ...frameworkConfiguration, ...configuration },
+          lifeCycles,
+        );
+        const parcelConfig = getter(container);
+        // If bootstrap throws in router mode, single-spa transitions the app directly to
+        // SKIP_BECAUSE_BROKEN without calling unload(), which would leave the sandbox, container
+        // patches, and shared prototype refCounts active forever. Dispose immediately on failure.
+        const bootstrapFns = parcelConfig.bootstrap ? toArray(parcelConfig.bootstrap) : [];
+        parcelConfig.bootstrap = async (bootstrapProps) => {
+          try {
+            for (const fn of bootstrapFns) {
+              await fn(bootstrapProps);
+            }
+          } catch (error) {
+            await getter.dispose().catch(() => undefined);
+            throw error;
+          }
+        };
+        return parcelConfig;
       },
       activeWhen: activeRule,
       customProps: props,
