@@ -110,19 +110,34 @@ export function reasonableTime(
   return new Promise((resolve, reject) => {
     let finished: boolean = false;
     let errored: boolean = false;
+    let warningTimer: ReturnType<typeof setTimeout> | undefined;
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const clearTimers = () => {
+      if (warningTimer !== undefined) {
+        clearTimeout(warningTimer);
+        warningTimer = undefined;
+      }
+      if (timeoutTimer !== undefined) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = undefined;
+      }
+    };
 
     appOrParcel[lifecycle](getProps(appOrParcel))
       .then((val) => {
         finished = true;
+        clearTimers();
         resolve(val);
       })
       .catch((val) => {
         finished = true;
+        clearTimers();
         reject(val);
       });
 
-    setTimeout(() => maybeTimingOut(1), warningPeriod);
-    setTimeout(() => maybeTimingOut(true), timeoutConfig.millis);
+    warningTimer = setTimeout(() => maybeTimingOut(1), warningPeriod);
+    timeoutTimer = setTimeout(() => maybeTimingOut(true), timeoutConfig.millis);
 
     const errMsg = formatErrorMessage(
       31,
@@ -140,6 +155,7 @@ export function reasonableTime(
       if (!finished) {
         if (shouldError === true) {
           errored = true;
+          clearTimers();
           if (timeoutConfig.dieOnTimeout) {
             reject(Error(errMsg));
           } else {
@@ -151,7 +167,7 @@ export function reasonableTime(
           const numMillis = numWarnings * warningPeriod;
           console.warn(errMsg);
           if (numMillis + warningPeriod < timeoutConfig.millis) {
-            setTimeout(() => maybeTimingOut(numWarnings + 1), warningPeriod);
+            warningTimer = setTimeout(() => maybeTimingOut(numWarnings + 1), warningPeriod);
           }
         }
       }

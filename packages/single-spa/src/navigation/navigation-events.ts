@@ -8,14 +8,38 @@ import { StartOpts } from '../start';
  * single-spa has ensured that the correct applications are
  * unmounted and mounted.
  */
+interface CapturedListenerRecord {
+  fn: (this: Window, ev: any) => any;
+  capture: boolean;
+  once: boolean;
+  signal?: AbortSignal;
+  abortHandler?: () => void;
+}
+
 const capturedEventListeners: CapturedEventListeners = {
   hashchange: [],
   popstate: [],
 };
 
 interface CapturedEventListeners {
-  hashchange: ((this: Window, ev: HashChangeEvent) => any)[];
-  popstate: ((this: Window, ev: PopStateEvent) => any)[];
+  hashchange: CapturedListenerRecord[];
+  popstate: CapturedListenerRecord[];
+}
+
+function getCaptureFlag(options?: boolean | AddEventListenerOptions | EventListenerOptions): boolean {
+  return typeof options === 'boolean' ? options : Boolean(options?.capture);
+}
+
+function detachCapturedListener(eventType: 'hashchange' | 'popstate', record: CapturedListenerRecord): void {
+  const list = capturedEventListeners[eventType];
+  const index = list.indexOf(record);
+  if (index > -1) {
+    list.splice(index, 1);
+  }
+  if (record.signal && record.abortHandler) {
+    record.signal.removeEventListener('abort', record.abortHandler);
+    record.abortHandler = undefined;
+  }
 }
 
 export const routingEventsListeningTo = ['hashchange', 'popstate'];
@@ -63,13 +87,16 @@ export function navigateToUrl(obj: NavigateArg): void {
 
 export function callCapturedEventListeners(eventArguments: [HashChangeEvent | PopStateEvent]): void {
   if (eventArguments) {
-    const eventType = eventArguments[0].type;
+    const eventType = eventArguments[0].type as 'hashchange' | 'popstate';
     if (routingEventsListeningTo.indexOf(eventType) >= 0) {
-      capturedEventListeners[eventType].forEach((listener) => {
+      capturedEventListeners[eventType].slice().forEach((record) => {
+        if (record.once) {
+          detachCapturedListener(eventType, record);
+        }
         try {
           // The error thrown by application event listener should not break single-spa down.
           // Just like https://github.com/single-spa/single-spa/blob/85f5042dff960e40936f3a5069d56fc9477fac04/src/navigation/reroute.js#L140-L146 did
-          listener.apply(this, eventArguments);
+          record.fn.apply(this, eventArguments);
         } catch (e) {
           setTimeout(() => {
             throw e;
@@ -153,24 +180,45 @@ export function patchHistoryApi(opts?: StartOpts) {
   // Patch addEventListener so that we can ensure correct timing
   const originalAddEventListener = window.addEventListener;
   const originalRemoveEventListener = window.removeEventListener;
-  window.addEventListener = function (eventName, fn) {
+  window.addEventListener = function (eventName, fn, options) {
     if (typeof fn === 'function') {
-      if (
-        routingEventsListeningTo.indexOf(eventName) >= 0 &&
-        !capturedEventListeners[eventName].find((listener) => listener === fn)
-      ) {
-        capturedEventListeners[eventName].push(fn);
-        return;
+      if (routingEventsListeningTo.indexOf(eventName) >= 0) {
+        const type = eventName as 'hashchange' | 'popstate';
+        const capture = getCaptureFlag(options);
+        const once = typeof options === 'object' && options !== null ? Boolean(options.once) : false;
+        const signal = typeof options === 'object' && options !== null ? options.signal : undefined;
+        if (signal?.aborted) {
+          return;
+        }
+        if (!capturedEventListeners[type].find((record) => record.fn === fn && record.capture === capture)) {
+          const record: CapturedListenerRecord = { fn, capture, once, signal };
+          if (signal) {
+            const abortHandler = () => {
+              detachCapturedListener(type, record);
+            };
+            record.abortHandler = abortHandler;
+            signal.addEventListener('abort', abortHandler, { once: true });
+          }
+          capturedEventListeners[type].push(record);
+          return;
+        }
       }
     }
 
     return originalAddEventListener.apply(this, arguments);
   };
 
-  window.removeEventListener = function (eventName, listenerFn) {
+  window.removeEventListener = function (eventName, listenerFn, options) {
     if (typeof listenerFn === 'function') {
       if (routingEventsListeningTo.includes(eventName)) {
-        capturedEventListeners[eventName] = capturedEventListeners[eventName].filter((fn) => fn !== listenerFn);
+        const type = eventName as 'hashchange' | 'popstate';
+        const capture = getCaptureFlag(options);
+        const existing = capturedEventListeners[type].find(
+          (record) => record.fn === listenerFn && record.capture === capture,
+        );
+        if (existing) {
+          detachCapturedListener(type, existing);
+        }
       }
     }
 

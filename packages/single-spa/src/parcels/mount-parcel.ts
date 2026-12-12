@@ -74,6 +74,12 @@ export function mountParcel(this: ParcelOwner, config: ParcelConfig, customProps
     ? config
     : () => Promise.resolve(config);
 
+  const detachParcel = () => {
+    if (parcel.parentName) {
+      delete owningAppOrParcel.parcels[id];
+    }
+  };
+
   // Internal representation
   const parcel: Partial<InternalParcel> = {
     id,
@@ -97,9 +103,7 @@ export function mountParcel(this: ParcelOwner, config: ParcelConfig, customProps
 
         return toUnmountPromise(parcel as InternalParcel, true)
           .then((value) => {
-            if (parcel.parentName) {
-              delete owningAppOrParcel.parcels[parcel.id];
-            }
+            detachParcel();
 
             return value;
           })
@@ -109,6 +113,7 @@ export function mountParcel(this: ParcelOwner, config: ParcelConfig, customProps
           })
           .catch((err) => {
             parcel.status = AppOrParcelStatus.SKIP_BECAUSE_BROKEN;
+            detachParcel();
             rejectUnmount(err);
             throw err;
           });
@@ -186,10 +191,23 @@ export function mountParcel(this: ParcelOwner, config: ParcelConfig, customProps
 
   // Start bootstrapping and mounting
   // The .then() causes the work to be put on the event loop instead of happening immediately
-  const bootstrapPromise = loadPromise.then(() => toBootstrapPromise(parcel as InternalParcel, true));
+  const bootstrapPromise = loadPromise.then(() =>
+    toBootstrapPromise(parcel as InternalParcel, true).catch((err) => {
+      if (parcel.status === AppOrParcelStatus.SKIP_BECAUSE_BROKEN) {
+        detachParcel();
+      }
+      throw err;
+    }),
+  );
 
   const mountPromise = bootstrapPromise.then(
-    () => (parcel.currentTask = toMountPromise(parcel as InternalParcel, true)),
+    () =>
+      (parcel.currentTask = toMountPromise(parcel as InternalParcel, true).catch((err) => {
+        if (parcel.status === AppOrParcelStatus.SKIP_BECAUSE_BROKEN) {
+          detachParcel();
+        }
+        throw err;
+      })),
   );
   parcel.currentTask = mountPromise;
 
@@ -220,7 +238,20 @@ export function mountParcel(this: ParcelOwner, config: ParcelConfig, customProps
           // Add to owning app or parcel
           owningAppOrParcel.parcels[id] = parcel as InternalParcel;
 
-          return toMountPromise(parcel as InternalParcel);
+          return toMountPromise(parcel as InternalParcel).then(
+            (value) => {
+              if (parcel.status === AppOrParcelStatus.SKIP_BECAUSE_BROKEN) {
+                detachParcel();
+              }
+              return value;
+            },
+            (err) => {
+              if (parcel.status === AppOrParcelStatus.SKIP_BECAUSE_BROKEN) {
+                detachParcel();
+              }
+              throw err;
+            },
+          );
         }),
       );
     },
@@ -244,7 +275,22 @@ export function mountParcel(this: ParcelOwner, config: ParcelConfig, customProps
           return (parcel.currentTask = parcel.currentTask.then(() => {
             parcel.customProps = customProps;
 
-            return promiseWithoutReturnValue(toUpdatePromise(parcel as InternalParcel));
+            return promiseWithoutReturnValue(
+              toUpdatePromise(parcel as InternalParcel).then(
+                (value) => {
+                  if (parcel.status === AppOrParcelStatus.SKIP_BECAUSE_BROKEN) {
+                    detachParcel();
+                  }
+                  return value;
+                },
+                (err) => {
+                  if (parcel.status === AppOrParcelStatus.SKIP_BECAUSE_BROKEN) {
+                    detachParcel();
+                  }
+                  throw err;
+                },
+              ),
+            );
           }));
         };
       }
