@@ -25,6 +25,8 @@ export const SUB_APP_ENTRIES = {
   'sub-classic-async-import': `http://localhost:${PORTS['sub-classic']}/async-import.html`,
   // inline script immediately after </head>, before MutationObserver can patch the virtual head
   'sub-classic-early-head': `http://localhost:${PORTS['sub-classic']}/early-head.html`,
+  // classic entry with nomodule, nomodule defer, syntax-error, and icon link edge cases
+  'sub-classic-edge-scripts': `http://localhost:${PORTS['sub-classic']}/edge-scripts.html`,
   'sub-esm': `http://localhost:${PORTS['sub-esm']}`,
   // uppercase <script type="MODULE"> verifying case-insensitive module handling in writable-dom + transpiler
   'sub-esm-uppercase': `http://localhost:${PORTS['sub-esm']}/uppercase-type.html`,

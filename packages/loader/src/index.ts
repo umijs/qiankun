@@ -53,7 +53,7 @@ const isEntryScript = (script: HTMLScriptElement): boolean => {
   return isExternalScript(script) && script.hasAttribute('entry');
 };
 const isDeferScript = (script: HTMLScriptElement): boolean => {
-  return isExternalScript(script) && script.hasAttribute('defer');
+  return isExternalScript(script) && script.hasAttribute('defer') && !script.noModule;
 };
 
 /**
@@ -87,10 +87,16 @@ export async function loadEntry<T>(
   void aborted.promise.catch(() => undefined);
   const abortable = <V>(promise: Promise<V>): Promise<V> =>
     signal ? Promise.race([promise, aborted.promise]) : promise;
+  let clearPendingAssets: (() => void) | undefined;
   // The DOM-write phase and the entry lifecycle promise settle independently in either order (an
   // async entry script may load after the tail was written), so cancellation stays armed until both.
   const removeAbortListenerWhenSettled = () => {
-    if (domStreamSettledNotified && entryLifecycleSettled) signal?.removeEventListener('abort', onAbort);
+    if (domStreamSettledNotified && entryLifecycleSettled) {
+      signal?.removeEventListener('abort', onAbort);
+      clearPendingAssets?.();
+      clearPendingAssets = undefined;
+      cancelPendingWork = undefined;
+    }
   };
   const notifyDOMStreamSettled = () => {
     if (domStreamSettledNotified) return;
@@ -178,6 +184,7 @@ export async function loadEntry<T>(
     // DOM-write phase the settle signal guards (collected in the walk callback below)
     const deferScriptExecutions: Array<Promise<void>> = [];
     const pendingAssets = new Set<HTMLScriptElement | HTMLLinkElement>();
+    clearPendingAssets = () => pendingAssets.clear();
 
     let readableStream: ReadableStream<string>;
     try {

@@ -376,4 +376,40 @@ test.describe('writable-dom inline text (real browser)', () => {
     expect(result.fosterParented.mid).toEqual([[], ['a', 'b']]);
     expect(result.svgComment.mid).toEqual([[], [], ['a', 'b']]);
   });
+
+  test('clears blocking stylesheet handlers on settlement and ignores sourceless img preloads', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const writableDOM = (window as unknown as WritableDomWindow).__WRITABLE_DOM_UNDER_TEST__;
+      const target = document.body.appendChild(document.createElement('div'));
+      target.id = 'blocking-cleanup';
+      const cssUrl = URL.createObjectURL(new Blob(['.probe { color: rgb(1, 2, 3); }'], { type: 'text/css' }));
+      const preloadHrefs: Array<string | null> = [];
+      try {
+        const sink = writableDOM(target, null, (node) => {
+          if (node.nodeName === 'LINK') {
+            const link = node as unknown as HTMLLinkElement;
+            if (link.rel === 'preload') preloadHrefs.push(link.getAttribute('href'));
+          }
+          return node;
+        });
+        sink.write(`<link rel="stylesheet" href="${cssUrl}"><img data-src="lazy.png"><span class="done">ok</span>`);
+        await sink.close();
+        const link = target.querySelector('link[rel="stylesheet"]') as HTMLLinkElement;
+        return {
+          onloadCleared: link.onload === null,
+          onerrorCleared: link.onerror === null,
+          preloadHrefs,
+          doneText: target.querySelector('.done')?.textContent,
+        };
+      } finally {
+        URL.revokeObjectURL(cssUrl);
+        target.remove();
+      }
+    });
+
+    expect(result.doneText).toBe('ok');
+    expect(result.onloadCleared).toBe(true);
+    expect(result.onerrorCleared).toBe(true);
+    expect(result.preloadHrefs).toEqual([]);
+  });
 });

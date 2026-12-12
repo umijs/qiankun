@@ -98,13 +98,18 @@ type PreTranspileResult =
   | { mode: Mode.NONE; result?: never };
 
 export const preTranspile = (
-  script: Partial<Pick<HTMLScriptElement, 'src' | 'type' | 'textContent'>>,
+  script: Partial<Pick<HTMLScriptElement, 'src' | 'type' | 'textContent' | 'noModule'>>,
   baseURI: string,
   opts: AssetsTranspilerOpts,
 ): PreTranspileResult => {
   const { compartment, moduleResolver } = opts;
 
-  const { src, type } = script;
+  const { src, type, noModule } = script;
+
+  // Modern browsers ignore classic <script nomodule> elements; never fetch or wrap them.
+  if (noModule && type?.toLowerCase() !== 'module') {
+    return { mode: Mode.NONE };
+  }
 
   if (src) {
     const entireUrl = resolveUrl(src, baseURI);
@@ -168,6 +173,7 @@ export default function transpileScript(
         src: srcAttribute || undefined,
         type: script.type,
         textContent: script.textContent,
+        noModule: script.noModule,
       },
       baseURI,
       opts,
@@ -188,11 +194,17 @@ export default function transpileScript(
 
         let blobUrl: string | undefined;
         let beforeExecutedListener: EventListener | undefined;
+        let onSettledFallback: (() => void) | undefined;
         const releaseExecutionResources = () => {
           if (blobUrl) URL.revokeObjectURL(blobUrl);
           blobUrl = undefined;
           if (beforeExecutedListener) window.removeEventListener('q:bse', beforeExecutedListener);
           beforeExecutedListener = undefined;
+          if (onSettledFallback) {
+            script.removeEventListener('load', onSettledFallback);
+            script.removeEventListener('error', onSettledFallback);
+            onSettledFallback = undefined;
+          }
           scope.cleanups.delete(cancelScript);
         };
         const cancelScript = () => {
@@ -242,6 +254,12 @@ export default function transpileScript(
               }
             };
             window.addEventListener(beforeScriptExecuteEvent, beforeExecutedListener);
+            // Fallback cleanup when q:bse never fires (e.g. SyntaxError at parse time or CSP blob: block).
+            onSettledFallback = () => {
+              releaseExecutionResources();
+            };
+            script.addEventListener('load', onSettledFallback, { once: true });
+            script.addEventListener('error', onSettledFallback, { once: true });
             script.src = blobUrl;
 
             scriptTranspiledDeferred?.resolve();
