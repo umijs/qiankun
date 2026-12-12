@@ -85,6 +85,78 @@ describe('animation namespaces', () => {
     const css = '@scope (.app) { .a { color: red } } .outside { color: red }';
     expect(await transpileStyleText(css, opts)).toBe(`@scope (.app) {\n${css}\n}`);
   });
+
+  it.each([
+    ['.box { ani\\00006dation: spin 1s; }', '.box { ani\\00006dation: __qk_app_spin 1s; }'],
+    ['@\\00006beyframes spin { to { opacity: 1; } }', '@\\00006beyframes __qk_app_spin { to { opacity: 1; } }'],
+    ['@\\6b eyframes spin { to { opacity: 1; } }', '@\\6b eyframes __qk_app_spin { to { opacity: 1; } }'],
+    ['@ke\\000079frames spin { to { opacity: 1; } }', '@ke\\000079frames __qk_app_spin { to { opacity: 1; } }'],
+    ['@\\keyframes spin { to { opacity: 1; } }', '@\\keyframes __qk_app_spin { to { opacity: 1; } }'],
+    ['.box { -webkit-ani\\00006dation-name: fade; }', '.box { -webkit-ani\\00006dation-name: __qk_app_fade; }'],
+    ['.box { anim\\\nation: spin 1s; }', '.box { anim\\\nation: __qk_app_spin 1s; }'],
+    ['.box { anim\\\r\nation: spin 1s; }', '.box { anim\\\r\nation: __qk_app_spin 1s; }'],
+    ['.box { anim\\\fation: spin 1s; }', '.box { anim\\\fation: __qk_app_spin 1s; }'],
+  ])('handles 6-digit hex and line-continuation escapes: %s', (input, expected) => {
+    expect(namespaceAnimations(input, 'app')).toBe(expected);
+  });
+
+  it('preserves Tailwind escaped selectors and iconfont PUA escapes without corrupting scanner state', () => {
+    const noAnim = '.hover\\:bg-blue-500 .w-1\\/2 .p-\\[10px\\] .\\32 xl\\:block { content: "\\e600\\f001\\a0"; }';
+    expect(namespaceAnimations(noAnim, 'app')).toBe(noAnim);
+
+    expect(namespaceAnimations(".content-\\[\\'a\\'\\] { color: red; } .x { animation: spin 1s; }", 'app')).toBe(
+      ".content-\\[\\'a\\'\\] { color: red; } .x { animation: __qk_app_spin 1s; }",
+    );
+
+    expect(namespaceAnimations('.a\\{b { color: red; } .x { animation: spin 1s; }', 'app')).toBe(
+      '.a\\{b { color: red; } .x { animation: __qk_app_spin 1s; }',
+    );
+
+    expect(namespaceAnimations('.a { --x: a\\;animation: spin 1s; animation: real 1s; }', 'app')).toBe(
+      '.a { --x: a\\;animation: spin 1s; animation: __qk_app_real 1s; }',
+    );
+
+    expect(namespaceAnimations('.a { background: url(a[1.png); animation: spin 1s; }', 'app')).toBe(
+      '.a { background: url(a[1.png); animation: __qk_app_spin 1s; }',
+    );
+
+    expect(namespaceAnimations('\\2d -theme: { animation: spin 1s; }; .b { animation: real 1s; }', 'app')).toBe(
+      '\\2d -theme: { animation: spin 1s; }; .b { animation: __qk_app_real 1s; }',
+    );
+  });
+
+  it('does not rewrite animation pseudo-class selectors before {', () => {
+    expect(namespaceAnimations('animation:hover { color: red; }', 'app')).toBe('animation:hover { color: red; }');
+    expect(namespaceAnimations('animation:is(.active) { color: red; }', 'app')).toBe(
+      'animation:is(.active) { color: red; }',
+    );
+    expect(namespaceAnimations('animation:hover { animation: spin 1s; }', 'app')).toBe(
+      'animation:hover { animation: __qk_app_spin 1s; }',
+    );
+    expect(namespaceAnimations('-webkit-animation:not(.disabled) { color: blue; }', 'app')).toBe(
+      '-webkit-animation:not(.disabled) { color: blue; }',
+    );
+  });
+
+  it('namespaces animations inside CSS Nesting, @layer, @media, and @supports while respecting custom blocks', () => {
+    const css = [
+      '@layer utilities { .card { animation: fade 1s; &:hover { animation-name: pulse; } } }',
+      '@media (prefers-reduced-motion: no-preference) { @keyframes slide { to { opacity: 1; } } .box { animation: slide 1s; } }',
+      '@supports (animation-timeline: scroll()) { .reveal { animation: show 1s; } }',
+      '--custom: { @media screen { .ignored { animation: skip 1s; } } };',
+      '.after { animation: real 1s; }',
+    ].join('\n');
+
+    expect(namespaceAnimations(css, 'app')).toBe(
+      [
+        '@layer utilities { .card { animation: __qk_app_fade 1s; &:hover { animation-name: __qk_app_pulse; } } }',
+        '@media (prefers-reduced-motion: no-preference) { @keyframes __qk_app_slide { to { opacity: 1; } } .box { animation: __qk_app_slide 1s; } }',
+        '@supports (animation-timeline: scroll()) { .reveal { animation: __qk_app_show 1s; } }',
+        '--custom: { @media screen { .ignored { animation: skip 1s; } } };',
+        '.after { animation: __qk_app_real 1s; }',
+      ].join('\n'),
+    );
+  });
 });
 
 describe('existing scope boundaries', () => {
@@ -100,13 +172,17 @@ describe('existing scope boundaries', () => {
   );
 
   it.each([
+    '',
+    '   /* only comment */  ',
     '@scope ([data-name="other"]) { .a { color: red } }',
     '@scope ([data-name="app"]) to (.limit) { .a { color: red } }',
     '@scope ([data-name="app"]) { .a { color: red } } .outside { color: red }',
+    '.before { color: red } @scope ([data-name="app"]) { .a { color: red } }',
     '@scope ([data-name="app"]) { .a { color: red }',
     '@scope ([data-name="app"]) { .a { color: red } }}',
     '@scope (/* unfinished [data-name="app"]) { .a { color: red } }',
     '@scope (\u00a0[data-name="app"]) { .a { color: red } }',
+    '@scope ([data-name="app"]) { .a { content: "unclosed } }',
   ])('does not accept a different or incomplete scope: %s', (css) => {
     expect(isScopedStyleText(css, root)).toBe(false);
   });
@@ -119,8 +195,26 @@ describe('existing scope boundaries', () => {
     expect(isScopedStyleText('@scope (.a/**/.b) { .x {} }', '.a.b')).toBe(false);
   });
 
-  it('checks every top-level scope block', () => {
+  it('checks every top-level scope block including nested @scope, strings, and escaped braces', () => {
     expect(isScopedStyleText('@scope (.app) { .a {} } @scope ( /* ok */ .app ) { .b {} }', '.app')).toBe(true);
     expect(isScopedStyleText('@scope (.app) { .a {} } @scope (.other) { .b {} }', '.app')).toBe(false);
+    expect(
+      isScopedStyleText(
+        '/* head */ @scope ([data-name="app"]) { @scope (.card) { .a\\{b { content: "}"; } } } /* tail */',
+        root,
+      ),
+    ).toBe(true);
+    expect(isScopedStyleText('@sc\\6f pe ([data-name="app"]) { .a { color: red; } }', root)).toBe(true);
+  });
+
+  it('handles CSSOM remount rules without double-wrapping', () => {
+    const opts = { appName: 'app', scopeRoot: root };
+    const scopedRule = `@scope (${root}) { .btn { color: red; animation: __qk_app_spin 1s; } }`;
+    expect(isScopedStyleText(scopedRule, root)).toBe(true);
+    expect(transpileStyleRule(scopedRule, opts)).toBe(scopedRule);
+
+    const localScopeRule = '@scope (.card) { .title { color: blue; } }';
+    expect(isScopedStyleText(localScopeRule, root)).toBe(false);
+    expect(transpileStyleRule(localScopeRule, opts)).toBe(`@scope (${root}) { ${localScopeRule} }`);
   });
 });

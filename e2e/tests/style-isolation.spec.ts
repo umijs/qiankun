@@ -150,6 +150,70 @@ test.describe('runtime style isolation (@scope)', () => {
     ]);
   });
 
+  test('6-digit hex escapes, Tailwind escaped selectors, pseudo-classes, and CSSOM warm remount stay isolated', async ({
+    page,
+  }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+    const check = () =>
+      page.evaluate(() => {
+        const container = document.querySelector('[data-name="sub-classic"]')!;
+        const head = container.querySelector('qiankun-head')!;
+        if (!head.querySelector('[data-testid="escape-style"]')) {
+          const style = document.createElement('style');
+          style.dataset.testid = 'escape-style';
+          style.textContent = String.raw`
+            @\00006beyframes hexSpin { to { opacity: .6 } }
+            .content-\[\'a\'\] { color: rgb(11, 22, 33); }
+            .a\{b { content: "\e600"; }
+            animation:hover { color: rgb(44, 55, 66); }
+            h1 { ani\00006dation: hexSpin 10s paused both; }
+          `;
+          head.appendChild(style);
+        }
+        if (!head.querySelector('[data-testid="cssom-remount-style"]')) {
+          const cssomStyle = document.createElement('style');
+          cssomStyle.dataset.testid = 'cssom-remount-style';
+          head.appendChild(cssomStyle);
+          cssomStyle.sheet!.insertRule('h1 { letter-spacing: 2px; }', 0);
+        }
+        const h1 = container.querySelector('h1')!;
+        const cssomStyle = head.querySelector<HTMLStyleElement>('[data-testid="cssom-remount-style"]')!;
+        const cssomTexts = Array.from(cssomStyle.sheet!.cssRules).map((rule) => rule.cssText);
+        const escapedEl =
+          container.querySelector('[data-testid="tw-probe"]') ??
+          (() => {
+            const el = document.createElement('span');
+            el.dataset.testid = 'tw-probe';
+            el.className = "content-['a']";
+            container.appendChild(el);
+            return el;
+          })();
+        return {
+          animationNames: h1.getAnimations().map((a) => (a as CSSAnimation).animationName),
+          twColor: getComputedStyle(escapedEl).color,
+          letterSpacing: getComputedStyle(h1).letterSpacing,
+          cssomScopeCount: cssomTexts.join('\n').match(/@scope/g)?.length ?? 0,
+        };
+      });
+
+    expect(await check()).toEqual({
+      animationNames: ['__qk_sub-classic_hexSpin'],
+      twColor: 'rgb(11, 22, 33)',
+      letterSpacing: '2px',
+      cssomScopeCount: 1,
+    });
+
+    await unmountApp(page, 'sub-classic');
+    await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.remount('sub-classic'));
+
+    expect(await check()).toEqual({
+      animationNames: ['__qk_sub-classic_hexSpin'],
+      twColor: 'rgb(11, 22, 33)',
+      letterSpacing: '2px',
+      cssomScopeCount: 1,
+    });
+  });
+
   test('two isolated apps keep same-name animations independent after text updates', async ({ page }) => {
     await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
     await loadApp(page, 'sub-classic-bodyless', { sandbox: { styleIsolation: true } });

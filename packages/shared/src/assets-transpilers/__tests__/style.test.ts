@@ -262,6 +262,158 @@ describe('transpileStyleText', () => {
       expect(result).toContain('.sub { display: block; }');
       expect(result).not.toContain('@import');
     });
+
+    it('prefetches sibling @import URLs concurrently while preserving original document order', async () => {
+      const pending = new Map<string, { resolve: (res: Response) => void }>();
+      const requested: string[] = [];
+      const mockFetch: typeof globalThis.fetch = vi.fn((input) => {
+        const url = String(input);
+        requested.push(url);
+        return new Promise<Response>((resolve) => {
+          pending.set(url, { resolve });
+        });
+      });
+
+      const input = [
+        '@import "https://example.com/first.css";',
+        '@import url("https://example.com/second.css");',
+        '@import "https://example.com/third.css";',
+        '.local { color: black; }',
+      ].join('\n');
+
+      const promise = transpileStyleText(input, { ...defaultOpts, fetch: mockFetch });
+
+      // All three sibling fetches must have started concurrently before any response arrives.
+      expect(requested).toEqual([
+        'https://example.com/first.css',
+        'https://example.com/second.css',
+        'https://example.com/third.css',
+      ]);
+
+      // Resolve in reverse order to ensure output still respects document order.
+      pending.get('https://example.com/third.css')!.resolve(new Response('.third { order: 3; }'));
+      pending.get('https://example.com/second.css')!.resolve(new Response('.second { order: 2; }'));
+      pending.get('https://example.com/first.css')!.resolve(new Response('.first { order: 1; }'));
+
+      const result = await promise;
+      const pos1 = result.indexOf('.first { order: 1; }');
+      const pos2 = result.indexOf('.second { order: 2; }');
+      const pos3 = result.indexOf('.third { order: 3; }');
+      const posLocal = result.indexOf('.local { color: black; }');
+      expect(pos1).toBeGreaterThanOrEqual(0);
+      expect(pos1).toBeLessThan(pos2);
+      expect(pos2).toBeLessThan(pos3);
+      expect(pos3).toBeLessThan(posLocal);
+    });
+
+    it('reuses prefetched responses and preserves deterministic duplicate handling for diamond @import graphs', async () => {
+      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockFetch = vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === 'https://example.com/a.css') {
+          return Promise.resolve(new Response('@import url("https://example.com/shared.css");\n.a { color: red; }'));
+        }
+        if (url === 'https://example.com/shared.css') {
+          return Promise.resolve(new Response('.shared { color: green; }'));
+        }
+        return Promise.reject(new Error('unexpected'));
+      });
+
+      const input = [
+        '@import url("https://example.com/a.css");',
+        '@import url("https://example.com/shared.css");',
+      ].join('\n');
+      const result = await transpileStyleText(input, { ...defaultOpts, fetch: mockFetch });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(result.indexOf('.shared { color: green; }')).toBeGreaterThanOrEqual(0);
+      expect(result.indexOf('.shared { color: green; }')).toBeLessThan(result.indexOf('.a { color: red; }'));
+      expect(result.match(/\.shared/g)).toHaveLength(1);
+      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate @import'));
+      consoleSpy.mockRestore();
+    });
+
+    it('handles partial failures among concurrent sibling @import URLs in document order', async () => {
+      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const pending = new Map<string, { resolve: (res: Response) => void; reject: (err: unknown) => void }>();
+      const mockFetch: typeof globalThis.fetch = vi.fn((input) => {
+        const url = String(input);
+        return new Promise<Response>((resolve, reject) => {
+          pending.set(url, { resolve, reject });
+        });
+      });
+
+      const input = [
+        '@import url("https://example.com/fail-1.css");',
+        '@import url("https://example.com/ok.css");',
+        '@import url("https://example.com/fail-2.css");',
+      ].join('\n');
+
+      const promise = transpileStyleText(input, { ...defaultOpts, fetch: mockFetch });
+
+      // Reject fail-2 first, then resolve ok, then reject fail-1.
+      pending.get('https://example.com/fail-2.css')!.reject(new TypeError('CORS 2'));
+      pending.get('https://example.com/ok.css')!.resolve(new Response('.ok { content: "$&"; }'));
+      pending.get('https://example.com/fail-1.css')!.reject(new TypeError('CORS 1'));
+
+      const result = await promise;
+      expect(result).toContain('@import url("https://example.com/fail-1.css");');
+      expect(result).toContain('.ok { content: "$&"; }');
+      expect(result).toContain('@import url("https://example.com/fail-2.css");');
+
+      const warnMessages = consoleSpy.mock.calls.map((args) => String(args[0]));
+      expect(warnMessages).toHaveLength(2);
+      expect(warnMessages[0]).toContain('fail-1.css');
+      expect(warnMessages[1]).toContain('fail-2.css');
+      consoleSpy.mockRestore();
+    });
+
+    it('aborts concurrent sibling @import prefetch cleanly without warnings or unhandled rejections', async () => {
+      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const controller = new AbortController();
+      const pending = new Map<string, { resolve: (res: Response) => void; reject: (err: unknown) => void }>();
+      const mockFetch: typeof globalThis.fetch = vi.fn((input) => {
+        const url = String(input);
+        return new Promise<Response>((resolve, reject) => {
+          pending.set(url, { resolve, reject });
+        });
+      });
+
+      const input = [
+        '@import url("https://example.com/slow-1.css");',
+        '@import url("https://example.com/slow-2.css");',
+      ].join('\n');
+
+      const promise = transpileStyleText(input, {
+        ...defaultOpts,
+        fetch: mockFetch,
+        signal: controller.signal,
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      controller.abort(new DOMException('Aborted', 'AbortError'));
+      pending.get('https://example.com/slow-1.css')!.reject(controller.signal.reason);
+      pending.get('https://example.com/slow-2.css')!.reject(controller.signal.reason);
+
+      await expect(promise).rejects.toThrow('Aborted');
+      expect(consoleSpy).not.toHaveBeenCalled();
+      consoleSpy.mockRestore();
+    });
+
+    it('does not fetch any @import when signal is already aborted', async () => {
+      const controller = new AbortController();
+      controller.abort(new DOMException('Already aborted', 'AbortError'));
+      const mockFetch = vi.fn();
+
+      await expect(
+        transpileStyleText('@import url("https://example.com/a.css");', {
+          ...defaultOpts,
+          fetch: mockFetch,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow('Already aborted');
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
   });
 
   describe('relative url() resolution', () => {
@@ -386,6 +538,11 @@ describe('transpileStyleRule', () => {
     const result = transpileStyleRule(input, ruleOpts);
     expect(result).toContain('@keyframes __qk_test-app_fadeIn');
     expect(result).toMatch(/^@scope \(\[data-name="test-app"\]\)/);
+  });
+
+  it('wraps rules that merely mention @font-face or @namespace in string values', () => {
+    const input = '.note { content: "@font-face @namespace"; }';
+    expect(transpileStyleRule(input, ruleOpts)).toBe(`@scope ([data-name="test-app"]) { ${input} }`);
   });
 });
 
