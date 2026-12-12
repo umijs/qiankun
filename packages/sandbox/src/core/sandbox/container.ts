@@ -33,14 +33,19 @@ export function ensureSandboxContainerHead(container: HTMLElement): {
   if (existingHead && existingState?.head === existingHead) {
     const token = Symbol('sandbox-container-head-owner');
     existingState.owners.add(token);
+    const containerRef = new WeakRef(container);
+    let cleaned = false;
     return {
       head: existingHead,
       cleanup: () => {
-        const currentState = headPreparationStates.get(container);
-        if (currentState !== existingState || !currentState.owners.delete(token) || currentState.owners.size > 0)
-          return;
-        if (currentState.head.parentNode === container) container.removeChild(currentState.head);
-        headPreparationStates.delete(container);
+        if (cleaned) return;
+        cleaned = true;
+        const currentContainer = containerRef.deref();
+        if (!currentContainer) return;
+        const currentState = headPreparationStates.get(currentContainer);
+        if (!currentState || !currentState.owners.delete(token) || currentState.owners.size > 0) return;
+        if (currentState.head.parentNode === currentContainer) currentContainer.removeChild(currentState.head);
+        headPreparationStates.delete(currentContainer);
       },
     };
   }
@@ -54,16 +59,19 @@ export function ensureSandboxContainerHead(container: HTMLElement): {
   headPreparationStates.set(container, state);
   container.insertBefore(head, container.firstChild);
 
+  const containerRef = new WeakRef(container);
   let cleaned = false;
   return {
     head,
     cleanup: () => {
       if (cleaned) return;
       cleaned = true;
-      const currentState = headPreparationStates.get(container);
-      if (currentState !== state || !currentState.owners.delete(token) || currentState.owners.size > 0) return;
-      if (head.parentNode === container) container.removeChild(head);
-      headPreparationStates.delete(container);
+      const currentContainer = containerRef.deref();
+      if (!currentContainer) return;
+      const currentState = headPreparationStates.get(currentContainer);
+      if (!currentState || !currentState.owners.delete(token) || currentState.owners.size > 0) return;
+      if (currentState.head.parentNode === currentContainer) currentContainer.removeChild(currentState.head);
+      headPreparationStates.delete(currentContainer);
     },
   };
 }
@@ -82,32 +90,35 @@ export function prepareSandboxContainerName(container: HTMLElement, appName: str
   state.owners.push({ appName, token });
   container.dataset.name = appName;
 
+  const containerRef = new WeakRef(container);
   let cleaned = false;
   return () => {
     if (cleaned) return;
     cleaned = true;
-    const currentState = namePreparationStates.get(container);
-    if (currentState !== state) return;
+    const currentContainer = containerRef.deref();
+    if (!currentContainer) return;
+    const currentState = namePreparationStates.get(currentContainer);
+    if (!currentState) return;
     const ownerIndex = currentState.owners.findIndex((owner) => owner.token === token);
     if (ownerIndex < 0) return;
     const wasCurrentOwner = ownerIndex === currentState.owners.length - 1;
     currentState.owners.splice(ownerIndex, 1);
-    if (!wasCurrentOwner || container.dataset.name !== appName) {
-      if (!currentState.owners.length) namePreparationStates.delete(container);
+    if (!wasCurrentOwner || currentContainer.dataset.name !== appName) {
+      if (!currentState.owners.length) namePreparationStates.delete(currentContainer);
       return;
     }
 
     const previousOwner = currentState.owners.at(-1);
     if (previousOwner) {
-      container.dataset.name = previousOwner.appName;
+      currentContainer.dataset.name = previousOwner.appName;
       return;
     }
     if (currentState.originalHadName && currentState.originalName !== null) {
-      container.setAttribute('data-name', currentState.originalName);
+      currentContainer.setAttribute('data-name', currentState.originalName);
     } else {
-      container.removeAttribute('data-name');
+      currentContainer.removeAttribute('data-name');
     }
-    namePreparationStates.delete(container);
+    namePreparationStates.delete(currentContainer);
   };
 }
 
