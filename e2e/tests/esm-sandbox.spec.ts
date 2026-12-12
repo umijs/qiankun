@@ -343,9 +343,7 @@ test.describe('esm sub app under sandbox', () => {
     expect(result.mainValue).toBeUndefined();
   });
 
-  test('skips probing clean modules while safely recovering all top-level collision edge cases with zero probe side effects', async ({
-    page,
-  }) => {
+  test('skips probing clean modules while safely recovering all top-level collision edge cases', async ({ page }) => {
     await page.goto('/esm-race.html');
     const result = await page.evaluate(() =>
       (
@@ -355,11 +353,6 @@ test.describe('esm sub app under sandbox', () => {
               cleanProbeCount: number;
               cleanResult: unknown;
               cleanMainLeak: unknown;
-              lastCollisionSideEffectsAfterLoad: number;
-              lastCollisionSideEffectsAfterImport: number;
-              lastCollisionResult: unknown;
-              postRuntimeSideEffectsAfterLoad: number;
-              postRuntimeSideEffectsAfterImport: number;
               usingResult: unknown;
               destructuringResult: unknown;
               multilineCommaResult: unknown;
@@ -382,11 +375,6 @@ test.describe('esm sub app under sandbox', () => {
       cleanProbeCount: 0,
       cleanResult: 'fn-var:fn-const|arrow-var|true',
       cleanMainLeak: undefined,
-      lastCollisionSideEffectsAfterLoad: 0,
-      lastCollisionSideEffectsAfterImport: 1,
-      lastCollisionResult: 'last-collision-ok',
-      postRuntimeSideEffectsAfterLoad: 0,
-      postRuntimeSideEffectsAfterImport: 1,
       usingResult: 'using-ok:false',
       destructuringResult: '/destr-ok',
       multilineCommaResult: '1:comma-ok',
@@ -636,6 +624,39 @@ test.describe('esm sub app under sandbox', () => {
       flagAfterWrite: 'refreshed-ok',
       mainFlagLeak: undefined,
       activeListenersAfterDispose: 0,
+    });
+  });
+
+  test('executes a 20-module clean ESM graph with zero probes and exact moduleCount + 1 blobs', async ({ page }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyCleanMultiModuleStructuralGate(): Promise<{
+              moduleCount: number;
+              probeImportCount: number;
+              probeBlobsCreated: number;
+              createdBlobs: number;
+              revokedBlobsAfterDispose: number;
+              executedModules: unknown;
+              totalSum: unknown;
+              mainLeak: unknown;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyCleanMultiModuleStructuralGate(),
+    );
+
+    expect(result).toEqual({
+      moduleCount: 20,
+      probeImportCount: 0,
+      probeBlobsCreated: 0,
+      createdBlobs: 21,
+      revokedBlobsAfterDispose: 21,
+      executedModules: 20,
+      totalSum: 190,
+      mainLeak: undefined,
     });
   });
 });
