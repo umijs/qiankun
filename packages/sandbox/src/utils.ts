@@ -1,6 +1,8 @@
 import { getOwnPropertyDescriptor, hasOwnProperty } from '@qiankunjs/shared';
 
 const fnRegexCheckCacheMap = new WeakMap<CallableFunction, boolean>();
+const constructableFunctionRegex = /^function\b\s[A-Z].*/;
+const classRegex = /^class\b/;
 
 /**
  * 1. has prototype and prototype has defined a series of non-constructor attributes
@@ -10,25 +12,23 @@ const fnRegexCheckCacheMap = new WeakMap<CallableFunction, boolean>();
  * @param fn
  */
 export function isConstructable(fn: CallableFunction): fn is CallableFunction {
-  // prototype methods might be changed while code running, so we need check it every time
-  const hasPrototypeMethods =
-    (<unknown>fn.prototype)?.constructor === fn && Object.getOwnPropertyNames(fn.prototype).length > 1;
-
-  if (hasPrototypeMethods) return true;
-
-  const cachedResult = fnRegexCheckCacheMap.get(fn);
-  if (typeof cachedResult !== 'undefined') {
-    return cachedResult;
+  let regexConstructable = fnRegexCheckCacheMap.get(fn);
+  if (regexConstructable === true) {
+    return true;
   }
 
-  // fn.toString has a significant performance overhead, if hasPrototypeMethods check not passed, we will check the function string with regex
-  const fnString = fn.toString();
-  const constructableFunctionRegex = /^function\b\s[A-Z].*/;
-  const classRegex = /^class\b/;
-  const constructable = constructableFunctionRegex.test(fnString) || classRegex.test(fnString);
+  if (regexConstructable === undefined) {
+    // fn.toString has a significant performance overhead, so cache its immutable regex result first
+    const fnString = fn.toString();
+    regexConstructable = constructableFunctionRegex.test(fnString) || classRegex.test(fnString);
+    fnRegexCheckCacheMap.set(fn, regexConstructable);
+    if (regexConstructable) {
+      return true;
+    }
+  }
 
-  fnRegexCheckCacheMap.set(fn, constructable);
-  return constructable;
+  // prototype methods might be changed while code running, so we need check it every time
+  return (<unknown>fn.prototype)?.constructor === fn && Object.getOwnPropertyNames(fn.prototype).length > 1;
 }
 
 const callableFnCacheMap = new WeakMap<CallableFunction, boolean>();
@@ -50,17 +50,16 @@ export function isCallable(fn: unknown): fn is CallableFunction {
   return callable;
 }
 
-const frozenPropertyCacheMap = new WeakMap<object, Record<PropertyKey, boolean>>();
+const frozenPropertyCacheMap = new WeakMap<object, Set<PropertyKey>>();
 
 export function isPropertyFrozen(target: object, p?: PropertyKey): boolean {
   if (!p) {
     return false;
   }
 
-  const targetPropertiesFromCache = frozenPropertyCacheMap.get(target) || {};
-
-  if (targetPropertiesFromCache[p]) {
-    return targetPropertiesFromCache[p];
+  let targetPropertiesFromCache = frozenPropertyCacheMap.get(target);
+  if (targetPropertiesFromCache?.has(p)) {
+    return true;
   }
 
   const propertyDescriptor = getOwnPropertyDescriptor(target, p);
@@ -70,8 +69,14 @@ export function isPropertyFrozen(target: object, p?: PropertyKey): boolean {
     (propertyDescriptor.writable === false || (propertyDescriptor.get && !propertyDescriptor.set)),
   );
 
-  targetPropertiesFromCache[p] = frozen;
-  frozenPropertyCacheMap.set(target, targetPropertiesFromCache);
+  // Only cache irreversible `true`: a non-frozen property may later be frozen externally on the host.
+  if (frozen) {
+    if (!targetPropertiesFromCache) {
+      targetPropertiesFromCache = new Set();
+      frozenPropertyCacheMap.set(target, targetPropertiesFromCache);
+    }
+    targetPropertiesFromCache.add(p);
+  }
 
   return frozen;
 }

@@ -162,6 +162,9 @@ const resolveStyleOwnerConfig = (ownerNode: HTMLElement): SandboxConfig | undefi
 // sees stays effective regardless — its wrapper shadows our patched instance method on the
 // mount point and delegates to it, so the pipeline runs underneath the wrapper (pinned by the
 // patched-append e2e). Only prototype patches installed after this module loads are bypassed.
+const fnCall = Function.prototype.call;
+const fnApply = Function.prototype.apply;
+
 const nativeAppendChild = Node.prototype.appendChild;
 const nativeInsertBefore = Node.prototype.insertBefore;
 const nativeRemoveChild = Node.prototype.removeChild;
@@ -195,6 +198,51 @@ function createDocumentView(
     createElement?: typeof document.createElement;
     querySelector?: typeof document.querySelector;
   } = {};
+  let createElementCache: { raw: typeof document.createElement; wrapper: typeof document.createElement } | undefined;
+  let querySelectorCache: { raw: typeof document.querySelector; wrapper: typeof document.querySelector } | undefined;
+  const wrapperToRaw = new WeakMap<object, CallableFunction>();
+
+  const buildCreateElementWrapper = (
+    target: Document,
+    raw: typeof document.createElement,
+  ): typeof document.createElement => {
+    /* eslint-disable prefer-rest-params */
+    return function createElement(): HTMLElement {
+      const len = arguments.length;
+      if (len === 0) return fnCall.call(raw, target) as HTMLElement;
+      if (len === 1) return fnCall.call(raw, target, arguments[0]) as HTMLElement;
+      if (len === 2) return fnCall.call(raw, target, arguments[0], arguments[1]) as HTMLElement;
+      const args = new Array<unknown>(len);
+      for (let i = 0; i < len; i++) {
+        args[i] = arguments[i];
+      }
+      return fnApply.call(raw, target, args) as HTMLElement;
+    };
+    /* eslint-enable prefer-rest-params */
+  };
+
+  const buildQuerySelectorWrapper = (
+    target: Document,
+    raw: typeof document.querySelector,
+  ): typeof document.querySelector => {
+    /* eslint-disable prefer-rest-params */
+    return function querySelector(): Element | null {
+      const len = arguments.length;
+      if (len === 0) return fnCall.call(raw, target) as Element | null;
+      const selector: unknown = arguments[0];
+      if (selector === 'head') return getDocumentHeadElement();
+      if (selector === 'body') return getDocumentBodyElement();
+      if (len === 1) return fnCall.call(raw, target, selector) as Element | null;
+      if (len === 2) return fnCall.call(raw, target, selector, arguments[1]) as Element | null;
+      const args = new Array<unknown>(len);
+      for (let i = 0; i < len; i++) {
+        args[i] = arguments[i];
+      }
+      return fnApply.call(raw, target, args) as Element | null;
+    };
+    /* eslint-enable prefer-rest-params */
+  };
+
   return Proxy.revocable(document, {
     /**
      * Read and write must be paired, otherwise the write operation will leak to the global
@@ -202,11 +250,33 @@ function createDocumentView(
     set: (target, p, value: unknown) => {
       switch (p) {
         case 'createElement': {
-          modificationFns.createElement = value as typeof document.createElement;
+          if (value == null) {
+            modificationFns.createElement = undefined;
+          } else if (typeof value === 'function') {
+            const unwrapped = wrapperToRaw.get(value) as typeof document.createElement | undefined;
+            if (unwrapped) {
+              modificationFns.createElement = unwrapped === target.createElement ? undefined : unwrapped;
+            } else {
+              modificationFns.createElement = value as typeof document.createElement;
+            }
+          } else {
+            modificationFns.createElement = value as typeof document.createElement;
+          }
           break;
         }
         case 'querySelector': {
-          modificationFns.querySelector = value as typeof document.querySelector;
+          if (value == null) {
+            modificationFns.querySelector = undefined;
+          } else if (typeof value === 'function') {
+            const unwrapped = wrapperToRaw.get(value) as typeof document.querySelector | undefined;
+            if (unwrapped) {
+              modificationFns.querySelector = unwrapped === target.querySelector ? undefined : unwrapped;
+            } else {
+              modificationFns.querySelector = value as typeof document.querySelector;
+            }
+          } else {
+            modificationFns.querySelector = value as typeof document.querySelector;
+          }
           break;
         }
         default:
@@ -222,28 +292,29 @@ function createDocumentView(
           // Ownership is decided at insertion time (insertion-point attribution), so creation
           // needs no bookkeeping anymore — only the app-level override recorded by the paired
           // setter must keep being honored.
-          const targetCreateElement = modificationFns.createElement || target.createElement;
-          return function createElement(...args: Parameters<typeof document.createElement>) {
-            return targetCreateElement.call(target, ...args);
-          };
+          const current = modificationFns.createElement || target.createElement;
+          if (createElementCache?.raw === current) {
+            return createElementCache.wrapper;
+          }
+          const wrapper = buildCreateElementWrapper(target, current);
+          if (typeof current === 'function') {
+            wrapperToRaw.set(wrapper, current);
+          }
+          createElementCache = { raw: current, wrapper };
+          return wrapper;
         }
 
         case 'querySelector': {
-          const targetQuerySelector = modificationFns.querySelector || target.querySelector;
-          return function querySelector(...args: Parameters<typeof document.querySelector>) {
-            const selector = args[0];
-            switch (selector) {
-              case 'head': {
-                return getDocumentHeadElement();
-              }
-
-              case 'body': {
-                return getDocumentBodyElement();
-              }
-            }
-
-            return targetQuerySelector.call(target, ...args);
-          };
+          const current = modificationFns.querySelector || target.querySelector;
+          if (querySelectorCache?.raw === current) {
+            return querySelectorCache.wrapper;
+          }
+          const wrapper = buildQuerySelectorWrapper(target, current);
+          if (typeof current === 'function') {
+            wrapperToRaw.set(wrapper, current);
+          }
+          querySelectorCache = { raw: current, wrapper };
+          return wrapper;
         }
 
         case 'head': {
