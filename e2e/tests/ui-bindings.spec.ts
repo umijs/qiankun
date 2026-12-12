@@ -193,6 +193,68 @@ test.describe('@qiankunjs/react host', () => {
     await expect(page.getByTestId('host-error')).toBeVisible();
     expect(await hitTestIdAt(page, x, y)).toBe('host-error');
   });
+
+  test('does not crash with null container when unmounted mid-switch or emit unhandled rejections on updates after failed mount', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    // Part 1 (L6): prop updates after a rejected mount must not produce unhandled rejections.
+    await page.goto('/react-host.html?gated=1');
+    await page.evaluate(() => {
+      (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__ = [];
+      window.addEventListener('unhandledrejection', (e) => {
+        (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__.push(String(e.reason));
+      });
+    });
+    await expect(page.getByTestId('host-loader')).toBeVisible();
+    await page.getByTestId('reject-mount').click();
+    await expect(page.getByTestId('host-error')).toBeVisible();
+    await page.getByTestId('update-label').click();
+    await page.getByTestId('update-label').click();
+    await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(await page.evaluate(() => (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__)).toEqual([]);
+
+    // Part 2 (M11): unmounting <MicroApp> while a switch is queued behind B's unmount must skip A instead of passing container: null.
+    await page.goto('/react-host.html');
+    await page.evaluate(() => {
+      (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__ = [];
+      window.addEventListener('unhandledrejection', (e) => {
+        (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__.push(String(e.reason));
+      });
+    });
+    await expect(page.getByTestId('binding-title')).toHaveText('binding-a');
+    await page.getByTestId('switch-b').click();
+    await expect(page.getByTestId('binding-b-title')).toHaveText('binding-b');
+
+    await page.evaluate(() => {
+      (window as unknown as GatesWindow).__HOST_GATES__.clearEvents();
+      (window as unknown as GatesWindow).__HOST_GATES__.armBUnmount();
+    });
+    await page.getByTestId('switch-a').click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as GatesWindow).__HOST_GATES__.isBUnmountEntered()))
+      .toBe(true);
+
+    // Unmount <MicroApp> while B's unmount is still suspended and A is queued behind it
+    await page.getByTestId('toggle-app').click();
+    await expect(page.locator('.qiankun-micro-app-wrapper')).toHaveCount(0);
+
+    await page.evaluate(() => {
+      (window as unknown as GatesWindow).__HOST_GATES__.resolveBUnmount();
+    });
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as GatesWindow).__HOST_GATES__.events()))
+      .toEqual(['unmount:b-start', 'unmount:b-done']);
+    await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(await page.evaluate(() => (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__)).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as GatesWindow).__HOST_GATES__.events())).toEqual([
+      'unmount:b-start',
+      'unmount:b-done',
+    ]);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('@qiankunjs/vue host', () => {
@@ -326,5 +388,66 @@ test.describe('@qiankunjs/vue host', () => {
     await page.getByTestId('reject-mount').click();
     await expect(page.getByTestId('host-error')).toBeVisible();
     expect(await hitTestIdAt(page, x, y)).toBe('host-error');
+  });
+
+  test('does not crash with null container when unmounted mid-switch or emit unhandled rejections on updates after failed mount', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    // Part 1 (L6): prop updates after a rejected mount must not produce unhandled rejections.
+    await page.goto('/vue-host.html?gated=1');
+    await page.evaluate(() => {
+      (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__ = [];
+      window.addEventListener('unhandledrejection', (e) => {
+        (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__.push(String(e.reason));
+      });
+    });
+    await expect(page.getByTestId('host-loader')).toBeVisible();
+    await page.getByTestId('reject-mount').click();
+    await expect(page.getByTestId('host-error')).toBeVisible();
+    await page.getByTestId('update-label').click();
+    await page.getByTestId('update-label').click();
+    await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(await page.evaluate(() => (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__)).toEqual([]);
+
+    // Part 2 (M11): unmounting <MicroApp> while a switch is queued behind B's unmount must skip A instead of passing container: null.
+    await page.goto('/vue-host.html');
+    await page.evaluate(() => {
+      (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__ = [];
+      window.addEventListener('unhandledrejection', (e) => {
+        (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__.push(String(e.reason));
+      });
+    });
+    await expect(page.getByTestId('binding-title')).toHaveText('binding-a');
+    await page.getByTestId('switch-b').click();
+    await expect(page.getByTestId('binding-b-title')).toHaveText('binding-b');
+
+    await page.evaluate(() => {
+      (window as unknown as GatesWindow).__HOST_GATES__.clearEvents();
+      (window as unknown as GatesWindow).__HOST_GATES__.armBUnmount();
+    });
+    await page.getByTestId('switch-a').click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as GatesWindow).__HOST_GATES__.isBUnmountEntered()))
+      .toBe(true);
+
+    await page.getByTestId('toggle-app').click();
+    await expect(page.locator('.qiankun-micro-app-wrapper')).toHaveCount(0);
+
+    await page.evaluate(() => {
+      (window as unknown as GatesWindow).__HOST_GATES__.resolveBUnmount();
+    });
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as GatesWindow).__HOST_GATES__.events()))
+      .toEqual(['unmount:b-start', 'unmount:b-done']);
+    await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(await page.evaluate(() => (window as unknown as { __UNHANDLED__: string[] }).__UNHANDLED__)).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as GatesWindow).__HOST_GATES__.events())).toEqual([
+      'unmount:b-start',
+      'unmount:b-done',
+    ]);
+    expect(errors).toEqual([]);
   });
 });

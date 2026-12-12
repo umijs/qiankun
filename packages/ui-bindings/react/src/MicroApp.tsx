@@ -75,16 +75,23 @@ export const MicroApp: React.ForwardRefExoticComponent<Props & React.RefAttribut
     useEffect(() => {
       let loaded: MicroAppType | undefined;
       const mounting = (lifecycleRef.current ?? Promise.resolve(undefined))
-        .then((prevMicroApp) =>
-          mountMicroApp({
+        .then((prevMicroApp) => {
+          const container = containerRef.current;
+          // If the host component unmounted before this queued mount ran, skip instead of passing container: null.
+          if (!container) return undefined;
+          return mountMicroApp({
             prevMicroApp,
-            container: containerRef.current!,
+            container,
             componentProps,
             setLoading,
             setError: setComponentError,
-          }),
-        )
+          });
+        })
         .then((app): MicroAppType | undefined => {
+          if (app && !containerRef.current) {
+            void unmountMicroApp(app).catch(() => undefined);
+            return undefined;
+          }
           microAppRef.current = app;
           loaded = app;
           return app;
@@ -102,10 +109,15 @@ export const MicroApp: React.ForwardRefExoticComponent<Props & React.RefAttribut
         const requested = loaded ? unmountMicroApp(loaded) : undefined;
         const unmounting = mounting.then(async (microApp) => {
           if (microApp) {
-            await (requested ?? unmountMicroApp(microApp));
+            try {
+              await (requested ?? unmountMicroApp(microApp));
+            } finally {
+              if (microAppRef.current === microApp) {
+                microAppRef.current = undefined;
+              }
+            }
           }
 
-          microAppRef.current = undefined;
           return undefined;
         });
 
