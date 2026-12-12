@@ -6,7 +6,7 @@ import type { Fetch } from '../fetch-utils/utils';
 import { QiankunError } from '../reporter/QiankunError';
 import { Deferred, keys } from '../utils';
 import { assertEsmSupport } from './capability';
-import { isLiveBindableDunderName } from './identifier-scan';
+import { hasPossibleTopLevelCollision, isLiveBindableDunderName } from './identifier-scan';
 import { injectImportMapEntries } from './import-map-registry';
 import {
   createRandomHex,
@@ -36,6 +36,7 @@ import type {
   ModuleSource,
   ResolveHook,
 } from './types';
+import { findTrailingSourceMappingUrl } from './source-map';
 import { isViteClientUrl, viteClientStubSource } from './vite-client-stub';
 
 export type EsmSandboxEngineOpts = {
@@ -129,8 +130,6 @@ const extractRedeclaredIdentifier = (error: unknown): string | undefined => {
   }
   return undefined;
 };
-
-const declarationKeywordPattern = /\b(?:const|let|var|function|class)\b/;
 
 const isUrlLikeSpecifier = (specifier: string): boolean =>
   specifier.startsWith('/') ||
@@ -874,7 +873,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private mayCollide(source: ModuleSource): boolean {
     if (source.destructured.length === 0) return false;
-    return declarationKeywordPattern.test(source.source);
+    const trailingMap = findTrailingSourceMappingUrl(source.source);
+    const scanSource = trailingMap ? source.source.slice(0, trailingMap.start) : source.source;
+    return hasPossibleTopLevelCollision(scanSource, new Set(source.destructured));
   }
 
   private async probeModule(module: Module): Promise<void> {

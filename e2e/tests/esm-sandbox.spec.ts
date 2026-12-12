@@ -343,6 +343,65 @@ test.describe('esm sub app under sandbox', () => {
     expect(result.mainValue).toBeUndefined();
   });
 
+  test('skips probing clean modules while safely recovering all top-level collision edge cases with zero probe side effects', async ({
+    page,
+  }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyScannerAndProbeSafety(): Promise<{
+              cleanProbeCount: number;
+              cleanResult: unknown;
+              cleanMainLeak: unknown;
+              lastCollisionSideEffectsAfterLoad: number;
+              lastCollisionSideEffectsAfterImport: number;
+              lastCollisionResult: unknown;
+              postRuntimeSideEffectsAfterLoad: number;
+              postRuntimeSideEffectsAfterImport: number;
+              usingResult: unknown;
+              destructuringResult: unknown;
+              multilineCommaResult: unknown;
+              regexDivResult: unknown;
+              varBlockResult: unknown;
+              forAwaitResult: unknown;
+              labeledForVarResult: unknown;
+              exportDefaultAsyncGenResult: unknown;
+              unicodeEscapeResult: unknown;
+              inlineCollidingResult: unknown;
+              inlineSandboxValue: unknown;
+              inlineMainLeak: unknown;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyScannerAndProbeSafety(),
+    );
+
+    expect(result).toEqual({
+      cleanProbeCount: 0,
+      cleanResult: 'fn-var:fn-const|arrow-var|true',
+      cleanMainLeak: undefined,
+      lastCollisionSideEffectsAfterLoad: 0,
+      lastCollisionSideEffectsAfterImport: 1,
+      lastCollisionResult: 'last-collision-ok',
+      postRuntimeSideEffectsAfterLoad: 0,
+      postRuntimeSideEffectsAfterImport: 1,
+      usingResult: 'using-ok:false',
+      destructuringResult: '/destr-ok',
+      multilineCommaResult: '1:comma-ok',
+      regexDivResult: 're-ok:true:3:0.5',
+      varBlockResult: 'var-block-ok',
+      forAwaitResult: 'for-await-1',
+      labeledForVarResult: 'label-ok',
+      exportDefaultAsyncGenResult: 'gen-ok',
+      unicodeEscapeResult: 'unicode-ok',
+      inlineCollidingResult: 'inline-ok',
+      inlineSandboxValue: 'inline-ok',
+      inlineMainLeak: undefined,
+    });
+  });
+
   test('does not flush another graph’s un-probed colliding import map entry while a sibling graph completes', async ({
     page,
   }) => {
