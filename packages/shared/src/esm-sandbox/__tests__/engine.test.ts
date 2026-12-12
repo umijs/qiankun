@@ -34,7 +34,10 @@ const instanceOf = (handle: InstanceHandle): EsmInstance | undefined =>
  * resolution errors, and probe specifiers never resolve.
  */
 type EngineOverrides = Partial<
-  Pick<EsmSandboxEngineOpts, 'importHook' | 'loadHook' | 'materializeRedirect' | 'modules' | 'resolveHook'>
+  Pick<
+    EsmSandboxEngineOpts,
+    'importHook' | 'loadHook' | 'materializeRedirect' | 'modules' | 'resolveHook' | 'subscribeGlobalSets'
+  >
 >;
 
 const createDeferred = <T = void>() => {
@@ -1612,5 +1615,306 @@ export { history };`;
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  describe('Layer 3 probe safety, deferred moduleUrl, rebuild reuse, prefix import map, and lazy global subscription', () => {
+    it('breaks probe loop immediately when last collision empties destructured (zero side effects during load)', async () => {
+      let sideEffects = 0;
+      const world = createWorld(
+        {
+          'https://a.host/only-collision.js': `const history = { ok: true };\nexport const value = history;`,
+        },
+        {
+          wrapImporter: async (moduleUrl, next) => {
+            const result = await next(moduleUrl);
+            // next() only resolves when a module actually evaluates (not on SyntaxError / probe link TypeError).
+            sideEffects++;
+            return result;
+          },
+        },
+      );
+
+      // Load phase must probe once (SyntaxError for history), rebuild to destructured=[], break immediately,
+      // and NEVER execute the module body.
+      await world.engine.load('./only-collision.js');
+      expect(sideEffects).toBe(0);
+      expect(world.importerMock).toHaveBeenCalledTimes(1);
+
+      // Explicit import evaluates the finalized module exactly once.
+      const ns = (await world.engine.import('./only-collision.js')) as { code: string };
+      expect(sideEffects).toBe(1);
+      expect(ns.code).not.toContain('__qk_view');
+      expect(ns.code).not.toContain('__probe__');
+      world.engine.dispose();
+    });
+
+    it('prepends an explicit static sentinel probe import even when runtime specifier is already in the import map', async () => {
+      let evaluatedCount = 0;
+      const seenProbeCodes: string[] = [];
+      const world = createWorld(
+        {
+          'https://a.host/first.js': `window.first = true;\nexport const a = 1;`,
+          'https://a.host/second.js': `const history = 1;\nwindow.second = history;\nexport const b = 2;`,
+        },
+        {
+          wrapImporter: async (moduleUrl, next) => {
+            const code = world.codeByUrl.get(moduleUrl)!;
+            if (code.includes('sourceURL=https://a.host/second.js')) {
+              const runtimeSpec = `${world.engine.instanceKey}/__runtime__`;
+              const imports = readInjectedImports();
+              // Even though runtimeSpec is already published in the import map, any probe must contain
+              // the explicit leading sentinel import of __probe__ so it fails at link stage.
+              if (code.includes('/__probe__')) {
+                seenProbeCodes.push(code);
+                expect(imports[runtimeSpec]).toBeDefined();
+                expect(code.startsWith(`import "${world.engine.instanceKey}/__probe__";\n`)).toBe(true);
+              }
+            }
+            const res = await next(moduleUrl);
+            if (code.includes('sourceURL=https://a.host/second.js')) {
+              evaluatedCount++;
+            }
+            return res;
+          },
+        },
+      );
+
+      // Publish runtime specifier via first.js
+      await world.engine.import('./first.js');
+      expect(readInjectedImports()[`${world.engine.instanceKey}/__runtime__`]).toBeDefined();
+
+      // Load second.js while runtime specifier is already published in the import map
+      await world.engine.load('./second.js');
+      expect(evaluatedCount).toBe(0);
+      expect(seenProbeCodes).toHaveLength(2); // round 1: SyntaxError(history), round 2: sentinel link TypeError
+
+      await world.engine.import('./second.js');
+      expect(evaluatedCount).toBe(1);
+      world.engine.dispose();
+    });
+
+    it('defers final moduleUrl creation across multi-collision rebuilds (zero intermediate blobs) and reuses compiled body without recalling resolveHook', async () => {
+      const resolveSpy = vi.fn<ResolveHook>((specifier, referrer) => new URL(specifier, referrer).href);
+      const world = createWorld(
+        {
+          'https://a.host/dep.js': `export const x = 1;`,
+          'https://a.host/multi.js': [
+            `import { x } from './dep.js';`,
+            `const history = 1;`,
+            `const location = 2;`,
+            `window.out = x + history + location;`,
+            `export const v = window.out;`,
+          ].join('\n'),
+        },
+        {
+          engine: {
+            resolveHook: resolveSpy,
+          },
+        },
+      );
+
+      await world.engine.load('./multi.js');
+
+      // resolveHook should have been called once for './multi.js' (entry) and once for './dep.js' — NEVER recalled during rebuilds!
+      const depResolveCalls = resolveSpy.mock.calls.filter(([spec]) => spec === './dep.js');
+      expect(depResolveCalls).toHaveLength(1);
+
+      // Inspect every created blob for multi.js: 3 probes (history, location, final link check) + 1 final moduleUrl.
+      // Zero intermediate non-probe blobs should have been created or revoked!
+      const multiBlobs = Array.from(world.codeByUrl.entries()).filter(([, code]) =>
+        code.includes('sourceURL=https://a.host/multi.js'),
+      );
+      const probeBlobs = multiBlobs.filter(([, code]) => code.includes('/__probe__'));
+      const finalBlobs = multiBlobs.filter(([, code]) => !code.includes('/__probe__'));
+      expect(probeBlobs).toHaveLength(3);
+      expect(finalBlobs).toHaveLength(1);
+      expect(world.revoked).not.toContain(finalBlobs[0][0]);
+      for (const [probeUrl] of probeBlobs) {
+        expect(world.revoked).toContain(probeUrl);
+      }
+
+      const imports = readInjectedImports();
+      expect(imports[`${world.engine.instanceKey}/https://a.host/multi.js`]).toBe(finalBlobs[0][0]);
+      expect(finalBlobs[0][1]).toMatch(/const \{ window \} = __qk_view;/);
+      world.engine.dispose();
+    });
+
+    it('finalizes deferred moduleUrl for inline modules with collisions before execution', async () => {
+      const world = createWorld({});
+      const ns = (await world.engine.evaluateModuleScript({
+        code: `const history = 1;\nwindow.inlineOk = history;\nexport const ok = true;`,
+        baseUrl: 'https://a.host/',
+      })) as { code: string };
+
+      expect(ns.code).toMatch(/const \{ window \} = __qk_view;/);
+      expect(ns.code).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+      const inlineFinalBlobs = Array.from(world.codeByUrl.entries()).filter(
+        ([, code]) => code.includes('window.inlineOk = history') && !code.includes('/__probe__'),
+      );
+      expect(inlineFinalBlobs).toHaveLength(1);
+      world.engine.dispose();
+    });
+
+    it('does not create a post-dispose final moduleUrl when disposed mid-probe', async () => {
+      const probeStarted = createDeferred<void>();
+      const releaseProbe = createDeferred<void>();
+      const world = createWorld(
+        {
+          'https://a.host/slow-probe.js': `const history = 1;\nwindow.ok = history;\nexport const x = 1;`,
+        },
+        {
+          wrapImporter: async (moduleUrl, next) => {
+            const code = world.codeByUrl.get(moduleUrl)!;
+            if (code.includes('/__probe__')) {
+              probeStarted.resolve();
+              await releaseProbe.promise;
+            }
+            return next(moduleUrl);
+          },
+        },
+      );
+
+      const loadPromise = world.engine.load('./slow-probe.js');
+      await probeStarted.promise;
+      world.engine.dispose();
+      releaseProbe.resolve();
+
+      await expect(loadPromise).rejects.toMatchObject({ code: 'compartment-disposed' });
+      const finalBlobs = Array.from(world.codeByUrl.values()).filter(
+        (code) => code.includes('sourceURL=https://a.host/slow-probe.js') && !code.includes('/__probe__'),
+      );
+      expect(finalBlobs).toHaveLength(0);
+    });
+
+    it('matches app import map trailing-slash prefixes by longest match, handles overrides, and clears on dispose', async () => {
+      const world = createWorld({
+        'https://a.host/main.js': [
+          `import a from 'pkg/sub/deep/file.js';`,
+          `import b from 'pkg/other.js';`,
+          `import c from 'pkg/exact';`,
+          `import d from './rel.js';`,
+          `export const all = [a, b, c, d];`,
+        ].join('\n'),
+        'https://cdn.host/pkg-v2/file.js': `export default 'deep';`,
+        'https://cdn.host/pkg-v1/other.js': `export default 'other';`,
+        'https://cdn.host/exact.js': `export default 'exact';`,
+        'https://a.host/rel.js': `export default 'rel';`,
+      });
+
+      // Initial map: exact entry + short prefix + longer prefix
+      world.engine.registerImportMap(
+        JSON.stringify({
+          imports: {
+            'pkg/': 'https://cdn.host/pkg-v0/',
+            'pkg/sub/deep/': 'https://cdn.host/pkg-v2/',
+            'pkg/exact': 'https://cdn.host/exact.js',
+          },
+        }),
+        'https://a.host/',
+      );
+      // Second map overrides 'pkg/' prefix
+      world.engine.registerImportMap(
+        JSON.stringify({
+          imports: {
+            'pkg/': 'https://cdn.host/pkg-v1/',
+          },
+        }),
+        'https://a.host/',
+      );
+
+      const ns = (await world.engine.import('./main.js')) as { code: string };
+      expect(ns.code).toContain(`${world.engine.instanceKey}/https://cdn.host/pkg-v2/file.js`);
+      expect(ns.code).toContain(`${world.engine.instanceKey}/https://cdn.host/pkg-v1/other.js`);
+      expect(ns.code).toContain(`${world.engine.instanceKey}/https://cdn.host/exact.js`);
+      expect(ns.code).toContain(`${world.engine.instanceKey}/https://a.host/rel.js`);
+
+      world.engine.dispose();
+    });
+
+    it('lazily subscribes subscribeGlobalSets on first track(), ignores Symbol keys, rolls back on throw, and unsubscribes on synchronous dispose', async () => {
+      let listener: ((p: PropertyKey) => void) | undefined;
+      const unsubscribe = vi.fn();
+      const subscribeGlobalSets = vi.fn((cb: (p: PropertyKey) => void) => {
+        listener = cb;
+        return unsubscribe;
+      });
+
+      const world = createWorld(
+        {
+          'https://a.host/plain.js': `console.log(window);\nexport const x = 1;`,
+        },
+        {
+          engine: { subscribeGlobalSets },
+        },
+      );
+
+      // Zero calls on constructor or normal modules without dunder live bindings
+      expect(subscribeGlobalSets).not.toHaveBeenCalled();
+      await world.engine.import('./plain.js');
+      expect(subscribeGlobalSets).not.toHaveBeenCalled();
+
+      // First track() triggers synchronous subscription once
+      const refresh1 = vi.fn();
+      const refresh2 = vi.fn();
+      world.getInstance().track(refresh1);
+      expect(subscribeGlobalSets).toHaveBeenCalledTimes(1);
+      world.getInstance().track(refresh2);
+      expect(subscribeGlobalSets).toHaveBeenCalledTimes(1);
+
+      // Symbol keys are ignored without stringifying or invoking refreshers
+      const sym = Symbol('__VUE_OPTIONS_API__');
+      listener!(sym);
+      listener!('plainProp');
+      expect(refresh1).not.toHaveBeenCalled();
+      expect(refresh2).not.toHaveBeenCalled();
+
+      // Dunder string keys trigger all refreshers
+      listener!('__VUE_OPTIONS_API__');
+      expect(refresh1).toHaveBeenCalledTimes(1);
+      expect(refresh2).toHaveBeenCalledTimes(1);
+
+      world.engine.dispose();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+
+      // Rollback when subscribeGlobalSets synchronously throws, allowing a retry
+      let shouldThrow = true;
+      let retryListener: ((p: PropertyKey) => void) | undefined;
+      const retryUnsub = vi.fn();
+      const throwingSubscribe = vi.fn((cb: (p: PropertyKey) => void) => {
+        if (shouldThrow) {
+          shouldThrow = false;
+          throw new Error('subscribe failed');
+        }
+        retryListener = cb;
+        return retryUnsub;
+      });
+      const world2 = createWorld({}, { engine: { subscribeGlobalSets: throwingSubscribe } });
+      const failedRefresh = vi.fn();
+      expect(() => world2.getInstance().track(failedRefresh)).toThrow('subscribe failed');
+      const okRefresh = vi.fn();
+      world2.getInstance().track(okRefresh);
+      retryListener!('__FLAG__');
+      expect(failedRefresh).not.toHaveBeenCalled();
+      expect(okRefresh).toHaveBeenCalledTimes(1);
+      world2.engine.dispose();
+      expect(retryUnsub).toHaveBeenCalledTimes(1);
+
+      // Immediate unsubscribe when subscribeGlobalSets synchronously triggers dispose()
+      const syncDisposeUnsub = vi.fn();
+      let world3!: MockWorld;
+      world3 = createWorld(
+        {},
+        {
+          engine: {
+            subscribeGlobalSets: () => {
+              world3.engine.dispose();
+              return syncDisposeUnsub;
+            },
+          },
+        },
+      );
+      world3.getInstance().track(vi.fn());
+      expect(syncDisposeUnsub).toHaveBeenCalledTimes(1);
+    });
   });
 });
