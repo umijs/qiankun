@@ -33,6 +33,9 @@ pnpm benchmark:ci-basic
 
 # RFC hard metric 2: baseline/candidate membrane, rewrite, and load-chain gate.
 pnpm benchmark:rfc-performance
+
+# Fast real-Chromium sandbox hotpath regression gate (runtime, CSS isolation, ESM, SourceMap).
+pnpm benchmark:sandbox-hotpath -- --check
 ```
 
 The check commands disable the A/A and suite comparison gates and are not performance evidence. Formal run results are written to `benchmark/results/<timestamp>-<commit>/`; raw warmups and measurements are retained.
@@ -169,4 +172,11 @@ The baseline snapshot and candidate must use the same benchmark harness. The sna
 - `result.json`: metadata, snapshot and harness fingerprints, raw warmups/product samples, bootstrap comparisons, and per-metric gate evaluations;
 - `summary.md`: the four metric medians, paired deltas, confidence intervals, and pass/fail decisions.
 
-Local snapshots are written to `benchmark/artifacts/`, and benchmark results are written to `benchmark/results/`; both are gitignored. The full framework suites, revision comparisons, and RFC hard-metric benchmark remain manual performance evidence, while `ci-basic` is sized for regular PR CI.
+Local snapshots are written to `benchmark/artifacts/`, and benchmark results are written to `benchmark/results/`; both are gitignored. The full framework suites, revision comparisons, and RFC hard-metric benchmark remain manual performance evidence, while `ci-basic` and `sandbox-hotpath-gate` run in regular PR CI.
+
+## Sandbox hotpath performance regression gate
+
+`pnpm benchmark:sandbox-hotpath -- --check` (or `pnpm --filter @qiankunjs/benchmark run sandbox-hotpath:check`) runs a fast (~15–40s) real-Chromium regression gate against the built `packages/{sandbox,shared}/dist/esm` bundles. It runs as the `sandbox-hotpath-gate` job in `.github/workflows/benchmark-basic.yml` and enforces two tiers of checks:
+
+1. **Zero-flake structural invariants**: wrapper identity (`document.createElement` / `document.querySelector`), zero-arity rebound native functions (`atob.length === 0`, `setTimeout.length === 0`), `namespaceAnimations` and `transpileStyleRule` fast-path string identity on Tailwind/iconfont CSS, `@import` cascade order, zero Base64 SourceMap global leakage, zero ESM redeclaration probes on clean 100-module graphs, exact Blob counts (`totalModules + 1` clean, `totalModules + 1 + probeImportCount` colliding), and zero re-compiles during multi-collision ESM rebuilds.
+2. **Same-process relative-ratio and ceiling performance gates**: ESM vs Classic non-dunder writes, Classic/ESM vs Native 10k-row DOM render, per-op native global get vs app property read, 300KB Tailwind/iconfont transpile CPU, 300KB animated CSS scanner vs full-tokenize control, CSSOM 1,000-rule warm remount and animated insertion vs Native, concurrent sibling `@import` prefetch vs serial latency, 100-module clean ESM graph vs Native, and 300-module inline Base64 SourceMap delta vs legacy decoding/encoding.
