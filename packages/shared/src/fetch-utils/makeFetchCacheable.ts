@@ -38,6 +38,7 @@ type CacheLease = {
   key: string;
   controller: AbortController;
   owners: Set<symbol>;
+  onEvict: Map<symbol, () => void>;
 };
 
 type CacheEntry = {
@@ -49,13 +50,20 @@ type CachePool = LRUCache<string, CacheEntry>;
 
 export type CacheableFetch = Fetch & { invalidate(): void };
 
-const getAssetCache = once((): CachePool => new LRUCache<string, CacheEntry>(50));
+const notifyLeaseEviction = (_key: string, entry: CacheEntry): void => {
+  // Snapshot because callbacks may release and delete themselves from onEvict.
+  for (const notify of [...entry.lease.onEvict.values()]) {
+    notify();
+  }
+};
+
+const getAssetCache = once((): CachePool => new LRUCache<string, CacheEntry>(50, notifyLeaseEviction));
 
 // Keep module source responses separate from HTML, classic scripts, and styles:
 // a typical Vite development graph already exceeds the asset cache's 50 entries.
 // Both caches belong to this runtime copy, so new app instances can reuse source
 // responses without retaining another instance's rewritten modules or globals.
-const getModuleCache = once((): CachePool => new LRUCache<string, CacheEntry>(512));
+const getModuleCache = once((): CachePool => new LRUCache<string, CacheEntry>(512, notifyLeaseEviction));
 
 /** A signal belongs to this wrapper's lifetime, independently of other cache users. */
 export const makeFetchCacheable = (
@@ -69,14 +77,30 @@ export const makeFetchCacheable = (
   const leases = new Set<CacheLease>();
   // Leases this wrapper is still waiting on or reading a body from, with the number of such uses.
   const inFlight = new Map<CacheLease, number>();
+  // Delivered body-bearing responses that have not yet started reading or been cancelled.
+  const unreadResponses = new Map<CacheLease, number>();
   // Aborted by every invalidation, cancelling whatever this wrapper still has in flight.
   let epoch = new AbortController();
 
   const isCached = (lease: CacheLease): boolean => pool.get(lease.key)?.lease === lease;
 
+  const markUnread = (lease: CacheLease): (() => void) => {
+    let unread = true;
+    unreadResponses.set(lease, (unreadResponses.get(lease) ?? 0) + 1);
+    return () => {
+      if (!unread) return;
+      unread = false;
+      const count = (unreadResponses.get(lease) ?? 1) - 1;
+      if (count > 0) unreadResponses.set(lease, count);
+      else unreadResponses.delete(lease);
+    };
+  };
+
   const release = (lease: CacheLease): void => {
     leases.delete(lease);
+    unreadResponses.delete(lease);
     lease.owners.delete(owner);
+    lease.onEvict.delete(owner);
     // A shared download (including its response body) remains live until its
     // final owner releases it. Disposing one app must not abort another app.
     if (lease.owners.size === 0) lease.controller.abort();
@@ -84,7 +108,7 @@ export const makeFetchCacheable = (
 
   /** Once nothing can look the lease up anymore, the owner's last finished use is its release. */
   const releaseIfEvicted = (lease: CacheLease): void => {
-    if (!inFlight.has(lease) && !isCached(lease)) release(lease);
+    if (!inFlight.has(lease) && !unreadResponses.has(lease) && !isCached(lease)) release(lease);
   };
 
   /**
@@ -126,15 +150,20 @@ export const makeFetchCacheable = (
   const deliver = (response: Response, lease: CacheLease, requestSignal: AbortSignal | null): Response => {
     const branch = response.clone();
     const source = branch.body;
-    if (!source) return branch;
+    if (!source) {
+      releaseIfEvicted(lease);
+      return branch;
+    }
 
     const signals = [epoch.signal, requestSignal];
+    const consumeUnread = markUnread(lease);
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let settle: () => boolean = () => true;
     let ended = false;
     const end = (): boolean => {
       if (ended) return false;
       ended = true;
+      consumeUnread();
       settle();
       releaseIfEvicted(lease);
       return true;
@@ -144,6 +173,7 @@ export const makeFetchCacheable = (
       {
         pull: async (controller) => {
           if (!reader) {
+            consumeUnread();
             const branchReader = source.getReader();
             reader = branchReader;
             // The use starts with the first read: an unread response is never kept alive by this wrapper.
@@ -218,7 +248,7 @@ export const makeFetchCacheable = (
     if (!entry) {
       const controller = new AbortController();
       const promise = fetch(input, { ...init, signal: controller.signal });
-      const lease: CacheLease = { key: cacheKey, controller, owners: new Set() };
+      const lease: CacheLease = { key: cacheKey, controller, owners: new Set(), onEvict: new Map() };
       entry = { promise, lease };
       pool.set(cacheKey, entry);
       const evict = (): void => {
@@ -232,6 +262,7 @@ export const makeFetchCacheable = (
     }
     const { promise, lease } = entry;
     lease.owners.add(owner);
+    lease.onEvict.set(owner, () => releaseIfEvicted(lease));
     leases.add(lease);
 
     return new Promise<Response>((resolve, reject) => {
@@ -244,11 +275,24 @@ export const makeFetchCacheable = (
       if (options.signal?.aborted) invalidate();
       promise.then(
         (response) => {
-          if (settle()) resolve(deliver(response, lease, requestSignal));
+          if (settle()) {
+            try {
+              resolve(deliver(response, lease, requestSignal));
+            } catch (error) {
+              // Evict bad/consumed/locked custom responses so later callers do not stall on them.
+              if (isCached(lease)) pool.delete(cacheKey);
+              // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Surface clone failure directly to caller.
+              reject(error);
+              releaseIfEvicted(lease);
+            }
+          }
         },
         (error: unknown) => {
-          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Forward the transport's rejection unchanged.
-          if (settle()) reject(error);
+          if (settle()) {
+            // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Forward the transport's rejection unchanged.
+            reject(error);
+            releaseIfEvicted(lease);
+          }
         },
       );
     });
