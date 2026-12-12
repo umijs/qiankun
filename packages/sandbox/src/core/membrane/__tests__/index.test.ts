@@ -224,4 +224,35 @@ describe('non-configurable global properties', () => {
     proxy.afterUnsubscribe = 3;
     expect(seen).toEqual(['afterSubscribe', 'afterSubscribe']);
   });
+
+  it('keeps descriptorTargetMap in sync after local set/delete so defineProperty never leaks to host', () => {
+    const host = { sharedProp: 'host-initial' } as Record<string, unknown>;
+    const membrane = new Membrane(host as unknown as WindowProxy, {});
+    const proxy = membrane.globalThisView as unknown as Record<string, unknown>;
+
+    // Prime descriptorTargetMap with 'globalContext' via getOwnPropertyDescriptor.
+    expect(Object.getOwnPropertyDescriptor(proxy, 'sharedProp')?.value).toBe('host-initial');
+
+    // Local set must re-point descriptorTargetMap to 'target'.
+    proxy.sharedProp = 'sandbox-override';
+    Object.defineProperty(proxy, 'sharedProp', {
+      value: 'sandbox-defined',
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+    expect(proxy.sharedProp).toBe('sandbox-defined');
+    expect(host.sharedProp).toBe('host-initial');
+
+    // Local delete must remove descriptorTargetMap entry; subsequent defineProperty stays in sandbox.
+    delete proxy.sharedProp;
+    Object.defineProperty(proxy, 'sharedProp', {
+      value: 'sandbox-redefined',
+      configurable: true,
+      enumerable: true,
+      writable: true,
+    });
+    expect(proxy.sharedProp).toBe('sandbox-redefined');
+    expect(host.sharedProp).toBe('host-initial');
+  });
 });

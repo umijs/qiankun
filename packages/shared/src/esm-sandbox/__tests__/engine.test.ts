@@ -945,7 +945,7 @@ describe('EsmSandboxEngine', () => {
     const runtimeImportMatch = /from "([^"]+)"/.exec(mainNs.code);
     expect(runtimeImportMatch?.[1]).toBeDefined();
     const runtimeSource = world.codeByUrl.get(runtimeImportMatch![1]);
-    expect(runtimeSource).toContain('instance.dynamicImport("include", specifier, ...args)');
+    expect(runtimeSource).toContain('.dynamicImport("include", specifier, ...args)');
     expect(readInjectedImports()).toEqual({});
 
     await world.getInstance().dynamicImport('include', './lazy.js', 'https://a.host/main.js');

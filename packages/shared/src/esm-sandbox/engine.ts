@@ -341,7 +341,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private disposed = false;
 
-  private readonly liveBindingRefreshers = new Set<() => void>();
+  private readonly liveBindingRefreshers = new Set<(view?: Record<string, unknown>) => void>();
 
   private unsubscribeGlobalSets: (() => void) | undefined;
 
@@ -592,6 +592,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.preloadedSources.clear();
     this.unsubscribeGlobalSets?.();
     this.unsubscribeGlobalSets = undefined;
+    // Reset module-level live dunder-global bindings (`let { __X__ } = ...`) to undefined so
+    // irrevocable Browser Module Map scopes do not retain disposed app globals forever.
+    const emptyView = Object.create(null) as Record<string, unknown>;
+    this.liveBindingRefreshers.forEach((refresh) => {
+      try {
+        refresh(emptyView);
+      } catch {
+        // Ignore modules whose bindings cannot be refreshed during teardown.
+      }
+    });
     this.liveBindingRefreshers.clear();
     this.namespaceDescriptors.clear();
     unregisterEsmInstance(this.instanceHandle.token);
@@ -696,17 +706,19 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private createRuntimeModuleUrl(credentialsKey: ModuleCredentialsKey): string {
+    // Look up the registry entry on demand instead of binding `const instance = ...` at module scope,
+    // so the irrevocable Browser Module Map entry never retains EsmSandboxEngine after dispose().
+    const lookup = `globalThis[${JSON.stringify(this.instanceHandle.accessorKey)}]`;
+    const token = JSON.stringify(this.instanceHandle.token);
     const runtimeModuleSource = [
-      `const instance = globalThis[${JSON.stringify(this.instanceHandle.accessorKey)}](${JSON.stringify(
-        this.instanceHandle.token,
-      )});`,
-      'export const __qk_view = instance.view;',
-      'export const __qk_resolve = instance.resolve;',
-      `export const __qk_dynamic_import = (specifier, ...args) => instance.dynamicImport(${JSON.stringify(
+      `const __qk_get = (required) => ${lookup}(${token}, required);`,
+      'export const __qk_view = __qk_get(true).view;',
+      'export const __qk_resolve = (specifier, baseUrl) => __qk_get(true).resolve(specifier, baseUrl);',
+      `export const __qk_dynamic_import = async (specifier, ...args) => __qk_get(true).dynamicImport(${JSON.stringify(
         credentialsKey,
       )}, specifier, ...args);`,
-      'export const __qk_track = instance.track;',
-      'export const __qk_get_namespace = instance.getNamespace;',
+      'export const __qk_track = (refresh) => __qk_get(false)?.track(refresh);',
+      'export const __qk_get_namespace = (nsToken) => __qk_get(false)?.getNamespace(nsToken);',
     ].join('\n');
     return this.track(this.createModuleUrl(runtimeModuleSource));
   }
@@ -740,7 +752,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return resolved;
   }
 
-  private trackLiveBinding(refresh: () => void): void {
+  private trackLiveBinding(refresh: (view?: Record<string, unknown>) => void): void {
     if (this.disposed) return;
 
     const alreadyTracked = this.liveBindingRefreshers.has(refresh);
