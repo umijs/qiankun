@@ -52,6 +52,11 @@ export interface CreateSandboxOptions {
    */
   styleIsolation?: boolean;
   /**
+   * Optional CSP nonce applied to inline `<script type="importmap">` elements and
+   * capability probe scripts when an ESM module graph requires dynamic import maps.
+   */
+  cspNonce?: string;
+  /**
    * Fetch for dynamic assets (classic scripts, styles, stylesheet links). Module sources also use
    * it unless `compartmentOptions.moduleHost.fetch` is provided. Defaults to the native fetch.
    */
@@ -234,6 +239,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     assetBaseURI,
     compartmentOptions = {},
     container: containerOption,
+    cspNonce = compartmentOptions.moduleHost?.cspNonce,
     fetch: configuredFetch,
     globals = {},
     importHook: topLevelImportHook,
@@ -308,6 +314,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     resolveHook,
     moduleHost: {
       ...compartmentOptions.moduleHost,
+      cspNonce,
       fetch: compartmentOptions.moduleHost?.fetch ?? fetch,
     },
   };

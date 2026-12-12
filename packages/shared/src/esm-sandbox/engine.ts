@@ -16,7 +16,7 @@ import {
   unregisterEsmInstance,
 } from './instance-registry';
 import { prepareEsmLexer } from './lexer';
-import { relocateModuleSourceInstanceKey } from './precompile';
+import { linkModuleSourceCode, relocateModuleSourceInstanceKey } from './precompile';
 import {
   assembleModuleRewrite,
   buildSyntheticSpecifier,
@@ -59,6 +59,12 @@ export type EsmSandboxEngineOpts = {
   materializeRedirect?: (fullSpecifier: string) => string | undefined;
   subscribeGlobalSets?: (listener: (p: PropertyKey) => void) => () => void;
   isLifecycleNamespace?: (ns: ModuleNamespace) => boolean;
+  /**
+   * Optional CSP nonce applied to inline `<script type="importmap">` elements and
+   * capability probe scripts when the module graph requires dynamic import maps
+   * (static circular dependencies or typed static imports).
+   */
+  cspNonce?: string;
   moduleImporter?: (moduleUrl: string) => Promise<ModuleNamespace>;
   createModuleUrl?: (code: string) => string;
   revokeModuleUrl?: (moduleUrl: string) => void;
@@ -71,14 +77,16 @@ type Module = {
   url: string;
   loadContext: ModuleLoadContext;
   source: ModuleSource;
-  /** Synthetic specifiers awaiting publication once this module's graph probes settle. */
-  pendingSpecifiers: Set<string>;
   /** Typed-dependency mappings (specifier -> native URL) awaiting publication with this module's graph. */
   pendingTypedEntries: Map<string, string>;
+  /** Resolved static JS dependency targets populated during graph collection. */
+  resolvedDeps: Map<string, Module>;
   moduleUrl: string | undefined;
   compiledBody?: CompiledModuleBody;
+  probed: boolean;
   probePromise?: Promise<void>;
   namespace?: ModuleNamespace;
+  isNamespaceBridge?: boolean;
 };
 
 type ModuleScriptTask = {
@@ -96,6 +104,8 @@ type ModuleLoadContext = Readonly<{
   credentials?: RequestInit['credentials'];
   /** Synthetic import-map namespace for this credential context. */
   instanceKey: string;
+  /** Direct blob URL of this credential context's runtime module. */
+  runtimeModuleUrl: string;
 }>;
 
 /**
@@ -200,6 +210,74 @@ const assertModuleDescriptor = (specifier: string, descriptor: unknown): ModuleD
   return descriptor as ModuleDescriptor;
 };
 
+const hasSelfLoop = (module: Module): boolean => {
+  for (const child of module.resolvedDeps.values()) {
+    if (child === module) return true;
+  }
+  return false;
+};
+
+const isCyclicScc = (scc: readonly Module[]): boolean => scc.length > 1 || (scc.length === 1 && hasSelfLoop(scc[0]));
+
+/**
+ * Tarjan's strongly connected components over the unpublished subgraph.
+ * Returns components in dependency-first (reverse topological) order so every
+ * edge leaving a component targets either an earlier component or an already
+ * published module.
+ */
+function computeStronglyConnectedComponents(
+  unpublished: readonly Module[],
+  unpublishedSet: ReadonlySet<Module>,
+): Module[][] {
+  let nextIndex = 0;
+  const indexMap = new Map<Module, number>();
+  const lowlinkMap = new Map<Module, number>();
+  const onStack = new Set<Module>();
+  const stack: Module[] = [];
+  const sccs: Module[][] = [];
+
+  const strongConnect = (node: Module): void => {
+    const index = nextIndex++;
+    indexMap.set(node, index);
+    lowlinkMap.set(node, index);
+    stack.push(node);
+    onStack.add(node);
+
+    for (const child of node.resolvedDeps.values()) {
+      if (!unpublishedSet.has(child)) continue;
+      const childIndex = indexMap.get(child);
+      if (childIndex === undefined) {
+        strongConnect(child);
+        lowlinkMap.set(node, Math.min(lowlinkMap.get(node)!, lowlinkMap.get(child)!));
+      } else if (onStack.has(child)) {
+        lowlinkMap.set(node, Math.min(lowlinkMap.get(node)!, childIndex));
+      }
+    }
+
+    if (lowlinkMap.get(node) === index) {
+      const component: Module[] = [];
+      while (stack.length > 0) {
+        const member = stack.pop()!;
+        onStack.delete(member);
+        component.push(member);
+        if (member === node) break;
+      }
+      sccs.push(component);
+    }
+  };
+
+  for (const node of unpublished) {
+    if (!indexMap.has(node)) {
+      strongConnect(node);
+    }
+  }
+
+  return sccs;
+}
+
+const isCapabilityError = (error: unknown): boolean =>
+  error instanceof QiankunError && (error.code === 'esm-unsupported' || error.code === 'esm-capability-check-failed');
+
 export class EsmSandboxEngine implements CompartmentModuleFacade {
   readonly instanceKey: string;
 
@@ -246,7 +324,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private readonly excludedNames = new Map<string, Set<string>>();
 
-  private readonly pendingRuntimeEntries = new Map<string, [string, string]>();
+  private readonly preloadedSources = new Map<string, Promise<string>>();
+
+  private readonly disposeController = new AbortController();
 
   private readonly releaseImportMaps = new Set<() => void>();
 
@@ -314,9 +394,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.defaultModuleLoadContext = Object.freeze({
       credentialsKey: 'same-origin',
       instanceKey: this.instanceKey,
+      runtimeModuleUrl: this.createRuntimeModuleUrl('same-origin'),
     });
     this.moduleLoadContexts.set(this.defaultModuleLoadContext.credentialsKey, this.defaultModuleLoadContext);
-    this.registerRuntimeSpecifier(this.defaultModuleLoadContext);
   }
 
   registerImportMap(mapText: string, baseUrl: string): void {
@@ -415,6 +495,78 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     await this.prepareResolvedModule(fullSpecifier);
   }
 
+  preloadModule(url: string, credentials?: RequestCredentials, signal?: AbortSignal): void {
+    if (this.disposed || signal?.aborted || this.importHook) return;
+
+    let fullSpecifier: string;
+    try {
+      fullSpecifier = this.resolveModuleSpecifier(url, this.entryBaseUrl);
+    } catch {
+      return;
+    }
+
+    if (this.modules.has(fullSpecifier)) return;
+    const targetUrl = this.opts.materializeRedirect?.(fullSpecifier) ?? fullSpecifier;
+    if (isViteClientUrl(targetUrl)) return;
+
+    const credentialsKey: ModuleCredentialsKey = credentials ?? 'same-origin';
+    const preloadKey = JSON.stringify([credentialsKey, targetUrl]);
+    if (
+      this.preloadedSources.has(preloadKey) ||
+      this.descriptorPromises.has(preloadKey) ||
+      this.modulePromises.has(preloadKey)
+    ) {
+      return;
+    }
+
+    const state: { tracked?: Promise<string> } = {};
+    const controller = new AbortController();
+    const onDispose = () => controller.abort(this.disposeController.signal.reason);
+    const onCallerAbort = () => {
+      if (state.tracked && this.preloadedSources.get(preloadKey) === state.tracked) {
+        this.preloadedSources.delete(preloadKey);
+      }
+      controller.abort(signal?.reason);
+    };
+    this.disposeController.signal.addEventListener('abort', onDispose, { once: true });
+    signal?.addEventListener('abort', onCallerAbort, { once: true });
+    const cleanupListeners = () => {
+      this.disposeController.signal.removeEventListener('abort', onDispose);
+      signal?.removeEventListener('abort', onCallerAbort);
+    };
+
+    const init: RequestInit = { signal: controller.signal };
+    if (credentials !== undefined) {
+      init.credentials = credentials;
+    }
+
+    let sourcePromise: Promise<string>;
+    try {
+      sourcePromise = Promise.resolve(this.opts.fetch(targetUrl, init)).then((res) => res.text());
+    } catch {
+      cleanupListeners();
+      return;
+    }
+
+    const tracked = sourcePromise.then(
+      (source) => {
+        cleanupListeners();
+        return source;
+      },
+      (error: unknown) => {
+        cleanupListeners();
+        if (this.preloadedSources.get(preloadKey) === tracked) {
+          this.preloadedSources.delete(preloadKey);
+        }
+        throw error;
+      },
+    );
+    state.tracked = tracked;
+    // Swallow orphan preload failures to avoid unhandled rejections when the module is never imported.
+    tracked.catch(noop);
+    this.preloadedSources.set(preloadKey, tracked);
+  }
+
   async import(specifier: string): Promise<ModuleNamespace> {
     this.assertAlive();
     return this.importFrom(specifier, this.entryBaseUrl);
@@ -423,6 +575,12 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    const disposedError = new QiankunError(
+      `ESM sandbox engine of app ${this.appName} has been disposed`,
+      'compartment-disposed',
+    );
+    this.disposeController.abort(disposedError);
+    this.preloadedSources.clear();
     this.unsubscribeGlobalSets?.();
     this.unsubscribeGlobalSets = undefined;
     this.liveBindingRefreshers.clear();
@@ -442,10 +600,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.modulePromises.clear();
     this.inlineModules.length = 0;
     this.moduleScriptTasks.length = 0;
-    this.pendingRuntimeEntries.clear();
-    this.entryDeferred?.reject(
-      new QiankunError(`ESM sandbox engine of app ${this.appName} has been disposed`, 'compartment-disposed'),
-    );
+    this.entryDeferred?.reject(disposedError);
     this.entryDeferred = undefined;
     this.options = undefined;
     this.resolveHook = this.defaultResolveHook;
@@ -513,13 +668,13 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       credentialsKey,
       credentials: credentialsKey,
       instanceKey: `${this.instanceKey}credentials_${credentialsKey}__`,
+      runtimeModuleUrl: this.createRuntimeModuleUrl(credentialsKey),
     });
     this.moduleLoadContexts.set(credentialsKey, loadContext);
-    this.registerRuntimeSpecifier(loadContext);
     return loadContext;
   }
 
-  private registerRuntimeSpecifier(loadContext: ModuleLoadContext): void {
+  private createRuntimeModuleUrl(credentialsKey: ModuleCredentialsKey): string {
     const runtimeModuleSource = [
       `const instance = globalThis[${JSON.stringify(this.instanceHandle.accessorKey)}](${JSON.stringify(
         this.instanceHandle.token,
@@ -527,16 +682,12 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       'export const __qk_view = instance.view;',
       'export const __qk_resolve = instance.resolve;',
       `export const __qk_dynamic_import = (specifier, ...args) => instance.dynamicImport(${JSON.stringify(
-        loadContext.credentialsKey,
+        credentialsKey,
       )}, specifier, ...args);`,
       'export const __qk_track = instance.track;',
       'export const __qk_get_namespace = instance.getNamespace;',
     ].join('\n');
-    const runtimeModuleUrl = this.track(this.createModuleUrl(runtimeModuleSource));
-    this.pendingRuntimeEntries.set(loadContext.instanceKey, [
-      buildSyntheticSpecifier(loadContext.instanceKey, runtimeModuleSubpath),
-      runtimeModuleUrl,
-    ]);
+    return this.track(this.createModuleUrl(runtimeModuleSource));
   }
 
   private getModuleCacheKey(fullSpecifier: string, loadContext: ModuleLoadContext): string {
@@ -701,7 +852,6 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       const target = this.resolveModuleSpecifier(descriptor.specifier, fullSpecifier);
       const module = await this.ensureModule(target, [...redirectTrail, fullSpecifier], loadContext);
       this.assertAlive();
-      this.addSyntheticSpecifier(module, fullSpecifier);
       return module;
     }
 
@@ -713,8 +863,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       const rawCompiled = this.compiledBodies.get(descriptor.source);
       if (rawCompiled) this.compiledBodies.delete(descriptor.source);
       const compiledBody = rawCompiled?.instanceKey === loadContext.instanceKey ? rawCompiled : undefined;
-      const source = this.materializeModuleSource(descriptor.source, loadContext);
-      return this.createSourceModule(fullSpecifier, source, fullSpecifier, loadContext, compiledBody);
+      const source = compiledBody ? descriptor.source : this.materializeModuleSource(descriptor.source, loadContext);
+      return this.createSourceModule(fullSpecifier, source, loadContext, compiledBody);
     }
 
     await prepareEsmLexer();
@@ -727,7 +877,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     );
     const compiledBody = this.compiledBodies.get(source);
     if (compiledBody) this.compiledBodies.delete(source);
-    return this.createSourceModule(fullSpecifier, source, fullSpecifier, loadContext, compiledBody);
+    return this.createSourceModule(fullSpecifier, source, loadContext, compiledBody);
   }
 
   private materializeModuleSource(source: ModuleSource, loadContext: ModuleLoadContext): ModuleSource {
@@ -747,35 +897,49 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       globalsBaseSet: this.globalsBaseSet,
       resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
     });
-    const { code, deps, typedDeps, destructured } = assembleModuleRewrite(compiled, this.excludedNames.get(cacheKey));
-    const moduleSource: ModuleSource = { instanceKey, source, code, deps, typedDeps, destructured, importMetaUrl };
-    if (destructured.length > 0) {
-      this.compiledBodies.set(moduleSource, compiled);
-    }
+    const excluded = this.excludedNames.get(cacheKey);
+    const hasExclusions = excluded !== undefined && excluded.size > 0;
+    const destructured = hasExclusions
+      ? [
+          ...compiled.candidateDestructured.filter((name) => !excluded.has(name)),
+          ...compiled.candidateLiveBindings.filter((name) => !excluded.has(name)),
+        ]
+      : [...compiled.candidateDestructured, ...compiled.candidateLiveBindings];
+    const moduleSource: ModuleSource = {
+      instanceKey,
+      source,
+      code: '',
+      deps: [...compiled.deps],
+      typedDeps: [...compiled.typedDeps],
+      destructured,
+      importMetaUrl,
+    };
+    this.compiledBodies.set(moduleSource, compiled);
     return moduleSource;
   }
 
   private createSourceModule(
     url: string,
     source: ModuleSource,
-    syntheticSpecifier: string | undefined,
     loadContext: ModuleLoadContext,
     compiledBody?: CompiledModuleBody,
+    isNamespaceBridge = false,
   ): Module {
     this.assertAlive();
-    const needsProbe = this.mayCollide(source);
+    const needsProbe = !isNamespaceBridge && this.mayCollide(source);
     const module: Module = {
       cacheKey: this.getModuleCacheKey(url, loadContext),
       url,
       loadContext,
       source,
-      pendingSpecifiers: new Set(),
       pendingTypedEntries: new Map(),
-      moduleUrl: needsProbe ? undefined : this.track(this.createModuleUrl(source.code)),
-      compiledBody: needsProbe ? compiledBody : undefined,
+      resolvedDeps: new Map(),
+      moduleUrl: undefined,
+      compiledBody,
+      probed: !needsProbe,
+      isNamespaceBridge,
     };
 
-    if (syntheticSpecifier) this.addSyntheticSpecifier(module, syntheticSpecifier);
     this.registerTypedDependencies(module, source.typedDeps, loadContext);
     source.deps.forEach((dep) => void this.ensureModule(dep, [], loadContext));
     return module;
@@ -787,9 +951,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.namespaceDescriptors.set(token, namespace);
 
     const lines = [
-      `import { __qk_get_namespace } from ${JSON.stringify(
-        buildSyntheticSpecifier(loadContext.instanceKey, runtimeModuleSubpath),
-      )};`,
+      `import { __qk_get_namespace } from ${JSON.stringify(loadContext.runtimeModuleUrl)};`,
       `const __qk_namespace = __qk_get_namespace(${JSON.stringify(token)});`,
       `if (!__qk_namespace) throw new Error(${JSON.stringify(`namespace descriptor ${url} is unavailable`)});`,
     ];
@@ -818,14 +980,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       destructured: [],
       importMetaUrl: url,
     };
-    const module = this.createSourceModule(url, source, url, loadContext);
+    const module = this.createSourceModule(url, source, loadContext, undefined, true);
     module.namespace = namespace;
     return module;
-  }
-
-  private addSyntheticSpecifier(module: Module, specifier: string): void {
-    const syntheticSpecifier = buildSyntheticSpecifier(module.loadContext.instanceKey, specifier);
-    module.pendingSpecifiers.add(syntheticSpecifier);
   }
 
   private registerTypedDependencies(module: Module, typedDeps: string[], loadContext: ModuleLoadContext): void {
@@ -845,6 +1002,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private fetchModuleSource(url: string, loadContext: ModuleLoadContext): Promise<string> {
     if (isViteClientUrl(url)) return Promise.resolve(viteClientStubSource);
+    const preloadKey = this.getModuleCacheKey(url, loadContext);
+    const preloaded = this.preloadedSources.get(preloadKey);
+    if (preloaded) {
+      this.preloadedSources.delete(preloadKey);
+      return preloaded;
+    }
+    return this.fetchModuleSourceDirect(url, loadContext);
+  }
+
+  private fetchModuleSourceDirect(url: string, loadContext: ModuleLoadContext): Promise<string> {
     return this.opts
       .fetch(url, loadContext.credentials ? { credentials: loadContext.credentials } : undefined)
       .then((res) => res.text());
@@ -856,6 +1023,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     await Promise.all(
       module.source.deps.map(async (dep) => {
         const child = await this.ensureModule(dep, [], module.loadContext);
+        module.resolvedDeps.set(dep, child);
         if (!acc.has(child.cacheKey)) await this.collectGraph(child, acc);
       }),
     );
@@ -863,9 +1031,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private async probeModules(modules: Iterable<Module>): Promise<void> {
-    const candidates = Array.from(modules).filter(
-      (module) => module.probePromise !== undefined || module.moduleUrl === undefined,
-    );
+    const candidates = Array.from(modules).filter((module) => module.probePromise !== undefined || !module.probed);
     // A shared module may already be probing for another graph. Every graph must
     // wait for that same probe, including all rebuilds, before publishing its URL.
     await Promise.all(candidates.map((module) => (module.probePromise ??= this.probeModule(module))));
@@ -885,7 +1051,13 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
     try {
       while (module.source.destructured.length > 0) {
-        const probeCode = probeSentinelImport + module.source.code.replace(runtimeSpecifier, probeSpecifier);
+        const baseProbeCode =
+          module.source.code !== ''
+            ? module.source.code.replace(runtimeSpecifier, probeSpecifier)
+            : assembleModuleRewrite(module.compiledBody!, this.excludedNames.get(module.cacheKey), {
+                runtimeSpecifier: probeSpecifier,
+              }).code;
+        const probeCode = probeSentinelImport + baseProbeCode;
         this.assertAlive();
         const probeUrl = this.track(this.createModuleUrl(probeCode));
         try {
@@ -908,10 +1080,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       }
 
       this.assertAlive();
-      module.moduleUrl ??= this.track(this.createModuleUrl(module.source.code));
-      module.probePromise = undefined;
+      module.probed = true;
     } finally {
-      module.compiledBody = undefined;
+      module.probePromise = undefined;
     }
   }
 
@@ -946,32 +1117,100 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return module.moduleUrl;
   }
 
-  private flushImportMapEntries(modules: Iterable<Module>): void {
+  private linkAndCreateModuleUrl(module: Module, pendingCycleMappings: Map<string, Module>): void {
     this.assertAlive();
-    const moduleList = Array.from(modules);
-    for (const module of moduleList) {
-      this.assertModuleUrl(module);
+    if (module.moduleUrl !== undefined) return;
+
+    if (module.isNamespaceBridge) {
+      module.moduleUrl = this.track(this.createModuleUrl(module.source.code));
+      return;
     }
 
-    const entries: Record<string, string> = {};
-    for (const module of moduleList) {
-      const moduleUrl = this.assertModuleUrl(module);
-      const runtimeEntry = this.pendingRuntimeEntries.get(module.loadContext.instanceKey);
-      if (runtimeEntry) {
-        entries[runtimeEntry[0]] = runtimeEntry[1];
-        this.pendingRuntimeEntries.delete(module.loadContext.instanceKey);
+    const resolveDep = (dep: string): string => {
+      const child = module.resolvedDeps.get(dep);
+      if (child?.moduleUrl !== undefined) {
+        return child.moduleUrl;
       }
-      module.pendingTypedEntries.forEach((typedUrl, specifier) => {
-        entries[specifier] = typedUrl;
-      });
-      module.pendingTypedEntries.clear();
-      module.pendingSpecifiers.forEach((specifier) => {
-        entries[specifier] = moduleUrl;
-      });
-      module.pendingSpecifiers.clear();
+      const synthetic = buildSyntheticSpecifier(module.loadContext.instanceKey, dep);
+      if (child) {
+        pendingCycleMappings.set(synthetic, child);
+      }
+      return synthetic;
+    };
+
+    let linkedCode: string;
+    if (module.compiledBody) {
+      linkedCode = assembleModuleRewrite(module.compiledBody, this.excludedNames.get(module.cacheKey), {
+        runtimeSpecifier: module.loadContext.runtimeModuleUrl,
+        resolveDep,
+      }).code;
+      module.compiledBody = undefined;
+    } else {
+      linkedCode = linkModuleSourceCode(
+        module.source,
+        module.loadContext.instanceKey,
+        module.loadContext.runtimeModuleUrl,
+        resolveDep,
+      );
     }
+
+    module.source = {
+      ...module.source,
+      code: linkedCode,
+    };
+    module.moduleUrl = this.track(this.createModuleUrl(linkedCode));
+  }
+
+  private async publishGraph(modules: Iterable<Module>): Promise<void> {
+    this.assertAlive();
+    const moduleList = Array.from(modules);
+
+    const analyzeUnpublished = () => {
+      const unpublished = moduleList.filter((m) => m.moduleUrl === undefined);
+      const unpublishedSet = new Set(unpublished);
+      const sccs = computeStronglyConnectedComponents(unpublished, unpublishedSet);
+      let needsImportMap = false;
+      for (const scc of sccs) {
+        if (isCyclicScc(scc) || scc[0].pendingTypedEntries.size > 0) {
+          needsImportMap = true;
+          break;
+        }
+      }
+      return { sccs, needsImportMap };
+    };
+
+    const initialAnalysis = analyzeUnpublished();
+    let sccs = initialAnalysis.sccs;
+    if (initialAnalysis.needsImportMap) {
+      // Lazy capability check: acyclic graphs with direct-blob linking never inject
+      // `<script type="importmap">`, so only graphs needing import-map fallback probe it.
+      await assertEsmSupport(undefined, this.opts.cspNonce);
+      this.assertAlive();
+      sccs = analyzeUnpublished().sccs;
+    }
+
+    const importMapEntries: Record<string, string> = {};
+    for (const scc of sccs) {
+      const pendingCycleMappings = new Map<string, Module>();
+      for (const module of scc) {
+        this.linkAndCreateModuleUrl(module, pendingCycleMappings);
+        module.pendingTypedEntries.forEach((typedUrl, specifier) => {
+          importMapEntries[specifier] = typedUrl;
+        });
+        module.pendingTypedEntries.clear();
+      }
+      pendingCycleMappings.forEach((child, specifier) => {
+        importMapEntries[specifier] = this.assertModuleUrl(child);
+      });
+    }
+
+    this.flushImportMapEntries(importMapEntries);
+  }
+
+  private flushImportMapEntries(entries: Record<string, string>): void {
+    this.assertAlive();
     if (keys(entries).length > 0) {
-      this.releaseImportMaps.add(injectImportMapEntries(entries));
+      this.releaseImportMaps.add(injectImportMapEntries(entries, undefined, this.opts.cspNonce));
     }
   }
 
@@ -979,7 +1218,6 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     fullSpecifier: string,
     loadContext: ModuleLoadContext = this.defaultModuleLoadContext,
   ): Promise<Module> {
-    await assertEsmSupport();
     this.assertAlive();
     const module = await this.ensureModule(fullSpecifier, [], loadContext);
     this.assertAlive();
@@ -991,7 +1229,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.assertAlive();
     await this.probeModules(graph.values());
     this.assertAlive();
-    this.flushImportMapEntries(graph.values());
+    await this.publishGraph(graph.values());
+    this.assertAlive();
     return module;
   }
 
@@ -1008,7 +1247,6 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     const loadContext = this.getModuleLoadContext(script.credentials);
 
     const modulePromise = (async (): Promise<Module> => {
-      await assertEsmSupport();
       this.assertAlive();
       let module: Module;
       if (script.url !== undefined) {
@@ -1023,7 +1261,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
         const compiledBody = this.compiledBodies.get(source);
         if (compiledBody) this.compiledBodies.delete(source);
-        module = this.createSourceModule(inlineKey, source, undefined, loadContext, compiledBody);
+        module = this.createSourceModule(inlineKey, source, loadContext, compiledBody);
         this.inlineModules.push(module);
       }
       return this.prepareModule(module);
@@ -1045,22 +1283,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private async executeModuleScripts(entryDeferred: Deferred<ModuleNamespace | undefined>): Promise<void> {
     const tasks = [...this.moduleScriptTasks];
-    try {
-      // A capability failure is an app loading error even without an explicitly marked entry.
-      await assertEsmSupport();
-      this.assertAlive();
-    } catch (e) {
-      if (!this.disposed) {
-        for (const task of tasks) {
-          const { onError } = task;
-          if (onError) this.invokeModuleHook('onError', task.url, () => onError(e));
-        }
-      }
-      throw e;
-    }
-
     const explicitEntry = tasks.find((task) => task.explicitEntry);
     const executed: ModuleNamespace[] = [];
+    let capabilityError: unknown;
 
     for (const task of tasks) {
       let module: Module;
@@ -1074,6 +1299,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         if (task === explicitEntry && !entryDeferred.isSettled()) {
           entryDeferred.reject(e);
         } else {
+          if (isCapabilityError(e) && capabilityError === undefined) {
+            capabilityError = e;
+          }
           console.error(
             `[qiankun] ESM module script ${task.url ?? '(inline)'} of app ${this.opts.appName} failed to execute`,
             e,
@@ -1120,9 +1348,14 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     if (!explicitEntry && !entryDeferred.isSettled()) {
       this.assertAlive();
       const { isLifecycleNamespace } = this.opts;
-      const picked =
-        (isLifecycleNamespace && executed.find((ns) => isLifecycleNamespace(ns))) ?? executed[executed.length - 1];
-      entryDeferred.resolve(picked);
+      const lifecyclePicked = isLifecycleNamespace ? executed.find((ns) => isLifecycleNamespace(ns)) : undefined;
+      if (lifecyclePicked) {
+        entryDeferred.resolve(lifecyclePicked);
+      } else if (capabilityError !== undefined) {
+        entryDeferred.reject(capabilityError);
+      } else {
+        entryDeferred.resolve(executed[executed.length - 1]);
+      }
     }
   }
 

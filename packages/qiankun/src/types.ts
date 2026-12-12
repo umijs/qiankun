@@ -76,7 +76,15 @@ export type RegistrableApp<T extends ObjectType> = LoadableApp<T> & {
  */
 export type SandboxConfiguration = Pick<
   CreateSandboxOptions,
-  'globals' | 'incubatorContext' | 'modules' | 'resolveHook' | 'importHook' | 'loadHook' | 'plugins' | 'styleIsolation'
+  | 'cspNonce'
+  | 'globals'
+  | 'incubatorContext'
+  | 'modules'
+  | 'resolveHook'
+  | 'importHook'
+  | 'loadHook'
+  | 'plugins'
+  | 'styleIsolation'
 >;
 
 export type AppConfiguration = Partial<Pick<LoaderOpts, 'fetch' | 'streamTransformer' | 'nodeTransformer'>> & {

@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
   countLiveCompartments,
-  FIREFOX_ESM_LIMITATION,
   loadApp,
   readMainRealmGlobal,
   resetContainer,
@@ -109,8 +108,7 @@ test.describe('multiple instances', () => {
     await expect(page.locator('#container-after')).toBeEmpty();
   });
 
-  test('classic and esm apps coexist and unmount independently', async ({ page, browserName }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+  test('classic and esm apps coexist and unmount independently', async ({ page }) => {
     await loadApp(page, 'sub-classic');
     await loadApp(page, 'sub-esm');
 

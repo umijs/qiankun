@@ -18,6 +18,7 @@ const injectedEntries = new Map<string, InjectedEntry>();
 export function injectImportMapEntries(
   entries: Record<string, string>,
   targetDocument: Document = document,
+  nonce?: string,
 ): () => void {
   const fresh: Record<string, string> = {};
   const acquired = new Map<string, InjectedEntry>();
@@ -49,6 +50,10 @@ export function injectImportMapEntries(
     const { script } = injection;
     script.type = 'importmap';
     script.dataset.qiankun = 'esm';
+    if (nonce) {
+      script.setAttribute('nonce', nonce);
+      script.nonce = nonce;
+    }
     script.textContent = JSON.stringify({ imports: fresh });
     targetDocument.head.appendChild(script);
   }

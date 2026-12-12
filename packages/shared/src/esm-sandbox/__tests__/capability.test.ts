@@ -150,4 +150,55 @@ describe('ESM capability detection', () => {
     expect(world.modules()).toHaveLength(1);
     world.cleanup();
   });
+
+  it('applies cspNonce to probe importmap and module scripts and caches per nonce', async () => {
+    const world = setup();
+    const withoutNonce = assertEsmSupport(world.host);
+    world.probe.dispatchEvent(
+      Object.assign(new Event('securitypolicyviolation'), {
+        disposition: 'enforce',
+        effectiveDirective: 'script-src',
+      }),
+    );
+    await expect(withoutNonce).rejects.toMatchObject({ code: 'esm-capability-check-failed' });
+    world.cleanup();
+
+    // A subsequent check with a valid cspNonce runs a fresh probe rather than reusing the nonce-less CSP failure.
+    const probe2 = document.implementation.createHTMLDocument();
+    const probeWindow2 = {};
+    Object.defineProperty(probe2, 'defaultView', { value: probeWindow2 });
+    const frame2 = world.host.createElement('iframe');
+    Object.defineProperty(frame2, 'contentDocument', { value: probe2 });
+    vi.spyOn(world.host, 'createElement').mockReturnValueOnce(frame2);
+    const pending2: HTMLScriptElement[] = [];
+    const append2 = probe2.head.appendChild.bind(probe2.head);
+    vi.spyOn(probe2.head, 'appendChild').mockImplementation(<T extends Node>(node: T): T => {
+      if (node instanceof HTMLScriptElement && node.type === 'module') {
+        pending2.push(node);
+        return node;
+      }
+      return append2(node);
+    });
+
+    const withNonce = assertEsmSupport(world.host, 'test-csp-nonce');
+    const mapsStep1 = probe2.querySelectorAll('script[type="importmap"]');
+    expect(mapsStep1).toHaveLength(1);
+    expect(mapsStep1[0].getAttribute('nonce')).toBe('test-csp-nonce');
+    expect((mapsStep1[0] as HTMLScriptElement).nonce).toBe('test-csp-nonce');
+    expect(pending2[0].getAttribute('nonce')).toBe('test-csp-nonce');
+    expect(pending2[0].nonce).toBe('test-csp-nonce');
+
+    Reflect.set(probeWindow2, '__qiankunEsmCapabilityStep__', 1);
+    pending2[0].dispatchEvent(new Event('load'));
+
+    const mapsStep2 = probe2.querySelectorAll('script[type="importmap"]');
+    expect(mapsStep2).toHaveLength(2);
+    expect(mapsStep2[1].getAttribute('nonce')).toBe('test-csp-nonce');
+    expect(pending2[1].getAttribute('nonce')).toBe('test-csp-nonce');
+
+    Reflect.set(probeWindow2, '__qiankunEsmCapabilityStep__', 2);
+    pending2[1].dispatchEvent(new Event('load'));
+    await withNonce;
+    expect(frame2.isConnected).toBe(false);
+  });
 });

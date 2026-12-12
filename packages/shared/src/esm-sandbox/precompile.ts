@@ -1,7 +1,7 @@
 /**
  * Build-time-friendly ModuleSource linking with an instance-neutral key.
  */
-import { rewriteModule } from './rewrite';
+import { buildSyntheticSpecifier, rewriteModule, runtimeModuleSubpath } from './rewrite';
 import { parseModuleSyntax } from './lexer';
 import type { ModuleSource, ResolveHook } from './types';
 
@@ -84,4 +84,50 @@ export function relocateModuleSourceInstanceKey(source: ModuleSource, targetInst
   }
 
   return materialized;
+}
+
+/**
+ * Link static import/re-export specifiers of a precompiled ModuleSource directly to
+ * runtime / dependency blob URLs (or synthetic specifiers for cycle back-edges and typed deps).
+ *
+ * Only edits static specifier spans reported by es-module-lexer, leaving comments, strings,
+ * import.meta.url, sourceMappingURL, and sourceURL intact.
+ *
+ * @internal
+ */
+export function linkModuleSourceCode(
+  source: ModuleSource,
+  targetInstanceKey: string,
+  runtimeTarget: string,
+  resolveDep: (dep: string) => string,
+): string {
+  const sourcePrefix = `${source.instanceKey}/`;
+  const [imports] = parseModuleSyntax(source.code, source.importMetaUrl);
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+
+  for (const entry of imports) {
+    if (entry.d !== -1) continue;
+    const raw = source.code.slice(entry.s, entry.e);
+    if (!raw.startsWith(sourcePrefix)) continue;
+    const subpath = raw.slice(sourcePrefix.length);
+    let value: string;
+    if (subpath === runtimeModuleSubpath) {
+      value = runtimeTarget;
+    } else if (entry.a > -1) {
+      value = buildSyntheticSpecifier(targetInstanceKey, subpath);
+    } else {
+      value = resolveDep(subpath);
+    }
+    if (value !== raw) {
+      replacements.push({ start: entry.s, end: entry.e, value });
+    }
+  }
+
+  if (replacements.length === 0) return source.code;
+  replacements.sort((a, b) => b.start - a.start);
+  let linked = source.code;
+  for (const { start, end, value } of replacements) {
+    linked = linked.slice(0, start) + value + linked.slice(end);
+  }
+  return linked;
 }

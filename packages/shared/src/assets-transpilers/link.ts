@@ -220,20 +220,28 @@ export default function transpileLink(
   const owner = opts.compartment ?? opts.fetch;
   const assetScope = getAssetScope(owner);
   assetScope.controller.signal.throwIfAborted();
-  trackPendingLink(link, owner);
   const hrefAttribute = link.getAttribute('href');
 
   /*
-   * While the ESM sandbox takes over module loading, the module-map side of modulepreload can never
-   * be consumed — the rewritten graph only imports blob URLs, so a browser preload of the original
-   * URL would compile a module nobody imports. Align with the classic script path
-   * (postProcessPreloadLink): rewrite to `rel="preload" as="fetch"` so the browser still issues the
-   * warm-up request at walk-ahead time, and the rewrite pipeline's fetch() picks the response up
-   * from the preload cache regardless of HTTP cacheability (RFC §10.1).
+   * While the ESM sandbox takes over module loading, native modulepreload can never be consumed by
+   * the rewritten blob graph. When the Compartment facade exposes `preloadModule`, kick off an
+   * immediate module-pool fetch (`moduleFetch`, capacity 512) at streaming walk-ahead time and
+   * neutralize the `<link>` so the browser never issues a duplicate network request. For custom
+   * facades without `preloadModule`, fall back to `rel="preload" as="fetch"` warm-up (RFC §10.1).
    */
-  if (opts.compartment && link.rel === 'modulepreload') {
+  if (opts.compartment && link.rel.toLowerCase() === 'modulepreload') {
     if (hrefAttribute) {
-      link.href = resolveUrl(hrefAttribute, baseURI);
+      const resolvedHref = resolveUrl(hrefAttribute, baseURI);
+      if (opts.compartment.preloadModule) {
+        const credentials: RequestCredentials = link.crossOrigin === 'use-credentials' ? 'include' : 'same-origin';
+        opts.compartment.preloadModule(resolvedHref, credentials, assetScope.controller.signal);
+        link.removeAttribute('href');
+        link.dataset.href = resolvedHref;
+        link.dataset.consumed = 'true';
+        return link;
+      }
+      trackPendingLink(link, owner);
+      link.href = resolvedHref;
       link.rel = 'preload';
       link.as = 'fetch';
       // modulepreload always requests with cors mode, while a bare as=fetch preload would be no-cors
@@ -246,6 +254,8 @@ export default function transpileLink(
     }
     return link;
   }
+
+  trackPendingLink(link, owner);
 
   /*
    * Style isolation keeps the <link> element and swaps only its href for a blob url carrying the

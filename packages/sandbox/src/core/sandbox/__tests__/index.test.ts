@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // happy-dom cannot execute the native module/import-map capability probe.
 vi.mock('../../../../../shared/src/esm-sandbox/capability', () => ({ assertEsmSupport: vi.fn(async () => {}) }));
 
-import { clearStylesheetCache, getStylesheetCacheStats } from '@qiankunjs/shared';
+import {
+  clearStylesheetCache,
+  getStylesheetCacheStats,
+  makeFetchCacheable,
+  resetImportMapRegistry,
+} from '@qiankunjs/shared';
+import { assertEsmSupport } from '../../../../../shared/src/esm-sandbox/capability';
 import { nativeGlobal } from '../../../consts';
 import { Compartment } from '../../compartment';
 import { defaultIsolationPlugins } from '../../../patchers';
@@ -729,5 +735,121 @@ describe('terminal disposal with built-in plugins', () => {
 
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:js-only-script');
     expect(script.hasAttribute('src')).toBe(false);
+  });
+
+  it('routes modulepreload links into moduleFetch (not assets fetch) with zero duplicate requests and abort cleanup', async () => {
+    const assetFetchCalls: string[] = [];
+    const moduleFetchCalls: Array<{ url: string; credentials?: RequestCredentials; signal?: AbortSignal | null }> = [];
+    let pendingSignal: AbortSignal | null | undefined;
+    const rawModuleFetch: typeof window.fetch = async (input, init) => {
+      const url = String(input);
+      moduleFetchCalls.push({ url, credentials: init?.credentials, signal: init?.signal });
+      if (url.endsWith('/pending-abort.js')) {
+        pendingSignal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')));
+        });
+      }
+      if (url.endsWith('/preloaded.js')) {
+        return new Response('export const answer = 42;', { status: 200 });
+      }
+      return new Response("import { answer } from './preloaded.js'; export const total = answer;", { status: 200 });
+    };
+    const assetsFetch = makeFetchCacheable(
+      async (input) => {
+        assetFetchCalls.push(String(input));
+        return new Response('');
+      },
+      { scope: 'assets' },
+    );
+    const moduleFetch = makeFetchCacheable(rawModuleFetch, { scope: 'modules' });
+    const createdCode = new Map<string, string>();
+    let seq = 0;
+
+    const controller = createSandbox(`modulepreload-pool-${String(appSequence++)}`, {
+      assetBaseURI: 'https://preload.test/',
+      fetch: assetsFetch,
+      compartmentOptions: {
+        moduleHost: {
+          entryUrl: 'https://preload.test/',
+          fetch: moduleFetch,
+          createModuleUrl: (code) => {
+            const url = `blob:preload-test-${String(++seq)}`;
+            createdCode.set(url, code);
+            return url;
+          },
+          revokeModuleUrl: () => {},
+          moduleImporter: async (url) => ({ url, code: createdCode.get(url) ?? '' }),
+        },
+      },
+    });
+
+    const preloadLink = document.createElement('link');
+    preloadLink.rel = 'modulepreload';
+    preloadLink.setAttribute('href', './preloaded.js');
+    controller.nodeTransformer(preloadLink, {});
+
+    const abortLink = document.createElement('link');
+    abortLink.rel = 'modulepreload';
+    abortLink.crossOrigin = 'use-credentials';
+    abortLink.setAttribute('href', './pending-abort.js');
+    controller.nodeTransformer(abortLink, {});
+
+    expect(assetFetchCalls).toEqual([]);
+    expect(moduleFetchCalls.map((call) => call.url)).toEqual([
+      'https://preload.test/preloaded.js',
+      'https://preload.test/pending-abort.js',
+    ]);
+    expect(moduleFetchCalls[0]?.credentials).toBe('same-origin');
+    expect(moduleFetchCalls[1]?.credentials).toBe('include');
+
+    // Importing the entry reuses the preloaded module without issuing a second network request.
+    await controller.instance.import('./entry.js');
+    expect(moduleFetchCalls.filter((call) => call.url === 'https://preload.test/preloaded.js')).toHaveLength(1);
+    expect(assetFetchCalls).toEqual([]);
+
+    // Disposing the sandbox cancels in-flight preload requests.
+    await controller.dispose();
+    moduleFetch.invalidate();
+    assetsFetch.invalidate();
+    expect(pendingSignal?.aborted).toBe(true);
+  });
+
+  it('forwards cspNonce from createSandbox options to cyclic import map injection and capability probe', async () => {
+    resetImportMapRegistry();
+    vi.mocked(assertEsmSupport).mockClear();
+    const sources: Record<string, string> = {
+      'https://nonce.test/a.js': "import { b } from './b.js'; export const a = () => b;",
+      'https://nonce.test/b.js': "import { a } from './a.js'; export const b = () => a;",
+    };
+    const createdCode = new Map<string, string>();
+    let seq = 0;
+
+    const controller = createSandbox(`csp-nonce-${String(appSequence++)}`, {
+      cspNonce: 'sandbox-nonce-123',
+      compartmentOptions: {
+        moduleHost: {
+          entryUrl: 'https://nonce.test/',
+          fetch: async (input) => new Response(sources[String(input)] ?? '', { status: 200 }),
+          createModuleUrl: (code) => {
+            const url = `blob:nonce-test-${String(++seq)}`;
+            createdCode.set(url, code);
+            return url;
+          },
+          revokeModuleUrl: () => {},
+          moduleImporter: async (url) => ({ url, code: createdCode.get(url) ?? '' }),
+        },
+      },
+    });
+
+    await controller.instance.load('./a.js');
+    expect(assertEsmSupport).toHaveBeenCalledWith(undefined, 'sandbox-nonce-123');
+    const maps = document.head.querySelectorAll<HTMLScriptElement>('script[type="importmap"][data-qiankun="esm"]');
+    expect(maps).toHaveLength(1);
+    expect(maps[0]?.getAttribute('nonce')).toBe('sandbox-nonce-123');
+    expect(maps[0]?.nonce).toBe('sandbox-nonce-123');
+
+    await controller.dispose();
+    document.head.querySelectorAll('script[type="importmap"]').forEach((script) => script.remove());
   });
 });

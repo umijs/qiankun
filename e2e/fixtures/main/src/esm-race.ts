@@ -99,9 +99,11 @@ declare global {
       verifyIndependentFlushBarrier(): Promise<{
         fastResult: unknown;
         slowInImportMapWhilePending: boolean;
+        slowBlobCreatedWhilePending: boolean;
         slowSettledWhilePending: boolean;
         slowResult: unknown;
-        slowInImportMapAfterRelease: boolean;
+        slowBlobCreatedAfterRelease: boolean;
+        importMapCount: number;
         sandboxValue: unknown;
         mainValue: unknown;
       }>;
@@ -200,12 +202,12 @@ window.__ESM_RACE__ = {
       fetch: window.fetch.bind(window),
       getGlobalsView: () => view,
       globalsBaseSet: ['window', 'history', 'location'],
-      createModuleUrl: (code) => {
-        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-        if (!code.includes('/__probe__') && code.includes('branchBLocal')) {
+      resolveHook: (specifier, referrer) => {
+        const resolved = new URL(specifier, referrer).href;
+        if (referrer.endsWith('/modules/concurrent-b.js') && resolved.endsWith('/modules/shared-colliding.js')) {
           branchBCompiled.resolve();
         }
-        return url;
+        return resolved;
       },
       moduleImporter: async (moduleUrl) => {
         if (moduleUrl.startsWith('blob:')) {
@@ -443,6 +445,7 @@ window.__ESM_RACE__ = {
     const slowProbeEntered = createDeferred();
     const slowProbeGate = createDeferred();
     let pausedOnce = false;
+    let slowFinalBlobCreated = false;
 
     const engine = new EsmSandboxEngine({
       appName: 'esm-race-independent',
@@ -451,6 +454,12 @@ window.__ESM_RACE__ = {
       fetch: window.fetch.bind(window),
       getGlobalsView: () => view,
       globalsBaseSet: ['window', 'history', 'location'],
+      createModuleUrl: (code) => {
+        if (!code.includes('/__probe__') && code.includes("kind: 'independent-colliding'")) {
+          slowFinalBlobCreated = true;
+        }
+        return URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      },
       moduleImporter: async (moduleUrl) => {
         if (moduleUrl.startsWith('blob:')) {
           const code = await fetch(moduleUrl).then((r) => r.text());
@@ -476,20 +485,22 @@ window.__ESM_RACE__ = {
       const slowInImportMapWhilePending = collectDomImportMapKeys().some(
         (key) => key.startsWith(engine.instanceKey) && key.endsWith('/modules/independent-colliding.js'),
       );
+      const slowBlobCreatedWhilePending = slowFinalBlobCreated;
       const slowSettledWhilePending = slowSettled;
 
       slowProbeGate.resolve();
       const nsSlow = await pSlow;
-      const slowInImportMapAfterRelease = collectDomImportMapKeys().some(
-        (key) => key.startsWith(engine.instanceKey) && key.endsWith('/modules/independent-colliding.js'),
-      );
+      const slowBlobCreatedAfterRelease = slowFinalBlobCreated;
+      const importMapCount = document.querySelectorAll('script[type="importmap"][data-qiankun="esm"]').length;
 
       return {
         fastResult: nsFast.independentFast,
         slowInImportMapWhilePending,
+        slowBlobCreatedWhilePending,
         slowSettledWhilePending,
         slowResult: nsSlow.independentColliding,
-        slowInImportMapAfterRelease,
+        slowBlobCreatedAfterRelease,
+        importMapCount,
         sandboxValue: view.__CONCURRENT_INDEPENDENT__,
         mainValue: window.__CONCURRENT_INDEPENDENT__,
       };

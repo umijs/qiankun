@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CompartmentModuleFacade } from '../../esm-sandbox';
 import transpileLink, { clearStylesheetCache } from '../link';
+import { disposeCompartmentAssets } from '../script';
 import type { AssetsTranspilerOpts } from '../types';
 
 const baseURI = 'http://localhost:8000/';
@@ -97,6 +99,79 @@ describe('transpileLink', () => {
 
       const result = transpileLink(link, baseURI, makeOpts());
       expect(result).toBe(link);
+    });
+
+    it('routes modulepreload into compartment.preloadModule with credentials and AbortSignal without touching asset fetch', () => {
+      const preloadModule = vi.fn();
+      const assetFetch = vi.fn();
+      const compartment = { preloadModule } as unknown as CompartmentModuleFacade;
+
+      const link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.setAttribute('href', './chunks/vendor.js');
+
+      const result = transpileLink(link, baseURI, makeOpts({ compartment, fetch: assetFetch })) as HTMLLinkElement;
+      expect(result).toBe(link);
+      expect(assetFetch).not.toHaveBeenCalled();
+      expect(preloadModule).toHaveBeenCalledTimes(1);
+      const [url, credentials, signal] = preloadModule.mock.calls[0] as [string, RequestCredentials, AbortSignal];
+      expect(url).toBe('http://localhost:8000/chunks/vendor.js');
+      expect(credentials).toBe('same-origin');
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal.aborted).toBe(false);
+      // Link is neutralized so the browser never fires a duplicate native request.
+      expect(link.getAttribute('href')).toBeNull();
+      expect(link.dataset.href).toBe('http://localhost:8000/chunks/vendor.js');
+      expect(link.dataset.consumed).toBe('true');
+
+      // Disposing compartment assets aborts the forwarded signal.
+      disposeCompartmentAssets(compartment);
+      expect(signal.aborted).toBe(true);
+    });
+
+    it('forwards include credentials for crossorigin=use-credentials modulepreload links', () => {
+      const preloadModule = vi.fn();
+      const compartment = { preloadModule } as unknown as CompartmentModuleFacade;
+
+      const link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.crossOrigin = 'use-credentials';
+      link.setAttribute('href', '/chunks/private.js');
+
+      transpileLink(link, baseURI, makeOpts({ compartment }));
+      expect(preloadModule).toHaveBeenCalledWith(
+        'http://localhost:8000/chunks/private.js',
+        'include',
+        expect.any(AbortSignal),
+      );
+      disposeCompartmentAssets(compartment);
+    });
+
+    it('falls back to rel=preload as=fetch when a custom compartment facade omits preloadModule', () => {
+      const link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.setAttribute('href', '/chunks/legacy.js');
+
+      const result = transpileLink(
+        link,
+        baseURI,
+        makeOpts({ compartment: {} as CompartmentModuleFacade }),
+      ) as HTMLLinkElement;
+      expect(result.rel).toBe('preload');
+      expect(result.as).toBe('fetch');
+      expect(result.crossOrigin).toBe('anonymous');
+      expect(result.getAttribute('href')).toBe('http://localhost:8000/chunks/legacy.js');
+    });
+
+    it('preserves native modulepreload behavior when no compartment is present', () => {
+      const link = document.createElement('link');
+      link.rel = 'modulepreload';
+      link.setAttribute('href', '/chunks/native.js');
+
+      const result = transpileLink(link, baseURI, makeOpts()) as HTMLLinkElement;
+      expect(result.rel).toBe('modulepreload');
+      expect(result.getAttribute('href')).toBe('http://localhost:8000/chunks/native.js');
+      expect(result.dataset.consumed).toBeUndefined();
     });
   });
 

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { FIREFOX_ESM_LIMITATION, loadApp, loadAppWithStoragePlugin, readMainRealmGlobal, unmountApp } from './helpers';
+import { loadApp, loadAppWithStoragePlugin, readMainRealmGlobal, unmountApp } from './helpers';
 
 test.describe('js sandbox isolation', () => {
   test.beforeEach(async ({ page }) => {
@@ -87,8 +87,7 @@ test.describe('js sandbox isolation', () => {
     expect(await readMainRealmGlobal(page, '__CLASSIC_POLLUTION__')).toBeUndefined();
   });
 
-  test('two sub apps pollute neither the main realm nor each other', async ({ page, browserName }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+  test('two sub apps pollute neither the main realm nor each other', async ({ page }) => {
     await loadApp(page, 'sub-classic');
     await loadApp(page, 'sub-esm');
 

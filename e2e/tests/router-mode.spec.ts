@@ -1,6 +1,5 @@
 import { expect, test } from '@playwright/test';
 import { SUB_APP_ENTRIES } from '../ports';
-import { FIREFOX_ESM_LIMITATION } from './helpers';
 
 test.describe('registerMicroApps + activeRule routing', () => {
   test('classic app mounts and unmounts as its route activates', async ({ page }) => {
@@ -30,9 +29,7 @@ test.describe('registerMicroApps + activeRule routing', () => {
     await expect(page.locator('#register-root')).toBeEmpty();
   });
 
-  test('route switch swaps apps and history back re-activates the previous one', async ({ page, browserName }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
-
+  test('route switch swaps apps and history back re-activates the previous one', async ({ page }) => {
     await page.goto('/register.html');
 
     await page.evaluate(() => {
