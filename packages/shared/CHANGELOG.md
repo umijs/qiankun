@@ -1,5 +1,11 @@
 # @qiankunjs/shared
 
+## 1.0.1
+
+### Patch Changes
+
+- perf(shared): optimize CSS animation namespacing, scope check, and @import prefetch (#3245)
+
 ## 1.0.0
 
 ### Major Changes
