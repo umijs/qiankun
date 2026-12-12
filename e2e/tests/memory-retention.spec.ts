@@ -291,7 +291,6 @@ test.describe('memory & side-effect cleanup (sandbox events, timers, membrane)',
   test('reclaims bare ESM addEventListener, setInterval, setTimeout, and rAF across initial mount and warm remount', async ({
     page,
   }) => {
-
     await page.clock.install();
     await page.goto('/');
 
@@ -401,5 +400,191 @@ test.describe('memory & side-effect cleanup (sandbox events, timers, membrane)',
       };
     });
     expect(retained).toEqual({ dunder: false, plain: false });
+  });
+});
+
+test.describe('memory & lifecycle cleanup (loadApp, loadMicroApp, single-spa)', () => {
+  test('releases broken parcels from rootParcels across bootstrap/mount/update/unmount failures and recovers from sync mountRootParcel throws', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium CDP HeapProfiler.collectGarbage for deterministic WeakRef GC');
+
+    const cdp = await page.context().newCDPSession(page);
+    await page.goto('/');
+
+    const syncRecovery = await page.evaluate(async () => {
+      const api = window.__E2E__ as unknown as {
+        loadMicroApp: (app: Record<string, unknown>) => {
+          mountPromise: Promise<unknown>;
+          unmount: () => Promise<unknown>;
+          update?: (props: Record<string, unknown>) => Promise<unknown>;
+          unload: () => Promise<unknown>;
+        };
+        unloadMicroApp: (name: string) => Promise<void>;
+        entries: Record<string, string>;
+      };
+      const markerRefs: Array<WeakRef<object>> = [];
+
+      const runFailingCase = async (
+        name: string,
+        entry: string,
+        mode: 'bootstrap' | 'mount' | 'update' | 'unmount',
+      ) => {
+        const container = document.createElement('div');
+        document.getElementById('containers')!.appendChild(container);
+        const marker = { mode, payload: new Uint8Array(4096) };
+        markerRefs.push(new WeakRef(marker));
+        const app = api.loadMicroApp({
+          name,
+          entry,
+          container,
+          props: {
+            behavior: mode === 'mount' ? 'mount-error' : mode === 'unmount' ? 'unmount-error' : 'ok',
+            marker,
+          },
+        });
+        if (mode === 'bootstrap' || mode === 'mount') {
+          await app.mountPromise.catch(() => undefined);
+        } else if (mode === 'update') {
+          await app.mountPromise;
+          await app.update?.({ behavior: 'update-error', marker }).catch(() => undefined);
+        } else if (mode === 'unmount') {
+          await app.mountPromise;
+          await app.unmount().catch(() => undefined);
+        }
+        await api.unloadMicroApp(name).catch(() => undefined);
+        container.remove();
+      };
+
+      await runFailingCase('fail-bootstrap', `${api.entries['sub-misbehaving']}?fail=bootstrap`, 'bootstrap');
+      await runFailingCase('fail-mount', api.entries['sub-misbehaving'], 'mount');
+      await runFailingCase('fail-update', api.entries['sub-misbehaving'], 'update');
+      await runFailingCase('fail-unmount', api.entries['sub-misbehaving'], 'unmount');
+
+      (window as unknown as { __BROKEN_PARCEL_REFS__?: Array<WeakRef<object>> }).__BROKEN_PARCEL_REFS__ = markerRefs;
+
+      // Omitted-4: sync mountRootParcel throw (e.g. props overriding domElement to undefined) must not wedge container
+      const sharedContainer = document.createElement('div');
+      document.getElementById('containers')!.appendChild(sharedContainer);
+      let syncThrew = false;
+      try {
+        api.loadMicroApp({
+          name: 'sync-throw-app',
+          entry: api.entries['sub-classic'],
+          container: sharedContainer,
+          props: { domElement: undefined },
+        });
+      } catch {
+        syncThrew = true;
+      }
+
+      const recoveryApp = api.loadMicroApp({
+        name: 'sync-throw-app',
+        entry: api.entries['sub-classic'],
+        container: sharedContainer,
+      });
+      const recovered = await Promise.race([
+        recoveryApp.mountPromise.then(() => 'mounted'),
+        new Promise<string>((resolve) => setTimeout(() => resolve('wedged'), 2000)),
+      ]);
+      await api.unloadMicroApp('sync-throw-app').catch(() => undefined);
+      sharedContainer.remove();
+      return { syncThrew, recovered };
+    });
+
+    expect(syncRecovery).toEqual({ syncThrew: true, recovered: 'mounted' });
+
+    await forceDeterministicGC(page, cdp);
+    const leakedMarkers = await page.evaluate(() => {
+      const refs = (window as unknown as { __BROKEN_PARCEL_REFS__?: Array<WeakRef<object>> }).__BROKEN_PARCEL_REFS__!;
+      return refs.filter((ref) => ref.deref() !== undefined).length;
+    });
+    expect(leakedMarkers).toBe(0);
+  });
+
+  test('releases detached containers across 10 fresh-container warm remounts and calls the current mount loader', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium CDP HeapProfiler.collectGarbage for deterministic WeakRef GC');
+
+    const cdp = await page.context().newCDPSession(page);
+    await page.goto('/');
+
+    const loaderCalls = await page.evaluate(async () => {
+      const api = window.__E2E__ as unknown as {
+        loadMicroApp: (app: Record<string, unknown>) => {
+          mountPromise: Promise<unknown>;
+          unmount: () => Promise<unknown>;
+        };
+        entries: Record<string, string>;
+      };
+      const containerRefs: Array<WeakRef<HTMLElement>> = [];
+      const perCycleLoaderCalls: Array<{ cycle: number; states: boolean[] }> = [];
+
+      for (let i = 0; i < 10; i += 1) {
+        const container = document.createElement('div');
+        container.dataset.cycle = String(i);
+        document.getElementById('containers')!.appendChild(container);
+        const states: boolean[] = [];
+        perCycleLoaderCalls.push({ cycle: i, states });
+        const app = api.loadMicroApp({
+          name: 'warm-container-gc',
+          entry: api.entries['sub-classic'],
+          container,
+          loader: (loading: boolean) => {
+            states.push(loading);
+          },
+        });
+        await app.mountPromise;
+        await app.unmount();
+        container.remove();
+        containerRefs.push(new WeakRef(container));
+      }
+
+      (window as unknown as { __WARM_CONTAINER_REFS__?: Array<WeakRef<HTMLElement>> }).__WARM_CONTAINER_REFS__ =
+        containerRefs;
+      return perCycleLoaderCalls;
+    });
+
+    // Omitted-9: every cycle's own loader must receive [true, false], not cycle 0's loader 10 times.
+    for (const entry of loaderCalls) {
+      expect(entry.states, `cycle ${entry.cycle} loader calls`).toEqual([true, false]);
+    }
+
+    await forceDeterministicGC(page, cdp);
+    const aliveContainers = await page.evaluate(() => {
+      const refs = (window as unknown as { __WARM_CONTAINER_REFS__?: Array<WeakRef<HTMLElement>> })
+        .__WARM_CONTAINER_REFS__!;
+      return refs.filter((ref) => ref.deref() !== undefined).length;
+    });
+    expect(aliveContainers).toBe(0);
+
+    await page.evaluate(async () => {
+      await (window.__E2E__ as unknown as { unloadMicroApp: (name: string) => Promise<void> }).unloadMicroApp(
+        'warm-container-gc',
+      );
+    });
+  });
+
+  test('strips link[rel=modulepreload] on warm ESM remount so preload hints are not re-injected', async ({ page }) => {
+    await page.goto('/');
+    await loadApp(page, 'sub-esm-preload');
+    await expect(page.getByTestId('esm-preload-marker')).toBeVisible();
+
+    await unmountApp(page, 'sub-esm-preload');
+    await page.evaluate(async () => {
+      await window.__E2E__.remount('sub-esm-preload');
+    });
+    await expect(page.getByTestId('esm-preload-marker')).toBeVisible();
+
+    const preloadLinkCount = await page.evaluate(
+      () =>
+        document.querySelectorAll(
+          '#container-sub-esm-preload qiankun-head link[rel="preload"], #container-sub-esm-preload qiankun-head link[rel="modulepreload"]',
+        ).length,
+    );
+    expect(preloadLinkCount).toBe(0);
   });
 });

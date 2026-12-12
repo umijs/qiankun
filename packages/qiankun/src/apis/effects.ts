@@ -15,15 +15,16 @@ if (process.env.NODE_ENV === 'development') {
  * @param defaultAppLink - The default app route link
  */
 export function setDefaultMountApp(defaultAppLink: string): void {
-  // can not use addEventListener once option for ie support
-  window.addEventListener('single-spa:no-app-change', function listener() {
-    const mountedApps = getMountedApps();
-    if (!mountedApps.length) {
-      navigateToUrl(defaultAppLink);
-    }
-
-    window.removeEventListener('single-spa:no-app-change', listener);
-  });
+  window.addEventListener(
+    'single-spa:no-app-change',
+    () => {
+      const mountedApps = getMountedApps();
+      if (!mountedApps.length) {
+        navigateToUrl(defaultAppLink);
+      }
+    },
+    { once: true },
+  );
 }
 
 /**
@@ -31,15 +32,16 @@ export function setDefaultMountApp(defaultAppLink: string): void {
  * @param effect - The callback function to run
  */
 export function runAfterFirstMounted(effect: () => void): void {
-  // can not use addEventListener once option for ie support
-  window.addEventListener('single-spa:first-mount', function listener() {
-    if (process.env.NODE_ENV === 'development') {
-      // eslint-disable-next-line no-console
-      console.timeEnd(firstMountLogLabel);
-    }
+  window.addEventListener(
+    'single-spa:first-mount',
+    () => {
+      if (process.env.NODE_ENV === 'development') {
+        // eslint-disable-next-line no-console
+        console.timeEnd(firstMountLogLabel);
+      }
 
-    effect();
-
-    window.removeEventListener('single-spa:first-mount', listener);
-  });
+      effect();
+    },
+    { once: true },
+  );
 }
