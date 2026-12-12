@@ -248,3 +248,54 @@ jobs:
             cat aggregate-summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
+
+  sandbox-hotpath-gate:
+    name: Sandbox hotpath performance gate
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.x
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm run build:packages
+
+      - name: Install Chromium
+        run: pnpm --filter @qiankunjs/benchmark exec playwright install --with-deps chromium
+
+      - name: Build and verify benchmark fixture
+        working-directory: benchmark
+        run: |
+          pnpm run test:unit
+          pnpm run typecheck
+          pnpm run build:fixture
+
+      - name: Run sandbox hotpath regression gate
+        env:
+          CI: "true"
+        working-directory: benchmark
+        shell: bash
+        run: |
+          status=0
+          node sandbox-hotpath-gate.mjs \
+            --check \
+            --summary-file=sandbox-hotpath-summary.md || status=$?
+          if [[ -f sandbox-hotpath-summary.md ]]; then
+            cat sandbox-hotpath-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
