@@ -17,7 +17,14 @@ import {
 } from './instance-registry';
 import { prepareEsmLexer } from './lexer';
 import { relocateModuleSourceInstanceKey } from './precompile';
-import { buildSyntheticSpecifier, esmInternalPrefix, rewriteModule, runtimeModuleSubpath } from './rewrite';
+import {
+  assembleModuleRewrite,
+  buildSyntheticSpecifier,
+  type CompiledModuleBody,
+  compileModuleBody,
+  esmInternalPrefix,
+  runtimeModuleSubpath,
+} from './rewrite';
 import type {
   CompartmentModuleFacade,
   DocumentModule,
@@ -67,7 +74,8 @@ type Module = {
   pendingSpecifiers: Set<string>;
   /** Typed-dependency mappings (specifier -> native URL) awaiting publication with this module's graph. */
   pendingTypedEntries: Map<string, string>;
-  moduleUrl: string;
+  moduleUrl: string | undefined;
+  compiledBody?: CompiledModuleBody;
   probePromise?: Promise<void>;
   namespace?: ModuleNamespace;
 };
@@ -229,6 +237,10 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private readonly appImportMap = new Map<string, string>();
 
+  private appImportMapPrefixes: Array<[string, string]> = [];
+
+  private readonly compiledBodies = new WeakMap<ModuleSource, CompiledModuleBody>();
+
   private readonly modulePromises = new Map<string, Promise<Module>>();
 
   private readonly inlineModules: Module[] = [];
@@ -294,16 +306,11 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       resolve: (specifier, baseUrl) => this.resolveModuleSpecifier(specifier, baseUrl ?? this.entryBaseUrl),
       dynamicImport: (credentialsKey, specifier, ...args) => this.dynamicImport(credentialsKey, specifier, ...args),
       track: (refresh) => {
-        if (!this.disposed) this.liveBindingRefreshers.add(refresh);
+        this.trackLiveBinding(refresh);
       },
       getNamespace: (token) => this.namespaceDescriptors.get(token),
     };
     this.instanceHandle = registerEsmInstance(instance);
-
-    this.unsubscribeGlobalSets = opts.subscribeGlobalSets?.((p) => {
-      if (this.liveBindingRefreshers.size === 0 || !isLiveBindableDunderName(String(p))) return;
-      this.liveBindingRefreshers.forEach((refresh) => refresh());
-    });
 
     this.defaultModuleLoadContext = Object.freeze({
       credentialsKey: 'same-origin',
@@ -324,9 +331,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         console.warn(`[qiankun] scopes of the import map of app ${this.opts.appName} are not supported yet, ignored`);
       }
       const imports = parsed.imports ?? {};
-      keys(imports).forEach((specifier) => {
+      let prefixesDirty = false;
+      for (const specifier of keys(imports)) {
         this.appImportMap.set(specifier, new URL(imports[specifier], baseUrl).href);
-      });
+        if (specifier.endsWith('/')) {
+          prefixesDirty = true;
+        }
+      }
+      if (prefixesDirty) {
+        this.rebuildAppImportMapPrefixes();
+      }
     } catch (e) {
       console.error(`[qiankun] failed to parse the import map of app ${this.opts.appName}`, e);
     }
@@ -422,6 +436,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.globalsBaseSet.clear();
     this.modules.clear();
     this.appImportMap.clear();
+    this.appImportMapPrefixes.length = 0;
     this.moduleLoadContexts.clear();
     this.excludedNames.clear();
     this.descriptorPromises.clear();
@@ -554,18 +569,67 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return resolved;
   }
 
+  private trackLiveBinding(refresh: () => void): void {
+    if (this.disposed) return;
+
+    const alreadyTracked = this.liveBindingRefreshers.has(refresh);
+    this.liveBindingRefreshers.add(refresh);
+
+    if (!this.unsubscribeGlobalSets) {
+      const subscribe = this.options?.subscribeGlobalSets;
+      if (!subscribe) return;
+
+      let unsubscribe: (() => void) | undefined;
+      try {
+        unsubscribe = subscribe((p) => {
+          if (this.liveBindingRefreshers.size === 0 || typeof p !== 'string' || !isLiveBindableDunderName(p)) return;
+          this.liveBindingRefreshers.forEach((fn) => fn());
+        });
+      } catch (e) {
+        if (!alreadyTracked) {
+          this.liveBindingRefreshers.delete(refresh);
+        }
+        throw e;
+      }
+
+      this.finalizeGlobalSetSubscription(unsubscribe);
+    }
+  }
+
+  private finalizeGlobalSetSubscription(unsubscribe: () => void): void {
+    if (this.disposed || this.unsubscribeGlobalSets) {
+      unsubscribe();
+    } else {
+      this.unsubscribeGlobalSets = unsubscribe;
+    }
+  }
+
+  private rebuildAppImportMapPrefixes(): void {
+    const prefixes: Array<[string, string]> = [];
+    this.appImportMap.forEach((value, key) => {
+      if (key.endsWith('/')) {
+        prefixes.push([key, value]);
+      }
+    });
+    prefixes.sort((a, b) => b[0].length - a[0].length);
+    this.appImportMapPrefixes = prefixes;
+  }
+
   private matchAppImportMap(specifier: string): string | undefined {
     const exact = this.appImportMap.get(specifier);
     if (exact) return exact;
 
-    let bestKey: string | undefined;
-    this.appImportMap.forEach((_, key) => {
-      if (key.endsWith('/') && specifier.startsWith(key) && (!bestKey || key.length > bestKey.length)) {
-        bestKey = key;
-      }
-    });
+    const prefixes = this.appImportMapPrefixes;
+    if (prefixes.length === 0) return undefined;
 
-    return bestKey ? this.appImportMap.get(bestKey)! + specifier.slice(bestKey.length) : undefined;
+    for (let i = 0; i < prefixes.length; i++) {
+      const [prefix, target] = prefixes[i];
+      if (specifier.startsWith(prefix)) {
+        return target + specifier.slice(prefix.length);
+      }
+    }
+
+    return undefined;
   }
 
   private getModuleDescriptor(fullSpecifier: string, loadContext: ModuleLoadContext): Promise<ModuleDescriptor> {
@@ -647,8 +711,11 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     }
 
     if (isModuleSource(descriptor.source)) {
+      const rawCompiled = this.compiledBodies.get(descriptor.source);
+      if (rawCompiled) this.compiledBodies.delete(descriptor.source);
+      const compiledBody = rawCompiled?.instanceKey === loadContext.instanceKey ? rawCompiled : undefined;
       const source = this.materializeModuleSource(descriptor.source, loadContext);
-      return this.createSourceModule(fullSpecifier, source, fullSpecifier, loadContext);
+      return this.createSourceModule(fullSpecifier, source, fullSpecifier, loadContext, compiledBody);
     }
 
     await prepareEsmLexer();
@@ -659,7 +726,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       fullSpecifier,
       loadContext.instanceKey,
     );
-    return this.createSourceModule(fullSpecifier, source, fullSpecifier, loadContext);
+    const compiledBody = this.compiledBodies.get(source);
+    if (compiledBody) this.compiledBodies.delete(source);
+    return this.createSourceModule(fullSpecifier, source, fullSpecifier, loadContext, compiledBody);
   }
 
   private materializeModuleSource(source: ModuleSource, loadContext: ModuleLoadContext): ModuleSource {
@@ -672,15 +741,19 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     importMetaUrl: string,
     instanceKey: string,
   ): ModuleSource {
-    const { code, deps, typedDeps, destructured } = rewriteModule({
+    const compiled = compileModuleBody({
       source,
       url: importMetaUrl,
       instanceKey,
       globalsBaseSet: this.globalsBaseSet,
-      excludedNames: this.excludedNames.get(cacheKey),
       resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
     });
-    return { instanceKey, source, code, deps, typedDeps, destructured, importMetaUrl };
+    const { code, deps, typedDeps, destructured } = assembleModuleRewrite(compiled, this.excludedNames.get(cacheKey));
+    const moduleSource: ModuleSource = { instanceKey, source, code, deps, typedDeps, destructured, importMetaUrl };
+    if (destructured.length > 0) {
+      this.compiledBodies.set(moduleSource, compiled);
+    }
+    return moduleSource;
   }
 
   private createSourceModule(
@@ -688,8 +761,10 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     source: ModuleSource,
     syntheticSpecifier: string | undefined,
     loadContext: ModuleLoadContext,
+    compiledBody?: CompiledModuleBody,
   ): Module {
     this.assertAlive();
+    const needsProbe = this.mayCollide(source);
     const module: Module = {
       cacheKey: this.getModuleCacheKey(url, loadContext),
       url,
@@ -697,7 +772,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       source,
       pendingSpecifiers: new Set(),
       pendingTypedEntries: new Map(),
-      moduleUrl: this.track(this.createModuleUrl(source.code)),
+      moduleUrl: needsProbe ? undefined : this.track(this.createModuleUrl(source.code)),
+      compiledBody: needsProbe ? compiledBody : undefined,
     };
 
     if (syntheticSpecifier) this.addSyntheticSpecifier(module, syntheticSpecifier);
@@ -789,63 +865,96 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private async probeModules(modules: Iterable<Module>): Promise<void> {
     const candidates = Array.from(modules).filter(
-      (module) => module.probePromise !== undefined || this.mayCollide(module),
+      (module) => module.probePromise !== undefined || module.moduleUrl === undefined,
     );
     // A shared module may already be probing for another graph. Every graph must
     // wait for that same probe, including all rebuilds, before publishing its URL.
     await Promise.all(candidates.map((module) => (module.probePromise ??= this.probeModule(module))));
   }
 
-  private mayCollide(module: Module): boolean {
-    if (module.source.destructured.length === 0) return false;
-    return declarationKeywordPattern.test(module.source.source);
+  private mayCollide(source: ModuleSource): boolean {
+    if (source.destructured.length === 0) return false;
+    return declarationKeywordPattern.test(source.source);
   }
 
   private async probeModule(module: Module): Promise<void> {
     const runtimeSpecifier = buildSyntheticSpecifier(module.loadContext.instanceKey, runtimeModuleSubpath);
     const probeSpecifier = buildSyntheticSpecifier(module.loadContext.instanceKey, '__probe__');
+    const probeSentinelImport = `import ${JSON.stringify(probeSpecifier)};\n`;
 
-    for (;;) {
-      const probeCode = module.source.code.replace(runtimeSpecifier, probeSpecifier);
-      this.assertAlive();
-      const probeUrl = this.track(this.createModuleUrl(probeCode));
-      try {
-        await this.moduleImporter(probeUrl);
+    try {
+      while (module.source.destructured.length > 0) {
+        const probeCode = probeSentinelImport + module.source.code.replace(runtimeSpecifier, probeSpecifier);
         this.assertAlive();
-        return;
-      } catch (e) {
-        this.assertAlive();
-        const collided = extractRedeclaredIdentifier(e);
-        if (!collided || !module.source.destructured.includes(collided)) return;
-        const excluded = this.excludedNames.get(module.cacheKey) ?? new Set<string>();
-        excluded.add(collided);
-        this.excludedNames.set(module.cacheKey, excluded);
-        this.rebuildModule(module);
-      } finally {
-        if (this.createdModuleUrls.delete(probeUrl)) {
-          this.revokeModuleUrl(probeUrl);
+        const probeUrl = this.track(this.createModuleUrl(probeCode));
+        try {
+          await this.moduleImporter(probeUrl);
+          this.assertAlive();
+          break;
+        } catch (e) {
+          this.assertAlive();
+          const collided = extractRedeclaredIdentifier(e);
+          if (!collided || !module.source.destructured.includes(collided)) break;
+          const excluded = this.excludedNames.get(module.cacheKey) ?? new Set<string>();
+          excluded.add(collided);
+          this.excludedNames.set(module.cacheKey, excluded);
+          this.rebuildModule(module);
+        } finally {
+          if (this.createdModuleUrls.delete(probeUrl)) {
+            this.revokeModuleUrl(probeUrl);
+          }
         }
       }
+
+      this.assertAlive();
+      module.moduleUrl ??= this.track(this.createModuleUrl(module.source.code));
+      module.probePromise = undefined;
+    } finally {
+      module.compiledBody = undefined;
     }
   }
 
   private rebuildModule(module: Module): void {
     this.assertAlive();
-    this.createdModuleUrls.delete(module.moduleUrl);
-    this.revokeModuleUrl(module.moduleUrl);
-    module.source = this.compileModuleSource(
-      module.cacheKey,
-      module.source.source,
-      module.source.importMetaUrl,
-      module.loadContext.instanceKey,
+    const compiled = (module.compiledBody ??= compileModuleBody({
+      source: module.source.source,
+      url: module.source.importMetaUrl,
+      instanceKey: module.loadContext.instanceKey,
+      globalsBaseSet: this.globalsBaseSet,
+      resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
+    }));
+    const { code, deps, typedDeps, destructured } = assembleModuleRewrite(
+      compiled,
+      this.excludedNames.get(module.cacheKey),
     );
-    module.moduleUrl = this.track(this.createModuleUrl(module.source.code));
+    module.source = {
+      instanceKey: module.loadContext.instanceKey,
+      source: module.source.source,
+      code,
+      deps,
+      typedDeps,
+      destructured,
+      importMetaUrl: module.source.importMetaUrl,
+    };
+  }
+
+  private assertModuleUrl(module: Module): string {
+    if (module.moduleUrl === undefined) {
+      throw new Error(`[qiankun] module ${module.url} has no finalized module URL`);
+    }
+    return module.moduleUrl;
   }
 
   private flushImportMapEntries(modules: Iterable<Module>): void {
     this.assertAlive();
+    const moduleList = Array.from(modules);
+    for (const module of moduleList) {
+      this.assertModuleUrl(module);
+    }
+
     const entries: Record<string, string> = {};
-    for (const module of modules) {
+    for (const module of moduleList) {
+      const moduleUrl = this.assertModuleUrl(module);
       const runtimeEntry = this.pendingRuntimeEntries.get(module.loadContext.instanceKey);
       if (runtimeEntry) {
         entries[runtimeEntry[0]] = runtimeEntry[1];
@@ -856,7 +965,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       });
       module.pendingTypedEntries.clear();
       module.pendingSpecifiers.forEach((specifier) => {
-        entries[specifier] = module.moduleUrl;
+        entries[specifier] = moduleUrl;
       });
       module.pendingSpecifiers.clear();
     }
@@ -887,7 +996,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private async executeModule(module: Module): Promise<ModuleNamespace> {
     this.assertAlive();
-    const namespace = module.namespace ?? (await this.moduleImporter(module.moduleUrl));
+    if (module.namespace !== undefined) return module.namespace;
+    const namespace = await this.moduleImporter(this.assertModuleUrl(module));
     this.assertAlive();
     return namespace;
   }
@@ -910,7 +1020,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         const inlineKey = `${baseUrl}#qiankun-inline-module-${this.inlineModuleSeq++}`;
         const cacheKey = this.getModuleCacheKey(inlineKey, loadContext);
         const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
-        module = this.createSourceModule(inlineKey, source, undefined, loadContext);
+        const compiledBody = this.compiledBodies.get(source);
+        if (compiledBody) this.compiledBodies.delete(source);
+        module = this.createSourceModule(inlineKey, source, undefined, loadContext, compiledBody);
         this.inlineModules.push(module);
       }
       return this.prepareModule(module);

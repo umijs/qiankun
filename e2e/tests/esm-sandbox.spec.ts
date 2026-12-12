@@ -447,4 +447,136 @@ test.describe('esm sub app under sandbox', () => {
       await loadPromise.catch(() => undefined);
     }
   });
+
+  test('executes last-collision modules zero times during probe and once on import before and after runtime publication', async ({
+    page,
+  }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyLastCollisionProbeSafety(): Promise<{
+              preRuntimeSideEffectsAfterLoad: number;
+              preRuntimeSideEffectsAfterImport: number;
+              preRuntimeResult: unknown;
+              postRuntimeSideEffectsAfterLoad: number;
+              postRuntimeSideEffectsAfterImport: number;
+              postRuntimeResult: unknown;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyLastCollisionProbeSafety(),
+    );
+
+    expect(result).toEqual({
+      preRuntimeSideEffectsAfterLoad: 0,
+      preRuntimeSideEffectsAfterImport: 1,
+      preRuntimeResult: 'last-collision-ok',
+      postRuntimeSideEffectsAfterLoad: 0,
+      postRuntimeSideEffectsAfterImport: 1,
+      postRuntimeResult: 'post-runtime-ok',
+    });
+  });
+
+  test('handles inline source maps, reuses compiled body without wasted blobs on multi-collision rebuilds, and parses CR import comments', async ({
+    page,
+  }) => {
+    await page.goto('/esm-race.html');
+    const expectedOrigin = new URL(page.url()).origin;
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifySourceMapRebuildAndImportComments(): Promise<{
+              base64ContainsPayloadToken: boolean;
+              base64DestructuredLine: string | null;
+              base64RemappedSources: unknown;
+              base64RemappedMappings: unknown;
+              base64RemappedUtf8Preserved: boolean;
+              base64Origin: unknown;
+              base64Value: unknown;
+              urlMapHasRuntimeImport: boolean;
+              urlMapValue: unknown;
+              multiImportHookCalls: number;
+              multiResolveHookCalls: number;
+              multiModuleBlobsCreated: number;
+              multiProbeBlobsCreated: number;
+              multiProbeBlobsRevoked: number;
+              multiResult: unknown;
+              multiSandboxValue: unknown;
+              multiMainLeak: unknown;
+              crImportResult: unknown;
+              crImportDestructuredWindow: boolean;
+              crImportProbeCount: number;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifySourceMapRebuildAndImportComments(),
+    );
+
+    expect(result).toEqual({
+      base64ContainsPayloadToken: true,
+      base64DestructuredLine: 'const { location } = __qk_view;',
+      base64RemappedSources: ['https://l3-rewrite.local/src/sourcemap-base64.ts'],
+      base64RemappedMappings: ';;AAAA',
+      base64RemappedUtf8Preserved: true,
+      base64Origin: expectedOrigin,
+      base64Value: 'map-ok',
+      urlMapHasRuntimeImport: false,
+      urlMapValue: 'url-map-ok',
+      multiImportHookCalls: 1,
+      multiResolveHookCalls: 1,
+      multiModuleBlobsCreated: 1,
+      multiProbeBlobsCreated: 3,
+      multiProbeBlobsRevoked: 3,
+      multiResult: 'dep-ok:local-history:local-location',
+      multiSandboxValue: 'dep-ok:local-history:local-location',
+      multiMainLeak: undefined,
+      crImportResult: 'cr-import-window',
+      crImportDestructuredWindow: false,
+      crImportProbeCount: 0,
+    });
+  });
+
+  test('subscribes to global writes lazily only when a module uses dunder live bindings', async ({ page }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyLazyGlobalSubscription(): Promise<{
+              subscribeCallsAfterPlain: number;
+              activeListenersAfterPlain: number;
+              listenerInvocationsAfterPlain: number;
+              plainResult: unknown;
+              sandboxFoo: unknown;
+              mainFooLeak: unknown;
+              subscribeCallsAfterDunder: number;
+              activeListenersAfterDunder: number;
+              flagBeforeWrite: unknown;
+              flagAfterWrite: unknown;
+              mainFlagLeak: unknown;
+              activeListenersAfterDispose: number;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyLazyGlobalSubscription(),
+    );
+
+    expect(result).toEqual({
+      subscribeCallsAfterPlain: 0,
+      activeListenersAfterPlain: 0,
+      listenerInvocationsAfterPlain: 0,
+      plainResult: 1,
+      sandboxFoo: 1,
+      mainFooLeak: undefined,
+      subscribeCallsAfterDunder: 1,
+      activeListenersAfterDunder: 1,
+      flagBeforeWrite: undefined,
+      flagAfterWrite: 'refreshed-ok',
+      mainFlagLeak: undefined,
+      activeListenersAfterDispose: 0,
+    });
+  });
 });

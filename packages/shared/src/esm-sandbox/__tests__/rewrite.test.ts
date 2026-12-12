@@ -1,6 +1,6 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { prepareEsmLexer } from '../lexer';
-import { rewriteModule } from '../rewrite';
+import { assembleModuleRewrite, compileModuleBody, rewriteModule } from '../rewrite';
 
 const instanceKey = '__qk_appA_1_1__';
 const globalsBaseSet = new Set(['window', 'document', 'console', 'history', 'location']);
@@ -202,5 +202,77 @@ describe('rewriteModule', () => {
   it('strips external sourceMappingURL comments', () => {
     const { code } = rewrite(`console.log(window);\n//# sourceMappingURL=main.js.map`);
     expect(code).not.toContain('sourceMappingURL=main.js.map');
+  });
+
+  it('excludes trailing sourceMappingURL payload from global and dunder scanning', () => {
+    // Include raw tokens matching globalsBaseSet and dunder pattern inside the trailing sourceMappingURL comment.
+    const fakePayload = Buffer.from(
+      JSON.stringify({ version: 3, sources: ['./main.ts'], mappings: 'AAAA' }),
+      'utf-8',
+    ).toString('base64');
+    // Append a trailing URL-encoded inline map containing literal global/dunder tokens.
+    const urlEncodedMap = encodeURIComponent(
+      JSON.stringify({ version: 3, sources: ['./window/document/history/__FAKE_DUNDER__.ts'], mappings: 'AAAA' }),
+    );
+    const source = `export const answer = 42;\n//# sourceMappingURL=data:application/json,${urlEncodedMap}`;
+    const result = rewrite(source);
+    expect(result.destructured).toEqual([]);
+    expect(result.needsRuntime).toBe(false);
+
+    // Also verify Base64 payload containing global tokens when split by `+`/`/` does not pollute destructured.
+    const base64WithTokens = `export const ok = 1;\n//# sourceMappingURL=data:application/json;base64,${fakePayload}+window/document/__FLAG__`;
+    const result2 = rewrite(base64WithTokens);
+    expect(result2.destructured).toEqual([]);
+    expect(result2.needsRuntime).toBe(false);
+  });
+
+  it('keeps scanning globals after a non-trailing sourceMappingURL inside a template literal', () => {
+    const source = 'const text = `\n//# sourceMappingURL=fake.map\n`;\nconsole.log(window);';
+    const { destructured } = rewrite(source);
+    expect(destructured.sort()).toEqual(['console', 'window']);
+  });
+
+  it('does not truncate a module whose trailing template literal or block comment closes on a sourceMappingURL line', () => {
+    const tplSource = 'export const tpl = `hello\n//# sourceMappingURL=foo.js.map`;';
+    const tplResult = rewrite(tplSource);
+    expect(tplResult.code).toContain(tplSource);
+
+    const blockCommentSource = 'export const a = 1;\n/*\n//# sourceMappingURL=foo.js.map*/';
+    const blockResult = rewrite(blockCommentSource);
+    expect(blockResult.code).toContain(blockCommentSource);
+  });
+
+  it('reuses compiled body and parsed inline map across excludedNames rebuilds without recalling resolveSpecifier', () => {
+    const map = { version: 3, sources: ['./main.ts'], mappings: 'AAAA' };
+    const encoded = Buffer.from(JSON.stringify(map), 'utf-8').toString('base64');
+    const source = `import { x } from './dep.js';\nconst history = 1;\nconst location = 2;\nexport const v = x + history + location;\n//# sourceMappingURL=data:application/json;base64,${encoded}`;
+    const resolveSpy = vi.fn(resolveSpecifier);
+
+    const compiled = compileModuleBody({
+      source,
+      url: 'https://app-a.host/main.js',
+      instanceKey,
+      globalsBaseSet,
+      resolveSpecifier: resolveSpy,
+    });
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+
+    const pass0 = assembleModuleRewrite(compiled);
+    expect(pass0.destructured.sort()).toEqual(['history', 'location']);
+    expect(pass0.injectedLines).toBe(2);
+
+    const pass1 = assembleModuleRewrite(compiled, new Set(['history']));
+    expect(pass1.destructured).toEqual(['location']);
+    expect(pass1.injectedLines).toBe(2);
+
+    const pass2 = assembleModuleRewrite(compiled, new Set(['history', 'location']));
+    expect(pass2.destructured).toEqual([]);
+    expect(pass2.needsRuntime).toBe(false);
+    expect(pass2.injectedLines).toBe(0);
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+
+    const remappedUrl = /sourceMappingURL=data:application\/json;base64,([A-Za-z0-9+/=]+)/.exec(pass2.code)![1];
+    const remapped = JSON.parse(Buffer.from(remappedUrl, 'base64').toString('utf-8')) as { mappings: string };
+    expect(remapped.mappings).toBe('AAAA');
   });
 });

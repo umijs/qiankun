@@ -12,7 +12,7 @@ import { QiankunError } from '../reporter/QiankunError';
 import { scanDeclaredDunderNames, scanReferencedGlobals } from './identifier-scan';
 import { parseImportBindings } from './import-bindings';
 import { parseModuleSyntax } from './lexer';
-import { remapSourceMappingUrl } from './source-map';
+import { findTrailingSourceMappingUrl, prepareInlineSourceMap, type PreparedInlineSourceMap } from './source-map';
 
 export const esmInternalPrefix = '__qk_';
 export const runtimeModuleSubpath = '__runtime__';
@@ -64,13 +64,35 @@ type DynamicImportEdit = {
 type Edit = TextEdit | DynamicImportEdit;
 type EditNode = { edit: Edit; children: EditNode[] };
 
+export type CompiledModuleBody = {
+  url: string;
+  instanceKey: string;
+  deps: string[];
+  typedDeps: string[];
+  candidateDestructured: string[];
+  candidateLiveBindings: string[];
+  usesImportMeta: boolean;
+  bodyBeforeMap: string;
+  trailingSuffix: string;
+  preparedInlineMap: PreparedInlineSourceMap | undefined;
+};
+
 const stripTrailingComma = (source: string): string =>
   source.replace(/,((?:(?:\s+)|(?:\/\*[\s\S]*?\*\/)|(?:\/\/[^\r\n]*(?:\r?\n|$)))*)$/, '$1');
 
-export function rewriteModule(opts: RewriteModuleOpts): ModuleRewriteResult {
-  const { source, url, instanceKey, globalsBaseSet, resolveSpecifier, excludedNames } = opts;
+/**
+ * Compile the excludedNames-independent portion of a module rewrite:
+ * lexer pass, specifier resolution, import bindings, identifier scan, body edits,
+ * and one-time inline source-map decoding.
+ */
+export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>): CompiledModuleBody {
+  const { source, url, instanceKey, globalsBaseSet, resolveSpecifier } = opts;
 
-  const [imports] = parseModuleSyntax(source, url);
+  const trailingMap = findTrailingSourceMappingUrl(source);
+  const codeEndOffset = trailingMap ? trailingMap.start : source.length;
+  const scanSource = trailingMap ? source.slice(0, codeEndOffset) : source;
+
+  const [imports] = parseModuleSyntax(scanSource, url);
 
   const edits: Edit[] = [];
   const deps = new Set<string>();
@@ -109,13 +131,13 @@ export function rewriteModule(opts: RewriteModuleOpts): ModuleRewriteResult {
         deps.add(resolved);
       }
 
-      const statement = source.slice(imp.ss, imp.se);
+      const statement = scanSource.slice(imp.ss, imp.se);
       if (statement.startsWith('import')) {
         parseImportBindings(statement).forEach((binding) => importBindings.add(binding));
       }
     } else if (
       imp.a > -1 &&
-      source
+      scanSource
         .slice(imp.a, imp.se - 1)
         .trim()
         .startsWith('{')
@@ -152,97 +174,149 @@ export function rewriteModule(opts: RewriteModuleOpts): ModuleRewriteResult {
   //   guaranteed redeclaration probe round each. Accepted deviation: a bare ASSIGNMENT (`__X__ = v`
   //   without a window./globalThis. prefix) writes the module-local binding only; real-world flag
   //   writers use explicit member writes.
-  const declaredDunderNames = scanDeclaredDunderNames(source);
-  const destructured: string[] = [];
-  const liveBindings: string[] = [];
-  for (const name of scanReferencedGlobals(source, globalsBaseSet)) {
-    if (importBindings.has(name) || excludedNames?.has(name)) continue;
+  let declaredDunderNames: Set<string> | undefined;
+  const candidateDestructured: string[] = [];
+  const candidateLiveBindings: string[] = [];
+  for (const name of scanReferencedGlobals(scanSource, globalsBaseSet)) {
+    if (importBindings.has(name)) continue;
     if (globalsBaseSet.has(name)) {
-      destructured.push(name);
-    } else if (!declaredDunderNames.has(name)) {
-      liveBindings.push(name);
-    }
-  }
-
-  const needsRuntime = destructured.length > 0 || liveBindings.length > 0 || usesImportMeta;
-  let header = '';
-  if (needsRuntime) {
-    // import bindings are initialized before the module body evaluates, so no TDZ by construction,
-    // and no eval is involved, keeping the CSP requirement down to `script-src blob:` (RFC §1)
-    header += `import { __qk_view, __qk_resolve, __qk_dynamic_import, __qk_track } from ${JSON.stringify(
-      buildSyntheticSpecifier(instanceKey, runtimeModuleSubpath),
-    )};\n`;
-    if (destructured.length > 0) {
-      header += `const { ${destructured.join(', ')} } = __qk_view;\n`;
-    }
-    if (liveBindings.length > 0) {
-      header += `let { ${liveBindings.join(', ')} } = __qk_view;\n`;
-      header += `__qk_track(() => ({ ${liveBindings.join(', ')} } = __qk_view));\n`;
-    }
-    if (usesImportMeta) {
-      header += `const __qk_import_meta = { url: ${JSON.stringify(url)}, resolve: (s) => __qk_resolve(s, ${JSON.stringify(
-        url,
-      )}), hot: ${hotStubExpression}, env: {} };\n`;
+      candidateDestructured.push(name);
+    } else {
+      declaredDunderNames ??= scanDeclaredDunderNames(scanSource);
+      if (!declaredDunderNames.has(name)) {
+        candidateLiveBindings.push(name);
+      }
     }
   }
 
   // Build a containment tree before rendering. Dynamic-import spans can contain other dynamic imports
   // or import.meta tokens; composing their children into the parent replacement keeps every nested
   // import on the runtime bridge instead of silently leaving the inner call native.
-  edits.sort((a, b) => a.start - b.start || b.end - a.end);
-  const editRoots: EditNode[] = [];
-  const editStack: EditNode[] = [];
-  edits.forEach((edit) => {
-    while (editStack.length > 0 && edit.start >= editStack[editStack.length - 1].edit.end) {
-      editStack.pop();
-    }
-
-    const node: EditNode = { edit, children: [] };
-    if (editStack.length > 0) {
-      const parent = editStack[editStack.length - 1];
-      if (edit.end > parent.edit.end) {
-        throw new QiankunError(`partially overlapping module rewrite spans in ${url}`, 'module-rewrite-invalid');
+  let bodyBeforeMap: string;
+  if (edits.length === 0) {
+    bodyBeforeMap = scanSource;
+  } else {
+    edits.sort((a, b) => a.start - b.start || b.end - a.end);
+    const editRoots: EditNode[] = [];
+    const editStack: EditNode[] = [];
+    edits.forEach((edit) => {
+      while (editStack.length > 0 && edit.start >= editStack[editStack.length - 1].edit.end) {
+        editStack.pop();
       }
-      parent.children.push(node);
-    } else {
-      editRoots.push(node);
-    }
-    editStack.push(node);
-  });
 
-  const renderRange = (start: number, end: number, nodes: EditNode[]): string => {
-    const parts: string[] = [];
-    let cursor = start;
-    nodes.forEach(({ edit, children }) => {
-      parts.push(source.slice(cursor, edit.start));
-      if (edit.kind === 'text') {
-        if (children.length > 0) {
-          throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
+      const node: EditNode = { edit, children: [] };
+      if (editStack.length > 0) {
+        const parent = editStack[editStack.length - 1];
+        if (edit.end > parent.edit.end) {
+          throw new QiankunError(`partially overlapping module rewrite spans in ${url}`, 'module-rewrite-invalid');
         }
-        parts.push(edit.replacement);
+        parent.children.push(node);
       } else {
-        const inner = stripTrailingComma(renderRange(edit.argumentStart, edit.argumentEnd, children));
-        parts.push(`__qk_dynamic_import(${inner}, __qk_import_meta.url)`);
+        editRoots.push(node);
       }
-      cursor = edit.end;
+      editStack.push(node);
     });
-    parts.push(source.slice(cursor, end));
-    return parts.join('');
-  };
 
-  const injectedLines = header ? (header.match(/\n/g)?.length ?? 0) : 0;
-  let code = header + renderRange(0, source.length, editRoots);
-  code = remapSourceMappingUrl(code, url, injectedLines);
-  code += `\n//# sourceURL=${url}\n`;
+    const renderRange = (start: number, end: number, nodes: EditNode[]): string => {
+      const parts: string[] = [];
+      let cursor = start;
+      nodes.forEach(({ edit, children }) => {
+        parts.push(scanSource.slice(cursor, edit.start));
+        if (edit.kind === 'text') {
+          if (children.length > 0) {
+            throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
+          }
+          parts.push(edit.replacement);
+        } else {
+          const inner = stripTrailingComma(renderRange(edit.argumentStart, edit.argumentEnd, children));
+          parts.push(`__qk_dynamic_import(${inner}, __qk_import_meta.url)`);
+        }
+        cursor = edit.end;
+      });
+      parts.push(scanSource.slice(cursor, end));
+      return parts.join('');
+    };
+
+    bodyBeforeMap = renderRange(0, scanSource.length, editRoots);
+  }
+
+  const trailingSuffix = trailingMap ? source.slice(trailingMap.end) : '';
+  const preparedInlineMap = trailingMap?.url.startsWith('data:')
+    ? prepareInlineSourceMap(trailingMap.url, url)
+    : undefined;
+
+  return {
+    url,
+    instanceKey,
+    deps: Array.from(deps),
+    typedDeps: Array.from(typedDeps),
+    candidateDestructured,
+    candidateLiveBindings,
+    usesImportMeta,
+    bodyBeforeMap,
+    trailingSuffix,
+    preparedInlineMap,
+  };
+}
+
+/**
+ * Assemble the final rewritten module source from a compiled body and the current exclusion set.
+ */
+export function assembleModuleRewrite(
+  compiled: CompiledModuleBody,
+  excludedNames?: ReadonlySet<string>,
+): ModuleRewriteResult {
+  const hasExclusions = excludedNames !== undefined && excludedNames.size > 0;
+  const destructured = hasExclusions
+    ? compiled.candidateDestructured.filter((name) => !excludedNames.has(name))
+    : compiled.candidateDestructured;
+  const liveBindings = hasExclusions
+    ? compiled.candidateLiveBindings.filter((name) => !excludedNames.has(name))
+    : compiled.candidateLiveBindings;
+
+  const needsRuntime = destructured.length > 0 || liveBindings.length > 0 || compiled.usesImportMeta;
+  let header = '';
+  let injectedLines = 0;
+  if (needsRuntime) {
+    // import bindings are initialized before the module body evaluates, so no TDZ by construction,
+    // and no eval is involved, keeping the CSP requirement down to `script-src blob:` (RFC §1)
+    header += `import { __qk_view, __qk_resolve, __qk_dynamic_import, __qk_track } from ${JSON.stringify(
+      buildSyntheticSpecifier(compiled.instanceKey, runtimeModuleSubpath),
+    )};\n`;
+    injectedLines += 1;
+    if (destructured.length > 0) {
+      header += `const { ${destructured.join(', ')} } = __qk_view;\n`;
+      injectedLines += 1;
+    }
+    if (liveBindings.length > 0) {
+      header += `let { ${liveBindings.join(', ')} } = __qk_view;\n`;
+      header += `__qk_track(() => ({ ${liveBindings.join(', ')} } = __qk_view));\n`;
+      injectedLines += 2;
+    }
+    if (compiled.usesImportMeta) {
+      header += `const __qk_import_meta = { url: ${JSON.stringify(compiled.url)}, resolve: (s) => __qk_resolve(s, ${JSON.stringify(
+        compiled.url,
+      )}), hot: ${hotStubExpression}, env: {} };\n`;
+      injectedLines += 1;
+    }
+  }
+
+  const mapComment = compiled.preparedInlineMap ? compiled.preparedInlineMap.render(injectedLines) : '';
+  const code = `${header}${compiled.bodyBeforeMap}${mapComment}${compiled.trailingSuffix}\n//# sourceURL=${compiled.url}\n`;
 
   return {
     code,
-    deps: Array.from(deps),
-    typedDeps: Array.from(typedDeps),
+    deps: [...compiled.deps],
+    typedDeps: [...compiled.typedDeps],
     // every injected binding name (snapshot const + live let), the redeclaration probe retry
     // must be able to exclude either kind
     destructured: [...destructured, ...liveBindings],
     injectedLines,
     needsRuntime,
   };
+}
+
+export function rewriteModule(opts: RewriteModuleOpts): ModuleRewriteResult {
+  const compiled = compileModuleBody(opts);
+  return assembleModuleRewrite(compiled, opts.excludedNames);
 }

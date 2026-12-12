@@ -45,6 +45,16 @@ const excludedDunderNames = new Set([
 
 /** dunder identifiers (`__X__`) that qualify for the live global binding injection */
 export function isLiveBindableDunderName(token: string): boolean {
+  const len = token.length;
+  if (
+    len <= 4 ||
+    token.charCodeAt(0) !== 95 ||
+    token.charCodeAt(1) !== 95 ||
+    token.charCodeAt(len - 2) !== 95 ||
+    token.charCodeAt(len - 1) !== 95
+  ) {
+    return false;
+  }
   return dunderNamePattern.test(token) && !token.startsWith('__qk_') && !excludedDunderNames.has(token);
 }
 
@@ -60,6 +70,7 @@ const dunderDeclarationPattern = /\b(?:var|let|const|class|function)\s*\*?\s+(__
  */
 export function scanDeclaredDunderNames(source: string): Set<string> {
   const declared = new Set<string>();
+  dunderDeclarationPattern.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = dunderDeclarationPattern.exec(source))) {
     declared.add(match[1]);
