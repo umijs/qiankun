@@ -1,5 +1,13 @@
 # @qiankunjs/sandbox
 
+## 1.0.1
+
+### Patch Changes
+
+- perf(sandbox): optimize membrane, rebindTarget2Fn, and documentView hot paths (#3244)
+- Updated dependencies
+  - @qiankunjs/shared@1.0.1
+
 ## 1.0.0
 
 ### Major Changes
