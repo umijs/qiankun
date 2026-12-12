@@ -54,10 +54,9 @@ const globalVariableWhiteList: string[] = [
   ...variableWhiteListInDev,
 ];
 
-const useNativeWindowForBindingsProps = new Map<PropertyKey, boolean>([
-  ['fetch', true],
-  ['mockDomAPIInBlackList', process.env.NODE_ENV === 'test'],
-]);
+const useNativeWindowForBindingsProps = new Set<PropertyKey>(
+  process.env.NODE_ENV === 'test' ? ['fetch', 'mockDomAPIInBlackList'] : ['fetch'],
+);
 
 /*
  * qiankun internal globals (like the ESM instance accessor) live on the real globalThis and
@@ -125,7 +124,9 @@ export class Membrane {
    * the set/defineProperty/deleteProperty traps were exception-free before listeners existed.
    */
   private notifyModification(p: PropertyKey): void {
-    this.modificationListeners.forEach((listener) => {
+    if (this.modificationListeners.size === 0) return;
+
+    for (const listener of this.modificationListeners) {
       try {
         listener(p);
       } catch (e) {
@@ -133,7 +134,7 @@ export class Membrane {
           console.error('[qiankun] membrane modification listener threw', e);
         }
       }
-    });
+    }
   }
 
   constructor(
@@ -232,13 +233,18 @@ export class Membrane {
             : incubatorContext;
         const value = actualTarget[p as never];
 
-        // frozen value should return directly, see https://github.com/umijs/qiankun/issues/2015
-        if (isPropertyFrozen(actualTarget, p)) {
+        // Non-function values and non-native properties never need rebinding, so return them before
+        // paying for descriptor inspection in isPropertyFrozen.
+        if (typeof value !== 'function') {
           return value;
         }
 
-        // non-native property return directly to avoid rebind
         if (!isNativeGlobalProp(p as string) && !useNativeWindowForBindingsProps.has(p)) {
+          return value;
+        }
+
+        // frozen value should return directly, see https://github.com/umijs/qiankun/issues/2015
+        if (isPropertyFrozen(actualTarget, p)) {
           return value;
         }
 
@@ -248,7 +254,7 @@ export class Membrane {
            const proxyFetch = fetch.bind(proxy);
            proxyFetch('https://qiankun.com');
       */
-        const boundTarget = useNativeWindowForBindingsProps.get(p) ? nativeGlobal : incubatorContext;
+        const boundTarget = useNativeWindowForBindingsProps.has(p) ? nativeGlobal : incubatorContext;
         return rebindTarget2Fn(boundTarget, value, receiver);
       },
 
