@@ -21,6 +21,7 @@ import {
   releaseReplayedStylesheet,
   type ReplayedStylesheets,
   setReplayedStylesheet,
+  settleDynamicStyleSheetElement,
   styleElementRefNodeNo,
   styleElementTargetSymbol,
 } from './common';
@@ -414,20 +415,36 @@ function patchDocumentHeadAndBodyMethods(
     patchedHeads.add(headElement);
   };
   const containerHeadElement = getContainerHeadElement(container);
-  let observer: MutationObserver | undefined;
-  if (!containerHeadElement) {
-    // Keep eager patching for head references obtained without the sandbox document getter.
-    observer = new MutationObserver(() => {
-      const headElement = getContainerHeadElement(container);
-      if (headElement) {
-        if (containerOwners.get(container) === compartment) ensureHeadPatched(headElement);
-        observer?.disconnect();
-      }
-    });
-    observer.observe(container, { subtree: true, childList: true });
-  } else {
+  if (containerHeadElement) {
     ensureHeadPatched(containerHeadElement);
   }
+  const processRemovedNode = (node: Node) => {
+    const currentConfig = sandboxConfigs.get(compartment);
+    if (!currentConfig || !(node instanceof HTMLElement)) return;
+    if (node.tagName !== 'STYLE' && node.tagName !== 'LINK') return;
+    if (getSandboxConfig(node) !== currentConfig) return;
+    // Element re-inserted inside the same container (e.g. reordered via insertBefore) stays tracked.
+    if (container.contains(node)) return;
+    settleDynamicStyleSheetElement(currentConfig.dynamicStyleSheetElements, node, replayedStylesheets);
+  };
+  const handleMutations = (records: MutationRecord[]) => {
+    if (released) return;
+    if (patchedHeads.size === 0) {
+      const headElement = getContainerHeadElement(container);
+      if (headElement && containerOwners.get(container) === compartment) {
+        ensureHeadPatched(headElement);
+      }
+    }
+    for (const record of records) {
+      for (let i = 0; i < record.removedNodes.length; i += 1) {
+        processRemovedNode(record.removedNodes[i]);
+      }
+    }
+  };
+  // Track modern removals (remove/replaceWith/replaceChild/innerHTML wipe) while mounted, and
+  // keep eager patching for head references obtained without the sandbox document getter.
+  const observer = new MutationObserver(handleMutations);
+  observer.observe(container, { subtree: true, childList: true });
 
   const containerBodyElement = container;
   tagMountPoint(containerBodyElement);
@@ -451,8 +468,14 @@ function patchDocumentHeadAndBodyMethods(
   Object.assign(containerBodyElement, patchedBodyMethods);
 
   const unpatch = () => {
+    // Synchronously settle any removals performed right before unmount (e.g. style.remove(); unmount()),
+    // then disconnect so subsequent host container wipes (clearContainer) never erase surviving styles.
+    const pendingRecords = observer.takeRecords();
+    if (pendingRecords.length > 0) {
+      handleMutations(pendingRecords);
+    }
     released = true;
-    observer?.disconnect();
+    observer.disconnect();
     patchedHeads.forEach((headElement) => {
       if (headElement.appendChild === patchedHeadMethods.appendChild) {
         Reflect.deleteProperty(headElement, 'appendChild');
@@ -698,8 +721,23 @@ function patchStyleText(): Unpatch {
   };
 }
 
+function createRebuildStylesheets(
+  appName: string,
+  dynamicStyleSheetElements: SandboxConfig['dynamicStyleSheetElements'],
+  signal?: AbortSignal,
+) {
+  return (container?: HTMLElement) => {
+    if (!container) {
+      return Promise.reject(
+        new QiankunError(`${appName} requires a container while rebuilding DOM side effects`, 'container-required'),
+      );
+    }
+    return attachRecordedStylesheets(appName, dynamicStyleSheetElements, container, signal);
+  };
+}
+
 export function patchStandardSandbox(context: IsolationPluginContext): Free {
-  const { appName, compartment, getContainer, config } = context;
+  const { appName, compartment, getContainer, signal, config } = context;
   const { nodeTransformer, fetch, styleIsolation, getAssetBaseURI = () => nativeDocument.baseURI } = config;
   let sandboxConfig = sandboxConfigs.get(compartment);
   if (!sandboxConfig) {
@@ -717,44 +755,53 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
         : undefined,
       dynamicStyleSheetElements: [],
       dynamicExternalSyncScriptDeferredList: [],
+      detachedFallbackNodes: new Set(),
     };
     sandboxConfigs.set(compartment, sandboxConfig);
   }
   // all dynamic style sheets are stored in proxy container
   const { dynamicStyleSheetElements } = sandboxConfig;
 
-  const unpatchDocument = patchDocument(compartment, appName, getContainer, sandboxConfig);
-  const unpatchDOMPrototype = patchDOMPrototypeFns();
-  const unpatchInsertAdjacentElement = patchInsertAdjacentElement();
-  const unpatchCSSOM = styleIsolation ? patchCSSOM() : undefined;
-  const unpatchStyleText = styleIsolation ? patchStyleText() : undefined;
+  let unpatchDocument: Unpatch | undefined = patchDocument(compartment, appName, getContainer, sandboxConfig);
+  let unpatchDOMPrototype: Unpatch | undefined = patchDOMPrototypeFns();
+  let unpatchInsertAdjacentElement: Unpatch | undefined = patchInsertAdjacentElement();
+  let unpatchCSSOM: Unpatch | undefined = styleIsolation ? patchCSSOM() : undefined;
+  let unpatchStyleText: Unpatch | undefined = styleIsolation ? patchStyleText() : undefined;
 
   let released = false;
   return function free() {
     if (!released) {
       released = true;
-      // release the overwritten document
-      unpatchDocument();
+      // Release closures holding the mounted container immediately so retained free/rebuild functions never pin it.
+      unpatchDocument?.();
+      unpatchDocument = undefined;
 
       unpatchCSSOM?.();
+      unpatchCSSOM = undefined;
       unpatchStyleText?.();
-      unpatchInsertAdjacentElement();
-      unpatchDOMPrototype();
+      unpatchStyleText = undefined;
+      unpatchInsertAdjacentElement?.();
+      unpatchInsertAdjacentElement = undefined;
+      unpatchDOMPrototype?.();
+      unpatchDOMPrototype = undefined;
+      cleanupDetachedFallbackNodes(sandboxConfig);
     }
 
     recordStyledComponentsCSSRules(dynamicStyleSheetElements);
 
     // As now the sub app content all wrapped with a special id container,
     // the dynamic style sheet could be removed automatically while unmounting
-    return (container?: HTMLElement) => {
-      if (!container) {
-        return Promise.reject(
-          new QiankunError(`${appName} requires a container while rebuilding DOM side effects`, 'container-required'),
-        );
-      }
-      return attachRecordedStylesheets(appName, dynamicStyleSheetElements, container);
-    };
+    return createRebuildStylesheets(appName, dynamicStyleSheetElements, signal);
   };
+}
+
+function cleanupDetachedFallbackNodes(config: SandboxConfig): void {
+  config.detachedFallbackNodes.forEach((node) => {
+    if (node.parentNode === nativeDocument.head || node.parentNode === nativeDocument.body) {
+      nativeRemoveChild.call(node.parentNode, node);
+    }
+  });
+  config.detachedFallbackNodes.clear();
 }
 
 const disposedNodeTransformer: SandboxConfig['nodeTransformer'] = () => {
@@ -769,6 +816,7 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
   const config = sandboxConfigs.get(compartment);
   if (!config) return;
   sandboxConfigs.delete(compartment);
+  cleanupDetachedFallbackNodes(config);
   if (config.documentView) {
     evictReboundFnCache(nativeDocument, config.documentView.proxy);
     config.documentView.revoke();
@@ -790,6 +838,7 @@ async function attachRecordedStylesheets(
   appName: string,
   dynamicStyleSheetElements: SandboxConfig['dynamicStyleSheetElements'],
   container: HTMLElement,
+  signal?: AbortSignal,
 ): Promise<void> {
   // the node still representing a recorded stylesheet in the container, if any
   const getRetainedNode = (element: HTMLStyleElement | HTMLLinkElement): Element | null => {
@@ -806,6 +855,12 @@ async function attachRecordedStylesheets(
   const lastReplayedElements = new Map<Node, Node>();
   await Promise.all(
     rebuildCSSRules(dynamicStyleSheetElements, async (stylesheetElement) => {
+      if (signal?.aborted) {
+        throw (
+          signal.reason ??
+          new QiankunError(`Sandbox container for ${appName} has been disposed`, 'compartment-disposed')
+        );
+      }
       const retainedNode = getRetainedNode(stylesheetElement);
       // a retained stylesheet stays where it is, but the ones replayed after it must follow it
       if (retainedNode?.parentNode) lastReplayedElements.set(retainedNode.parentNode, retainedNode);
@@ -836,8 +891,30 @@ async function attachRecordedStylesheets(
           const ownerConfig = getSandboxConfig(stylesheetElement);
           if (ownerConfig) setSandboxConfig(styleElement, ownerConfig);
           setReplayedStylesheet(replayedStylesheets, stylesheetElement, styleElement);
-          styleElement.onload = () => deferred.resolve(true);
-          styleElement.onerror = () => deferred.resolve(false);
+          const linkElement = styleElement;
+          let settled = false;
+          const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            linkElement.onload = null;
+            linkElement.onerror = null;
+            linkElement.remove();
+            deferred.reject(
+              signal?.reason ??
+                new QiankunError(`Sandbox container for ${appName} has been disposed`, 'compartment-disposed'),
+            );
+          };
+          const settle = (loaded: boolean) => {
+            if (settled) return;
+            settled = true;
+            linkElement.onload = null;
+            linkElement.onerror = null;
+            signal?.removeEventListener('abort', onAbort);
+            deferred.resolve(loaded);
+          };
+          linkElement.onload = () => settle(true);
+          linkElement.onerror = () => settle(false);
+          signal?.addEventListener('abort', onAbort, { once: true });
         } else {
           deferred.resolve(true);
         }
@@ -874,8 +951,12 @@ async function attachRecordedStylesheets(
  * the (cached, never re-executed) modules believe they are still attached. Idempotent for the regular
  * remount path: already-attached elements are skipped.
  */
-export function reattachDynamicStylesheets(compartment: PluginCompartment, container: HTMLElement): Promise<void> {
+export function reattachDynamicStylesheets(
+  compartment: PluginCompartment,
+  container: HTMLElement,
+  signal?: AbortSignal,
+): Promise<void> {
   const sandboxConfig = sandboxConfigs.get(compartment);
   if (!sandboxConfig) return Promise.resolve();
-  return attachRecordedStylesheets(sandboxConfig.appName, sandboxConfig.dynamicStyleSheetElements, container);
+  return attachRecordedStylesheets(sandboxConfig.appName, sandboxConfig.dynamicStyleSheetElements, container, signal);
 }

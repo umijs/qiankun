@@ -174,7 +174,7 @@ export function releaseReplayedStylesheet(replayedStylesheets: ReplayedStyleshee
  * Drop the ledger entry of a stylesheet, which is the recorded element a replayed clone stands in
  * for. A clone that is inserted again stands for itself from then on.
  */
-function settleDynamicStyleSheetElement(
+export function settleDynamicStyleSheetElement(
   dynamicStyleSheetElements: SandboxConfig['dynamicStyleSheetElements'],
   stylesheetElement: HTMLElement,
   replayedStylesheets: ReplayedStylesheets,
@@ -339,6 +339,9 @@ export function getOverwrittenAppendChildOrInsertBefore(
           const targetContainerDOM =
             stylesheetTargetDetached && anchorNode?.parentNode !== this ? document[target] : this;
           const result = appendChild.call(targetContainerDOM, transpiledStyleSheetElement, referenceNode);
+          if (targetContainerDOM !== this) {
+            sandboxConfig.detachedFallbackNodes.add(transpiledStyleSheetElement);
+          }
 
           // record the position among the static nodes thus we can keep order while remounting
           if (referenceNode && transpiledStyleSheetElement.parentNode === this) {
@@ -419,6 +422,9 @@ export function getOverwrittenAppendChildOrInsertBefore(
            */
           const targetContainerDOM = scriptTargetDetached && refChild?.parentNode !== this ? document[target] : this;
           const result = appendChild.call(targetContainerDOM, transpiledScriptElement, refChild) as T;
+          if (targetContainerDOM !== this) {
+            sandboxConfig.detachedFallbackNodes.add(transpiledScriptElement);
+          }
 
           // the script have no src attribute after transpile, indicating that the script needs to wait for the src to be filled
           if (externalSyncMode && !transpiledScriptElement.hasAttribute('src')) {
