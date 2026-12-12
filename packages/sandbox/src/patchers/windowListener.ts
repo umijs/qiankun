@@ -2,108 +2,61 @@
  * @author Kuitos
  * @since 2019-04-11
  */
-import { type Free } from './types';
+import { nativeGlobal } from '../consts';
+import { createEventListenerLedger, type EventListenerLedger } from './eventListenerLedger';
+import { type Free, type IsolationPluginContext } from './types';
 
-const rawAddEventListener = window.addEventListener.bind(window);
-const rawRemoveEventListener = window.removeEventListener.bind(window);
+type PluginCompartment = IsolationPluginContext['compartment'];
 
-type ListenerMapObject = {
-  listener: EventListenerOrEventListenerObject;
-  options: AddEventListenerOptions;
-  rawListener: EventListenerOrEventListenerObject;
-};
+const rawAddEventListener = nativeGlobal.addEventListener.bind(nativeGlobal);
+const rawRemoveEventListener = nativeGlobal.removeEventListener.bind(nativeGlobal);
 
-const DEFAULT_OPTIONS: AddEventListenerOptions = { capture: false, once: false, passive: false };
+const windowListenerLedgers = new WeakMap<PluginCompartment, EventListenerLedger>();
+const noopRebuild = () => Promise.resolve();
+const desc = (value: unknown): PropertyDescriptor => ({ value, writable: true, enumerable: true, configurable: true });
 
-const normalizeOptions = (rawOptions?: boolean | AddEventListenerOptions | null): AddEventListenerOptions => {
-  if (typeof rawOptions === 'object') {
-    return rawOptions ?? DEFAULT_OPTIONS;
-  }
-  return { capture: !!rawOptions, once: false, passive: false };
-};
+function ensureWindowListenerLedger(compartment: PluginCompartment): EventListenerLedger {
+  let ledger = windowListenerLedgers.get(compartment);
+  if (ledger) return ledger;
 
-const findListenerIndex = (
-  listeners: ListenerMapObject[],
-  rawListener: EventListenerOrEventListenerObject,
-  options: AddEventListenerOptions,
-): number =>
-  listeners.findIndex((item) => item.rawListener === rawListener && item.options.capture === options.capture);
+  ledger = createEventListenerLedger({
+    addEventListener: rawAddEventListener,
+    removeEventListener: rawRemoveEventListener,
+  });
+  windowListenerLedgers.set(compartment, ledger);
 
-const removeCacheListener = (
-  listenerMap: Map<string, ListenerMapObject[]>,
-  type: string,
-  rawListener: EventListenerOrEventListenerObject,
-  rawOptions?: boolean | AddEventListenerOptions,
-): ListenerMapObject => {
-  const options = normalizeOptions(rawOptions);
-  const cachedTypeListeners = listenerMap.get(type) || [];
+  // Install stable forwarders through Compartment's unshadowable global path so both ESM
+  // top-level destructuring and classic scripts bind to the forwarders, and Membrane reads
+  // stay on the directGlobalKeys fast path.
+  compartment.defineUnshadowableGlobals({
+    addEventListener: desc(ledger.addEventListener),
+    removeEventListener: desc(ledger.removeEventListener),
+  });
 
-  const findIndex = findListenerIndex(cachedTypeListeners, rawListener, options);
-  if (findIndex > -1) {
-    return cachedTypeListeners.splice(findIndex, 1)[0];
-  }
+  return ledger;
+}
 
-  return { listener: rawListener, rawListener, options };
-};
-
-const addCacheListener = (
-  listenerMap: Map<string, ListenerMapObject[]>,
-  type: string,
-  rawListener: EventListenerOrEventListenerObject,
-  rawOptions?: boolean | AddEventListenerOptions,
-): ListenerMapObject | undefined => {
-  const options = normalizeOptions(rawOptions);
-  const cachedTypeListeners = listenerMap.get(type) || [];
-
-  const findIndex = findListenerIndex(cachedTypeListeners, rawListener, options);
-  // avoid duplicated listener in the listener list
-  if (findIndex > -1) return;
-
-  let listener: EventListenerOrEventListenerObject = rawListener;
-  if (options.once) {
-    listener = (event: Event) => {
-      (rawListener as EventListener)(event);
-      removeCacheListener(listenerMap, type, rawListener, options);
+export function bootstrapWindowListener(compartment: PluginCompartment): Free {
+  const ledger = ensureWindowListenerLedger(compartment);
+  return () => {
+    ledger.detachBootstrap();
+    return async () => {
+      ledger.reattachBootstrap();
     };
-  }
-
-  const cacheListener = { listener, options, rawListener };
-  listenerMap.set(type, [...cachedTypeListeners, cacheListener]);
-  return cacheListener;
-};
-
-export default function patch(global: WindowProxy): Free {
-  const listenerMap = new Map<string, ListenerMapObject[]>();
-
-  global.addEventListener = (
-    type: string,
-    rawListener: EventListenerOrEventListenerObject,
-    rawOptions?: boolean | AddEventListenerOptions,
-  ) => {
-    const addListener = addCacheListener(listenerMap, type, rawListener, rawOptions);
-
-    if (!addListener) return;
-    return rawAddEventListener(type, addListener.listener, addListener.options);
   };
+}
 
-  global.removeEventListener = (
-    type: string,
-    rawListener: EventListenerOrEventListenerObject,
-    rawOptions?: boolean | AddEventListenerOptions,
-  ) => {
-    const { listener, options } = removeCacheListener(listenerMap, type, rawListener, rawOptions);
-    return rawRemoveEventListener(type, listener, options);
+export function mountWindowListener(compartment: PluginCompartment): Free {
+  const freeMount = ensureWindowListenerLedger(compartment).enterMount();
+  return () => {
+    freeMount();
+    return noopRebuild;
   };
+}
 
-  return function free() {
-    listenerMap.forEach((listeners, type) => {
-      listeners.forEach(({ rawListener, options }) => {
-        global.removeEventListener(type, rawListener, options);
-      });
-    });
-    listenerMap.clear();
-    global.addEventListener = rawAddEventListener;
-    global.removeEventListener = rawRemoveEventListener;
-    return () => Promise.resolve();
-  };
+export function disposeWindowListener(compartment: PluginCompartment): void {
+  const ledger = windowListenerLedgers.get(compartment);
+  if (!ledger) return;
+  windowListenerLedgers.delete(compartment);
+  ledger.dispose();
 }

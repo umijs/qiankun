@@ -264,4 +264,50 @@ describe.sequential('documentView createElement and querySelector caching', () =
       { self: document, argc: 4, args: ['.three', 'arg2', 'arg3', 'arg4'] },
     ]);
   });
+
+  it('keeps stable addEventListener/removeEventListener identity and isolates app overrides from native document', async () => {
+    const { controller, sandboxDocument } = createDocumentSandbox();
+    const nativeDocAdd = document.addEventListener;
+    const nativeDocRemove = document.removeEventListener;
+
+    const add1 = sandboxDocument.addEventListener;
+    const add2 = sandboxDocument.addEventListener;
+    const remove1 = sandboxDocument.removeEventListener;
+    const remove2 = sandboxDocument.removeEventListener;
+    expect(add1).toBe(add2);
+    expect(remove1).toBe(remove2);
+
+    await controller.mount();
+    expect(sandboxDocument.addEventListener).toBe(add1);
+    expect(sandboxDocument.removeEventListener).toBe(remove1);
+
+    const trace: string[] = [];
+    sandboxDocument.addEventListener = function customAdd(
+      this: Document,
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      trace.push(`add:${type}`);
+      return add1.call(this, type, listener, options);
+    } as typeof document.addEventListener;
+
+    // Override stays isolated to this sandbox document view and never mutates native document.
+    expect(document.addEventListener).toBe(nativeDocAdd);
+    expect(document.removeEventListener).toBe(nativeDocRemove);
+
+    const handler = vi.fn();
+    sandboxDocument.addEventListener('doc-view-override', handler);
+    expect(trace).toEqual(['add:doc-view-override']);
+    document.dispatchEvent(new Event('doc-view-override'));
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    // Restoring original reference clears the override cleanly.
+    sandboxDocument.addEventListener = add1;
+    expect(sandboxDocument.addEventListener).toBe(add1);
+
+    await controller.unmount();
+    document.dispatchEvent(new Event('doc-view-override'));
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
 });

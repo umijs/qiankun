@@ -7,6 +7,7 @@ import {
   loadAppWithPrecompiledHook,
   readHookMetrics,
   readMainRealmGlobal,
+  remountApp,
   unmountApp,
 } from './helpers';
 
@@ -757,6 +758,188 @@ test.describe('esm sub app under sandbox', () => {
       executedModules: 20,
       totalSum: 190,
       mainLeak: undefined,
+    });
+  });
+
+  test('reclaims bare ESM initial & lazy module intervals, window listeners, and document listeners across mount -> unmount -> remount -> unmount without harming host listeners', async ({
+    page,
+  }) => {
+    const startTime = Date.now();
+    await page.clock.install({ time: startTime });
+    // Freeze the virtual clock before loading so timers only advance on explicit `clock.runFor(...)`,
+    // eliminating wall-clock races on slow CI runners.
+    await page.clock.pauseAt(startTime);
+
+    // Register host listeners on the exact same event names to verify sub-app teardown never harms host listeners.
+    await page.evaluate(() => {
+      const hostCounts: Record<string, number> = {
+        winBoot: 0,
+        winMount: 0,
+        winLazy: 0,
+        docBoot: 0,
+        docMount: 0,
+        docLazy: 0,
+      };
+      (window as unknown as Record<string, unknown>).__HOST_SIDE_EFFECT_COUNTS__ = hostCounts;
+      window.addEventListener('e2e-win-boot', () => {
+        hostCounts.winBoot += 1;
+      });
+      window.addEventListener('e2e-win-mount', () => {
+        hostCounts.winMount += 1;
+      });
+      window.addEventListener('e2e-win-lazy', () => {
+        hostCounts.winLazy += 1;
+      });
+      document.addEventListener('e2e-doc-boot', () => {
+        hostCounts.docBoot += 1;
+      });
+      document.addEventListener('e2e-doc-mount', () => {
+        hostCounts.docMount += 1;
+      });
+      document.addEventListener('e2e-doc-lazy', () => {
+        hostCounts.docLazy += 1;
+      });
+    });
+
+    const readCounts = () =>
+      page.evaluate(() => {
+        const readAttr = (metric: string) => Number(document.documentElement.getAttribute(`data-se-${metric}`) || '0');
+        return {
+          winBoot: readAttr('win-boot'),
+          winBootSameA: readAttr('win-boot-same-a'),
+          winBootSameB: readAttr('win-boot-same-b'),
+          docBoot: readAttr('doc-boot'),
+          intervalBoot: readAttr('interval-boot'),
+          winMountA: readAttr('win-mount-a'),
+          winMountB: readAttr('win-mount-b'),
+          docMountA: readAttr('doc-mount-a'),
+          docMountB: readAttr('doc-mount-b'),
+          intervalMount: readAttr('interval-mount'),
+          winLazyA: readAttr('win-lazy-a'),
+          winLazyB: readAttr('win-lazy-b'),
+          docLazyA: readAttr('doc-lazy-a'),
+          docLazyB: readAttr('doc-lazy-b'),
+          intervalLazy: readAttr('interval-lazy'),
+          host: {
+            ...((window as unknown as Record<string, unknown>).__HOST_SIDE_EFFECT_COUNTS__ as Record<string, number>),
+          },
+        };
+      });
+
+    const dispatchAll = () =>
+      page.evaluate(() => {
+        window.dispatchEvent(new Event('e2e-win-boot'));
+        window.dispatchEvent(new Event('e2e-win-boot-same'));
+        window.dispatchEvent(new Event('e2e-win-mount'));
+        window.dispatchEvent(new Event('e2e-win-lazy'));
+        document.dispatchEvent(new Event('e2e-doc-boot'));
+        document.dispatchEvent(new Event('e2e-doc-mount'));
+        document.dispatchEvent(new Event('e2e-doc-lazy'));
+      });
+
+    // Mount #1
+    expect(await loadApp(page, 'sub-esm-side-effects')).toBe('MOUNTED');
+    await expect(page.getByTestId('esm-side-effects-mounted')).toHaveText('mount:1');
+
+    await dispatchAll();
+    await page.clock.runFor(100);
+    const afterMount1 = await readCounts();
+    expect(afterMount1.winBoot).toBe(1);
+    expect(afterMount1.winBootSameA).toBe(1);
+    expect(afterMount1.winBootSameB).toBe(1);
+    expect(afterMount1.docBoot).toBe(1);
+    expect(afterMount1.winMountA).toBe(1);
+    expect(afterMount1.winMountB).toBe(1);
+    expect(afterMount1.docMountA).toBe(1);
+    expect(afterMount1.docMountB).toBe(1);
+    expect(afterMount1.winLazyA).toBe(1);
+    expect(afterMount1.winLazyB).toBe(1);
+    expect(afterMount1.docLazyA).toBe(1);
+    expect(afterMount1.docLazyB).toBe(1);
+    expect(afterMount1.intervalBoot).toBe(2);
+    expect(afterMount1.intervalMount).toBe(2);
+    expect(afterMount1.intervalLazy).toBe(2);
+    expect(afterMount1.host).toEqual({
+      winBoot: 1,
+      winMount: 1,
+      winLazy: 1,
+      docBoot: 1,
+      docMount: 1,
+      docLazy: 1,
+    });
+
+    // Unmount #1: ALL sub-app listeners and intervals must stop; host listeners must keep firing.
+    expect(await unmountApp(page, 'sub-esm-side-effects')).toBe('NOT_MOUNTED');
+    const snapshotUnmount1 = await readCounts();
+
+    await dispatchAll();
+    await page.clock.runFor(250);
+    const afterUnmount1 = await readCounts();
+    expect(afterUnmount1).toEqual({
+      ...snapshotUnmount1,
+      host: {
+        winBoot: 2,
+        winMount: 2,
+        winLazy: 2,
+        docBoot: 2,
+        docMount: 2,
+        docLazy: 2,
+      },
+    });
+
+    // Warm remount #2: top-level bootstrap listeners & interval must auto-restore (1x),
+    // mount #1 listeners & intervals must stay gone (not doubled!), and cached lazy module
+    // must register mount #2 listeners & intervals through its still-valid frozen bindings.
+    expect(await remountApp(page, 'sub-esm-side-effects')).toBe('MOUNTED');
+    await expect(page.getByTestId('esm-side-effects-mounted')).toHaveText('mount:2');
+
+    const beforeDispatchMount2 = await readCounts();
+    await dispatchAll();
+    await page.clock.runFor(100);
+    const afterMount2 = await readCounts();
+
+    expect(afterMount2.winBoot - beforeDispatchMount2.winBoot).toBe(1);
+    expect(afterMount2.winBootSameA - beforeDispatchMount2.winBootSameA).toBe(1);
+    expect(afterMount2.winBootSameB - beforeDispatchMount2.winBootSameB).toBe(1);
+    expect(afterMount2.docBoot - beforeDispatchMount2.docBoot).toBe(1);
+    expect(afterMount2.winMountA - beforeDispatchMount2.winMountA).toBe(1);
+    expect(afterMount2.winMountB - beforeDispatchMount2.winMountB).toBe(1);
+    expect(afterMount2.docMountA - beforeDispatchMount2.docMountA).toBe(1);
+    expect(afterMount2.docMountB - beforeDispatchMount2.docMountB).toBe(1);
+    expect(afterMount2.winLazyA - beforeDispatchMount2.winLazyA).toBe(1);
+    expect(afterMount2.winLazyB - beforeDispatchMount2.winLazyB).toBe(1);
+    expect(afterMount2.docLazyA - beforeDispatchMount2.docLazyA).toBe(1);
+    expect(afterMount2.docLazyB - beforeDispatchMount2.docLazyB).toBe(1);
+    // 100ms / 50ms === 2 ticks each (proves mount #1 intervals were truly cleared, not doubled to 4!)
+    expect(afterMount2.intervalBoot - beforeDispatchMount2.intervalBoot).toBe(2);
+    expect(afterMount2.intervalMount - beforeDispatchMount2.intervalMount).toBe(2);
+    expect(afterMount2.intervalLazy - beforeDispatchMount2.intervalLazy).toBe(2);
+    expect(afterMount2.host).toEqual({
+      winBoot: 3,
+      winMount: 3,
+      winLazy: 3,
+      docBoot: 3,
+      docMount: 3,
+      docLazy: 3,
+    });
+
+    // Unmount #2: zero leaks again, host listeners still intact.
+    expect(await unmountApp(page, 'sub-esm-side-effects')).toBe('NOT_MOUNTED');
+    const snapshotUnmount2 = await readCounts();
+
+    await dispatchAll();
+    await page.clock.runFor(250);
+    const afterUnmount2 = await readCounts();
+    expect(afterUnmount2).toEqual({
+      ...snapshotUnmount2,
+      host: {
+        winBoot: 4,
+        winMount: 4,
+        winLazy: 4,
+        docBoot: 4,
+        docMount: 4,
+        docLazy: 4,
+      },
     });
   });
 });
