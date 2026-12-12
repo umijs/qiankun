@@ -309,7 +309,7 @@ describe('EsmSandboxEngine', () => {
     it.each(operations)('waits for a shared dependency probe during concurrent %s', async (operation) => {
       const world = createWorld({
         'https://a.host/a.js': `import { value } from './shared.js'; export { value };`,
-        'https://a.host/b.js': `import { value } from './shared.js'; window.value = value; export const result = value;`,
+        'https://a.host/b.js': `import { value } from './shared.js'; const location = {}; window.value = value; export const result = [value, location];`,
         'https://a.host/shared.js': `const history = {}; window.auditHistory = history; export const value = 42;`,
       });
       const probe = pauseSharedProbe(world);
@@ -332,6 +332,53 @@ describe('EsmSandboxEngine', () => {
         });
         expect(settled).toBe(false);
         expect(readInjectedImports()[`${world.engine.instanceKey}/https://a.host/shared.js`]).toBeUndefined();
+        probe.release();
+        await Promise.all([first, second]);
+        const imports = readInjectedImports();
+        const sharedUrl = imports[`${world.engine.instanceKey}/https://a.host/shared.js`];
+        expect(sharedUrl).toBeDefined();
+        expect(world.revoked).not.toContain(sharedUrl);
+        expect(world.codeByUrl.get(sharedUrl)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+      } finally {
+        probe.release();
+        await Promise.allSettled([first, second]);
+        world.engine.dispose();
+      }
+    });
+
+    it('waits for a shared dependency probe even when concurrent b.js skips its own probe', async () => {
+      const world = createWorld({
+        'https://a.host/a.js': `import { value } from './shared.js'; export { value };`,
+        'https://a.host/b.js': `import { value } from './shared.js'; window.value = value; export const result = value;`,
+        'https://a.host/shared.js': `const history = {}; window.auditHistory = history; export const value = 42;`,
+      });
+      const probe = pauseSharedProbe(world);
+      const first = world.engine.import('./a.js');
+      await probe.started;
+      let settled = false;
+      const second = world.engine.import('./b.js').then(() => {
+        settled = true;
+      });
+
+      try {
+        // Wait until b.js has been fetched and compiled (creating its immediate non-colliding moduleUrl).
+        await vi.waitFor(() => {
+          expect(
+            Array.from(world.codeByUrl.values()).some((code) => code.includes('sourceURL=https://a.host/b.js')),
+          ).toBe(true);
+        });
+        // Flush microtasks to prove b.js stays parked on shared.js's in-flight probe without probing itself.
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(
+          world.importerMock.mock.calls.some((args) => {
+            const code = world.codeByUrl.get(String(args[0]))!;
+            return code.includes('/__probe__') && code.includes('sourceURL=https://a.host/b.js');
+          }),
+        ).toBe(false);
+        expect(settled).toBe(false);
+        expect(readInjectedImports()[`${world.engine.instanceKey}/https://a.host/shared.js`]).toBeUndefined();
+
         probe.release();
         await Promise.all([first, second]);
         const imports = readInjectedImports();
@@ -375,7 +422,7 @@ describe('EsmSandboxEngine', () => {
       const world = createWorld(
         {
           'https://a.host/a.js': `import { value } from './shared.js'; export { value };`,
-          'https://a.host/b.js': `import { value } from './alias.js'; window.value = value; export const result = value;`,
+          'https://a.host/b.js': `import { value } from './alias.js'; const location = {}; window.value = value; export const result = [value, location];`,
           'https://a.host/shared.js': `const history = {}; window.auditHistory = history; export const value = 42;`,
         },
         {
@@ -1263,7 +1310,7 @@ export { history };`;
     const world = createWorld(
       {
         'https://a.host/branch-a.js': `import { shared } from './shared.js';\nexport { shared };`,
-        'https://a.host/branch-b.js': `import { shared } from './shared.js';\nconst branchBMarker = window.location;\nexport { shared, branchBMarker };`,
+        'https://a.host/branch-b.js': `import { shared } from './shared.js';\nconst location = window.location;\nconst branchBMarker = location;\nexport { shared, branchBMarker };`,
         'https://a.host/shared.js': `const history = { kind: 'shared' };\nwindow.foo = 1;\nexport const shared = history.kind;`,
       },
       {
@@ -1915,6 +1962,50 @@ export { history };`;
       );
       world3.getInstance().track(vi.fn());
       expect(syncDisposeUnsub).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips probing clean modules with function-local candidate declarations and inline sourcemaps', async () => {
+      const encodedMap = Buffer.from(
+        JSON.stringify({ version: 3, sources: ['./clean.ts'], mappings: 'AAAA', names: ['const history = 1'] }),
+        'utf-8',
+      ).toString('base64');
+      const executed: string[] = [];
+      const world = createWorld(
+        {
+          'https://a.host/clean.js': [
+            `export function helper() {`,
+            `  var history = 1;`,
+            `  const location = 2;`,
+            `  return history + location;`,
+            `}`,
+            `export const run = () => {`,
+            `  var window = { ok: true };`,
+            `  return window.ok;`,
+            `};`,
+            `export const read = () => window.location;`,
+            `//# sourceMappingURL=data:application/json;base64,${encodedMap}`,
+          ].join('\n'),
+        },
+        {
+          // The default mock importer uses a scope-unaware regex; for valid function-local shadowing,
+          // simulate real JS execution directly while still counting every importer invocation.
+          wrapImporter: async (moduleUrl) => {
+            const code = world.codeByUrl.get(moduleUrl)!;
+            executed.push(code);
+            return { moduleUrl, code };
+          },
+        },
+      );
+
+      await world.engine.load('./clean.js');
+      // Zero probe calls for a provably non-colliding module (only 2 blobs: runtime + clean.js)
+      expect(executed).toHaveLength(0);
+      expect(world.codeByUrl.size).toBe(2);
+
+      const ns = (await world.engine.import('./clean.js')) as { code: string };
+      expect(executed).toHaveLength(1);
+      expect(ns.code).toMatch(/const \{ [^}]*window[^}]*\} = __qk_view;/);
+      world.engine.dispose();
     });
   });
 });

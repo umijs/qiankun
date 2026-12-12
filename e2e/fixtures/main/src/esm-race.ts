@@ -79,6 +79,23 @@ declare global {
         sandboxValue: unknown;
         mainValue: unknown;
       }>;
+      verifyScannerAndProbeSafety(): Promise<{
+        cleanProbeCount: number;
+        cleanResult: unknown;
+        cleanMainLeak: unknown;
+        usingResult: unknown;
+        destructuringResult: unknown;
+        multilineCommaResult: unknown;
+        regexDivResult: unknown;
+        varBlockResult: unknown;
+        forAwaitResult: unknown;
+        labeledForVarResult: unknown;
+        exportDefaultAsyncGenResult: unknown;
+        unicodeEscapeResult: unknown;
+        inlineCollidingResult: unknown;
+        inlineSandboxValue: unknown;
+        inlineMainLeak: unknown;
+      }>;
       verifyIndependentFlushBarrier(): Promise<{
         fastResult: unknown;
         slowInImportMapWhilePending: boolean;
@@ -147,6 +164,16 @@ declare global {
         mainFlagLeak: unknown;
         activeListenersAfterDispose: number;
       }>;
+      verifyCleanMultiModuleStructuralGate(): Promise<{
+        moduleCount: number;
+        probeImportCount: number;
+        probeBlobsCreated: number;
+        createdBlobs: number;
+        revokedBlobsAfterDispose: number;
+        executedModules: unknown;
+        totalSum: unknown;
+        mainLeak: unknown;
+      }>;
     };
   }
 }
@@ -160,8 +187,9 @@ window.__ESM_RACE__ = {
     view.location = window.location;
     const sharedProbeEntered = createDeferred();
     const sharedProbeGate = createDeferred();
-    const branchBReachedProbe = createDeferred();
+    const branchBCompiled = createDeferred();
     let initialCollisionProbeCalls = 0;
+    let branchBProbeCalls = 0;
     let firstSharedProbePaused = false;
     let firstSharedProbeReleased = false;
 
@@ -172,6 +200,13 @@ window.__ESM_RACE__ = {
       fetch: window.fetch.bind(window),
       getGlobalsView: () => view,
       globalsBaseSet: ['window', 'history', 'location'],
+      createModuleUrl: (code) => {
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        if (!code.includes('/__probe__') && code.includes('branchBLocal')) {
+          branchBCompiled.resolve();
+        }
+        return url;
+      },
       moduleImporter: async (moduleUrl) => {
         if (moduleUrl.startsWith('blob:')) {
           const code = await fetch(moduleUrl).then((r) => r.text());
@@ -189,11 +224,7 @@ window.__ESM_RACE__ = {
               firstSharedProbeReleased = true;
             }
           } else if (code.includes('/__probe__') && code.includes('branchBLocal')) {
-            try {
-              return await nativeImport(moduleUrl);
-            } finally {
-              branchBReachedProbe.resolve();
-            }
+            branchBProbeCalls += 1;
           }
         }
         return nativeImport(moduleUrl);
@@ -214,7 +245,13 @@ window.__ESM_RACE__ = {
         bSettled = true;
         return ns;
       });
-      await waitForProbe(branchBReachedProbe.promise, [pA, pB]);
+      await waitForProbe(branchBCompiled.promise, [pA, pB]);
+      // Yield microtasks so pB reaches probeModules and parks on shared-colliding's in-flight probe.
+      await Promise.resolve();
+      await Promise.resolve();
+      if (branchBProbeCalls !== 0) {
+        throw new Error(`Expected non-colliding branch B to skip its own probe, saw ${branchBProbeCalls}`);
+      }
 
       const bSettledDuringGate = bSettled;
       const aSettledDuringGate = aSettled;
@@ -240,6 +277,159 @@ window.__ESM_RACE__ = {
     } finally {
       sharedProbeGate.resolve();
       await Promise.allSettled([pA, pB].filter(Boolean));
+      engine.dispose();
+    }
+  },
+
+  async verifyScannerAndProbeSafety() {
+    const view: Record<string, unknown> = {};
+    view.window = view;
+    view.self = view;
+    view.globalThis = view;
+    view.location = window.location;
+    view.history = window.history;
+
+    const host = window as unknown as Record<string, unknown>;
+    delete host.__E2E_CLEAN_MARKER__;
+    delete host.__E2E_INLINE_VAL__;
+
+    const base = 'https://scanner-e2e.local/';
+    const sources: Record<string, string> = {
+      [`${base}clean.js`]: [
+        `export function localOnly() {`,
+        `  var history = 'fn-var';`,
+        `  const location = 'fn-const';`,
+        `  return history + ':' + location;`,
+        `}`,
+        `export const arrowOnly = () => {`,
+        `  var window = { ok: 'arrow-var' };`,
+        `  return window.ok;`,
+        `};`,
+        `const tpl = \`\${1} " const history = 1\`;`,
+        `window.__E2E_CLEAN_MARKER__ = localOnly() + '|' + arrowOnly();`,
+        `export const result = window.__E2E_CLEAN_MARKER__ + '|' + (tpl.length > 0);`,
+      ].join('\n'),
+      [`${base}using.js`]: [
+        `let disposed = false;`,
+        `using history = { tag: 'using-ok', [Symbol.dispose]() { disposed = true; } };`,
+        `window.__E2E_USING__ = history.tag;`,
+        `export const value = history.tag + ':' + disposed;`,
+      ].join('\n'),
+      [`${base}destructuring.js`]: [
+        `const opts = { history: 'destr-ok' };`,
+        `const { base = '/', history } = opts;`,
+        `window.__E2E_DESTR__ = base + history;`,
+        `export const value = window.__E2E_DESTR__;`,
+      ].join('\n'),
+      [`${base}multiline-comma.js`]: [
+        `let a = 1`,
+        `, history = 'comma-ok';`,
+        `window.__E2E_COMMA__ = a + ':' + history;`,
+        `export const value = window.__E2E_COMMA__;`,
+      ].join('\n'),
+      [`${base}regex-div.js`]: [
+        `const ok = true, s = '"', a = 2, b = 4;`,
+        `const matched = ok ? /"/.test(s) : false;`,
+        `if (ok) /"/.test(s); const history = 're-ok';`,
+        `const q = (a + b) / 2; const r = 1 / 2;`,
+        `window.__E2E_RE__ = history + ':' + matched + ':' + q + ':' + r;`,
+        `export const value = window.__E2E_RE__;`,
+      ].join('\n'),
+      [`${base}var-block.js`]: [
+        `function setup() {}`,
+        `setup()`,
+        `{ var history = 'var-block-ok'; }`,
+        `window.__E2E_VAR_BLOCK__ = history;`,
+        `export const value = window.__E2E_VAR_BLOCK__;`,
+      ].join('\n'),
+      [`${base}for-await.js`]: [
+        `for await (const x of [1]) { var history = 'for-await-' + x; }`,
+        `window.__E2E_FOR_AWAIT__ = history;`,
+        `export const value = window.__E2E_FOR_AWAIT__;`,
+      ].join('\n'),
+      [`${base}labeled-for-var.js`]: [
+        `L: for (var history of ['label-ok']) {}`,
+        `window.__E2E_LABEL__ = history;`,
+        `export const value = window.__E2E_LABEL__;`,
+      ].join('\n'),
+      [`${base}export-default-gen.js`]: [
+        `export default async function* history() { yield 'gen-ok'; }`,
+        `window.__E2E_GEN__ = typeof history;`,
+      ].join('\n'),
+      [`${base}unicode-escape.js`]: [
+        `const \\u0068istory = 'unicode-ok';`,
+        `window.__E2E_UNICODE__ = history;`,
+        `export const value = window.__E2E_UNICODE__;`,
+      ].join('\n'),
+    };
+
+    let cleanProbeCount = 0;
+    const engine = new EsmSandboxEngine({
+      appName: 'esm-scanner-safety',
+      instanceId: 4,
+      entryUrl: base,
+      fetch: window.fetch.bind(window),
+      getGlobalsView: () => view,
+      globalsBaseSet: ['window', 'history', 'location'],
+      importHook: async (specifier) => {
+        const source = sources[specifier];
+        if (source === undefined) throw new Error(`missing fixture ${specifier}`);
+        return { source };
+      },
+      moduleImporter: async (moduleUrl) => {
+        if (moduleUrl.startsWith('blob:')) {
+          const code = await fetch(moduleUrl).then((r) => r.text());
+          if (code.includes('/__probe__') && code.includes('sourceURL=https://scanner-e2e.local/clean.js')) {
+            cleanProbeCount += 1;
+          }
+        }
+        return nativeImport(moduleUrl);
+      },
+    });
+
+    try {
+      // 1. Clean module zero-probe fast path (also publishes runtime into import map)
+      const cleanNs = await engine.import('./clean.js');
+
+      // 2. All edge-case colliding modules in real Chromium V8
+      const usingNs = await engine.import('./using.js');
+      const destrNs = await engine.import('./destructuring.js');
+      const commaNs = await engine.import('./multiline-comma.js');
+      const reNs = await engine.import('./regex-div.js');
+      const varBlockNs = await engine.import('./var-block.js');
+      const forAwaitNs = await engine.import('./for-await.js');
+      const labelNs = await engine.import('./labeled-for-var.js');
+      const genNs = await engine.import('./export-default-gen.js');
+      const genIter = (genNs.default as () => AsyncGenerator<string>)();
+      const genFirst = (await genIter.next()).value;
+      const unicodeNs = await engine.import('./unicode-escape.js');
+
+      // 3. Inline colliding module
+      const inlineNs = await engine.evaluateModuleScript({
+        code: `const history = 'inline-ok';\nwindow.__E2E_INLINE_VAL__ = history;\nexport const value = history;`,
+        baseUrl: base,
+      });
+
+      return {
+        cleanProbeCount,
+        cleanResult: cleanNs.result,
+        cleanMainLeak: host.__E2E_CLEAN_MARKER__,
+        usingResult: usingNs.value,
+        destructuringResult: destrNs.value,
+        multilineCommaResult: commaNs.value,
+        regexDivResult: reNs.value,
+        varBlockResult: varBlockNs.value,
+        forAwaitResult: forAwaitNs.value,
+        labeledForVarResult: labelNs.value,
+        exportDefaultAsyncGenResult: genFirst,
+        unicodeEscapeResult: unicodeNs.value,
+        inlineCollidingResult: inlineNs.value,
+        inlineSandboxValue: view.__E2E_INLINE_VAL__,
+        inlineMainLeak: host.__E2E_INLINE_VAL__,
+      };
+    } finally {
+      delete host.__E2E_CLEAN_MARKER__;
+      delete host.__E2E_INLINE_VAL__;
       engine.dispose();
     }
   },
@@ -774,6 +964,127 @@ window.__ESM_RACE__ = {
     } finally {
       delete host.foo;
       delete host.__L3_LIVE_FLAG__;
+      engine.dispose();
+    }
+  },
+
+  async verifyCleanMultiModuleStructuralGate() {
+    const view: Record<string, unknown> = {};
+    view.window = view;
+    view.self = view;
+    view.globalThis = view;
+    view.location = window.location;
+    view.history = window.history;
+
+    const host = window as unknown as Record<string, unknown>;
+    delete host.__E2E_L4_GRAPH_COUNT__;
+
+    const moduleCount = 20;
+    const base = 'https://l4-clean-graph.local/';
+    const sources: Record<string, string> = {};
+
+    sources[`${base}mod-19.js`] = [
+      `export function computeLeaf() {`,
+      `  var history = 19;`,
+      `  const location = 'leaf';`,
+      `  return location.length > 0 ? history : 0;`,
+      `}`,
+      `window.__E2E_L4_GRAPH_COUNT__ = (window.__E2E_L4_GRAPH_COUNT__ || 0) + 1;`,
+      `export const value = computeLeaf();`,
+    ].join('\n');
+
+    for (let i = 1; i <= 18; i += 1) {
+      sources[`${base}mod-${i}.js`] = [
+        `import { value as leafValue } from './mod-19.js';`,
+        `class Helper${i} {`,
+        `  read() {`,
+        `    const location = '${i}';`,
+        `    const readLocal = () => {`,
+        `      var history = ${i};`,
+        `      return history;`,
+        `    };`,
+        `    return location.length > 0 && leafValue === 19 ? readLocal() : 0;`,
+        `  }`,
+        `}`,
+        `const helper = new Helper${i}();`,
+        `window.__E2E_L4_GRAPH_COUNT__ = (window.__E2E_L4_GRAPH_COUNT__ || 0) + 1;`,
+        `export const value = location.protocol ? helper.read() : 0;`,
+      ].join('\n');
+    }
+
+    const entryImports: string[] = [];
+    const entryVars: string[] = [];
+    for (let i = 1; i <= 19; i += 1) {
+      entryImports.push(`import { value as v${i} } from './mod-${i}.js';`);
+      entryVars.push(`v${i}`);
+    }
+    sources[`${base}entry.js`] = [
+      ...entryImports,
+      `const sumAll = () => {`,
+      `  var window = { bias: 0 };`,
+      `  return ${entryVars.join(' + ')} + window.bias;`,
+      `};`,
+      `window.__E2E_L4_GRAPH_COUNT__ = (window.__E2E_L4_GRAPH_COUNT__ || 0) + 1;`,
+      `export const total = sumAll();`,
+    ].join('\n');
+
+    let probeImportCount = 0;
+    let probeBlobsCreated = 0;
+    let createdBlobs = 0;
+    let revokedBlobs = 0;
+
+    const engine = new EsmSandboxEngine({
+      appName: 'esm-l4-clean-graph-gate',
+      instanceId: 13,
+      entryUrl: base,
+      fetch: window.fetch.bind(window),
+      getGlobalsView: () => view,
+      globalsBaseSet: ['window', 'history', 'location'],
+      importHook: async (specifier) => {
+        const source = sources[specifier];
+        if (source === undefined) throw new Error(`missing fixture ${specifier}`);
+        return { source };
+      },
+      createModuleUrl: (code) => {
+        createdBlobs += 1;
+        if (code.includes('/__probe__')) {
+          probeBlobsCreated += 1;
+        }
+        return URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      },
+      revokeModuleUrl: (url) => {
+        revokedBlobs += 1;
+        URL.revokeObjectURL(url);
+      },
+      moduleImporter: async (moduleUrl) => {
+        if (moduleUrl.startsWith('blob:')) {
+          const code = await fetch(moduleUrl).then((r) => r.text());
+          if (code.includes('/__probe__')) {
+            probeImportCount += 1;
+          }
+        }
+        return nativeImport(moduleUrl);
+      },
+    });
+
+    try {
+      const entryNs = await engine.import('./entry.js');
+      const executedModules = view.__E2E_L4_GRAPH_COUNT__;
+      const mainLeak = host.__E2E_L4_GRAPH_COUNT__;
+      engine.dispose();
+
+      return {
+        moduleCount,
+        probeImportCount,
+        probeBlobsCreated,
+        createdBlobs,
+        revokedBlobsAfterDispose: revokedBlobs,
+        executedModules,
+        totalSum: entryNs.total,
+        mainLeak,
+      };
+    } finally {
+      delete host.__E2E_L4_GRAPH_COUNT__;
       engine.dispose();
     }
   },

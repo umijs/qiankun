@@ -343,6 +343,53 @@ test.describe('esm sub app under sandbox', () => {
     expect(result.mainValue).toBeUndefined();
   });
 
+  test('skips probing clean modules while safely recovering all top-level collision edge cases', async ({ page }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyScannerAndProbeSafety(): Promise<{
+              cleanProbeCount: number;
+              cleanResult: unknown;
+              cleanMainLeak: unknown;
+              usingResult: unknown;
+              destructuringResult: unknown;
+              multilineCommaResult: unknown;
+              regexDivResult: unknown;
+              varBlockResult: unknown;
+              forAwaitResult: unknown;
+              labeledForVarResult: unknown;
+              exportDefaultAsyncGenResult: unknown;
+              unicodeEscapeResult: unknown;
+              inlineCollidingResult: unknown;
+              inlineSandboxValue: unknown;
+              inlineMainLeak: unknown;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyScannerAndProbeSafety(),
+    );
+
+    expect(result).toEqual({
+      cleanProbeCount: 0,
+      cleanResult: 'fn-var:fn-const|arrow-var|true',
+      cleanMainLeak: undefined,
+      usingResult: 'using-ok:false',
+      destructuringResult: '/destr-ok',
+      multilineCommaResult: '1:comma-ok',
+      regexDivResult: 're-ok:true:3:0.5',
+      varBlockResult: 'var-block-ok',
+      forAwaitResult: 'for-await-1',
+      labeledForVarResult: 'label-ok',
+      exportDefaultAsyncGenResult: 'gen-ok',
+      unicodeEscapeResult: 'unicode-ok',
+      inlineCollidingResult: 'inline-ok',
+      inlineSandboxValue: 'inline-ok',
+      inlineMainLeak: undefined,
+    });
+  });
+
   test('does not flush another graph’s un-probed colliding import map entry while a sibling graph completes', async ({
     page,
   }) => {
@@ -577,6 +624,39 @@ test.describe('esm sub app under sandbox', () => {
       flagAfterWrite: 'refreshed-ok',
       mainFlagLeak: undefined,
       activeListenersAfterDispose: 0,
+    });
+  });
+
+  test('executes a 20-module clean ESM graph with zero probes and exact moduleCount + 1 blobs', async ({ page }) => {
+    await page.goto('/esm-race.html');
+    const result = await page.evaluate(() =>
+      (
+        window as unknown as {
+          __ESM_RACE__: {
+            verifyCleanMultiModuleStructuralGate(): Promise<{
+              moduleCount: number;
+              probeImportCount: number;
+              probeBlobsCreated: number;
+              createdBlobs: number;
+              revokedBlobsAfterDispose: number;
+              executedModules: unknown;
+              totalSum: unknown;
+              mainLeak: unknown;
+            }>;
+          };
+        }
+      ).__ESM_RACE__.verifyCleanMultiModuleStructuralGate(),
+    );
+
+    expect(result).toEqual({
+      moduleCount: 20,
+      probeImportCount: 0,
+      probeBlobsCreated: 0,
+      createdBlobs: 21,
+      revokedBlobsAfterDispose: 21,
+      executedModules: 20,
+      totalSum: 190,
+      mainLeak: undefined,
     });
   });
 });
