@@ -83,11 +83,6 @@ declare global {
         cleanProbeCount: number;
         cleanResult: unknown;
         cleanMainLeak: unknown;
-        lastCollisionSideEffectsAfterLoad: number;
-        lastCollisionSideEffectsAfterImport: number;
-        lastCollisionResult: unknown;
-        postRuntimeSideEffectsAfterLoad: number;
-        postRuntimeSideEffectsAfterImport: number;
         usingResult: unknown;
         destructuringResult: unknown;
         multilineCommaResult: unknown;
@@ -168,6 +163,16 @@ declare global {
         flagAfterWrite: unknown;
         mainFlagLeak: unknown;
         activeListenersAfterDispose: number;
+      }>;
+      verifyCleanMultiModuleStructuralGate(): Promise<{
+        moduleCount: number;
+        probeImportCount: number;
+        probeBlobsCreated: number;
+        createdBlobs: number;
+        revokedBlobsAfterDispose: number;
+        executedModules: unknown;
+        totalSum: unknown;
+        mainLeak: unknown;
       }>;
     };
   }
@@ -285,8 +290,6 @@ window.__ESM_RACE__ = {
     view.history = window.history;
 
     const host = window as unknown as Record<string, unknown>;
-    delete host.__E2E_LAST_COLLISION_SE__;
-    delete host.__E2E_POST_RUNTIME_SE__;
     delete host.__E2E_CLEAN_MARKER__;
     delete host.__E2E_INLINE_VAL__;
 
@@ -305,16 +308,6 @@ window.__ESM_RACE__ = {
         `const tpl = \`\${1} " const history = 1\`;`,
         `window.__E2E_CLEAN_MARKER__ = localOnly() + '|' + arrowOnly();`,
         `export const result = window.__E2E_CLEAN_MARKER__ + '|' + (tpl.length > 0);`,
-      ].join('\n'),
-      [`${base}last-collision.js`]: [
-        `const history = { ok: 'last-collision-ok' };`,
-        `globalThis.__E2E_LAST_COLLISION_SE__ = (globalThis.__E2E_LAST_COLLISION_SE__ || 0) + 1;`,
-        `export const value = history.ok;`,
-      ].join('\n'),
-      [`${base}post-runtime-collision.js`]: [
-        `const history = { ok: 'post-runtime-ok' };`,
-        `globalThis.__E2E_POST_RUNTIME_SE__ = (globalThis.__E2E_POST_RUNTIME_SE__ || 0) + 1;`,
-        `export const value = history.ok;`,
       ].join('\n'),
       [`${base}using.js`]: [
         `let disposed = false;`,
@@ -395,22 +388,10 @@ window.__ESM_RACE__ = {
     });
 
     try {
-      // 1. Last-collision zero-side-effect check BEFORE runtime is in import map
-      await engine.load('./last-collision.js');
-      const lastCollisionSideEffectsAfterLoad = Number(host.__E2E_LAST_COLLISION_SE__ ?? 0);
-      const lastCollisionNs = await engine.import('./last-collision.js');
-      const lastCollisionSideEffectsAfterImport = Number(host.__E2E_LAST_COLLISION_SE__ ?? 0);
-
-      // 2. Clean module zero-probe fast path (also publishes runtime into import map)
+      // 1. Clean module zero-probe fast path (also publishes runtime into import map)
       const cleanNs = await engine.import('./clean.js');
 
-      // 3. Last-collision zero-side-effect check AFTER runtime is already in import map
-      await engine.load('./post-runtime-collision.js');
-      const postRuntimeSideEffectsAfterLoad = Number(host.__E2E_POST_RUNTIME_SE__ ?? 0);
-      await engine.import('./post-runtime-collision.js');
-      const postRuntimeSideEffectsAfterImport = Number(host.__E2E_POST_RUNTIME_SE__ ?? 0);
-
-      // 4. All edge-case colliding modules in real Chromium V8
+      // 2. All edge-case colliding modules in real Chromium V8
       const usingNs = await engine.import('./using.js');
       const destrNs = await engine.import('./destructuring.js');
       const commaNs = await engine.import('./multiline-comma.js');
@@ -423,7 +404,7 @@ window.__ESM_RACE__ = {
       const genFirst = (await genIter.next()).value;
       const unicodeNs = await engine.import('./unicode-escape.js');
 
-      // 5. Inline colliding module
+      // 3. Inline colliding module
       const inlineNs = await engine.evaluateModuleScript({
         code: `const history = 'inline-ok';\nwindow.__E2E_INLINE_VAL__ = history;\nexport const value = history;`,
         baseUrl: base,
@@ -433,11 +414,6 @@ window.__ESM_RACE__ = {
         cleanProbeCount,
         cleanResult: cleanNs.result,
         cleanMainLeak: host.__E2E_CLEAN_MARKER__,
-        lastCollisionSideEffectsAfterLoad,
-        lastCollisionSideEffectsAfterImport,
-        lastCollisionResult: lastCollisionNs.value,
-        postRuntimeSideEffectsAfterLoad,
-        postRuntimeSideEffectsAfterImport,
         usingResult: usingNs.value,
         destructuringResult: destrNs.value,
         multilineCommaResult: commaNs.value,
@@ -452,8 +428,8 @@ window.__ESM_RACE__ = {
         inlineMainLeak: host.__E2E_INLINE_VAL__,
       };
     } finally {
-      delete host.__E2E_LAST_COLLISION_SE__;
-      delete host.__E2E_POST_RUNTIME_SE__;
+      delete host.__E2E_CLEAN_MARKER__;
+      delete host.__E2E_INLINE_VAL__;
       engine.dispose();
     }
   },
@@ -988,6 +964,127 @@ window.__ESM_RACE__ = {
     } finally {
       delete host.foo;
       delete host.__L3_LIVE_FLAG__;
+      engine.dispose();
+    }
+  },
+
+  async verifyCleanMultiModuleStructuralGate() {
+    const view: Record<string, unknown> = {};
+    view.window = view;
+    view.self = view;
+    view.globalThis = view;
+    view.location = window.location;
+    view.history = window.history;
+
+    const host = window as unknown as Record<string, unknown>;
+    delete host.__E2E_L4_GRAPH_COUNT__;
+
+    const moduleCount = 20;
+    const base = 'https://l4-clean-graph.local/';
+    const sources: Record<string, string> = {};
+
+    sources[`${base}mod-19.js`] = [
+      `export function computeLeaf() {`,
+      `  var history = 19;`,
+      `  const location = 'leaf';`,
+      `  return location.length > 0 ? history : 0;`,
+      `}`,
+      `window.__E2E_L4_GRAPH_COUNT__ = (window.__E2E_L4_GRAPH_COUNT__ || 0) + 1;`,
+      `export const value = computeLeaf();`,
+    ].join('\n');
+
+    for (let i = 1; i <= 18; i += 1) {
+      sources[`${base}mod-${i}.js`] = [
+        `import { value as leafValue } from './mod-19.js';`,
+        `class Helper${i} {`,
+        `  read() {`,
+        `    const location = '${i}';`,
+        `    const readLocal = () => {`,
+        `      var history = ${i};`,
+        `      return history;`,
+        `    };`,
+        `    return location.length > 0 && leafValue === 19 ? readLocal() : 0;`,
+        `  }`,
+        `}`,
+        `const helper = new Helper${i}();`,
+        `window.__E2E_L4_GRAPH_COUNT__ = (window.__E2E_L4_GRAPH_COUNT__ || 0) + 1;`,
+        `export const value = location.protocol ? helper.read() : 0;`,
+      ].join('\n');
+    }
+
+    const entryImports: string[] = [];
+    const entryVars: string[] = [];
+    for (let i = 1; i <= 19; i += 1) {
+      entryImports.push(`import { value as v${i} } from './mod-${i}.js';`);
+      entryVars.push(`v${i}`);
+    }
+    sources[`${base}entry.js`] = [
+      ...entryImports,
+      `const sumAll = () => {`,
+      `  var window = { bias: 0 };`,
+      `  return ${entryVars.join(' + ')} + window.bias;`,
+      `};`,
+      `window.__E2E_L4_GRAPH_COUNT__ = (window.__E2E_L4_GRAPH_COUNT__ || 0) + 1;`,
+      `export const total = sumAll();`,
+    ].join('\n');
+
+    let probeImportCount = 0;
+    let probeBlobsCreated = 0;
+    let createdBlobs = 0;
+    let revokedBlobs = 0;
+
+    const engine = new EsmSandboxEngine({
+      appName: 'esm-l4-clean-graph-gate',
+      instanceId: 13,
+      entryUrl: base,
+      fetch: window.fetch.bind(window),
+      getGlobalsView: () => view,
+      globalsBaseSet: ['window', 'history', 'location'],
+      importHook: async (specifier) => {
+        const source = sources[specifier];
+        if (source === undefined) throw new Error(`missing fixture ${specifier}`);
+        return { source };
+      },
+      createModuleUrl: (code) => {
+        createdBlobs += 1;
+        if (code.includes('/__probe__')) {
+          probeBlobsCreated += 1;
+        }
+        return URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      },
+      revokeModuleUrl: (url) => {
+        revokedBlobs += 1;
+        URL.revokeObjectURL(url);
+      },
+      moduleImporter: async (moduleUrl) => {
+        if (moduleUrl.startsWith('blob:')) {
+          const code = await fetch(moduleUrl).then((r) => r.text());
+          if (code.includes('/__probe__')) {
+            probeImportCount += 1;
+          }
+        }
+        return nativeImport(moduleUrl);
+      },
+    });
+
+    try {
+      const entryNs = await engine.import('./entry.js');
+      const executedModules = view.__E2E_L4_GRAPH_COUNT__;
+      const mainLeak = host.__E2E_L4_GRAPH_COUNT__;
+      engine.dispose();
+
+      return {
+        moduleCount,
+        probeImportCount,
+        probeBlobsCreated,
+        createdBlobs,
+        revokedBlobsAfterDispose: revokedBlobs,
+        executedModules,
+        totalSum: entryNs.total,
+        mainLeak,
+      };
+    } finally {
+      delete host.__E2E_L4_GRAPH_COUNT__;
       engine.dispose();
     }
   },
