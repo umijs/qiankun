@@ -14,4 +14,5 @@ export type SandboxConfig = {
   nodeTransformer: NodeTransformer;
   styleIsolation?: StyleIsolationOpts;
   updateStyleText?: (style: HTMLStyleElement, cssText: string) => void;
+  transpileStyleTextNode?: (text: Text) => void;
 } & BaseLoaderOpts;

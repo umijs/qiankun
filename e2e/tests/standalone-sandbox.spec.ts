@@ -29,7 +29,11 @@ test('standalone package isolates classic, ESM, DOM, styles, and side effects wi
   await expect(container.locator('qiankun-head')).toHaveCount(1);
   await expect(container.locator('script[data-consumed="true"]')).toHaveCount(1);
   const isolatedStyle = container.locator('qiankun-head style');
-  await expect.poll(async () => isolatedStyle.textContent()).toContain('@scope ([data-name="pulseboard-widget"])');
+  await expect
+    .poll(async () => isolatedStyle.textContent())
+    .toContain(
+      '@scope ([data-qk-scope="pulseboard-widget"], [data-qk-portal="pulseboard-widget"]) to ([data-qk-scope]:not([data-qk-scope="pulseboard-widget"]))',
+    );
 
   const realmState = await page.evaluate(() => ({
     classic: Reflect.has(window, '__STANDALONE_WIDGET__'),
@@ -53,6 +57,7 @@ test('standalone package isolates classic, ESM, DOM, styles, and side effects wi
   await expect(state).toHaveAttribute('data-state', 'disposed');
   await expect(container.locator('qiankun-head')).toHaveCount(0);
   await expect(container).not.toHaveAttribute('data-name');
+  await expect(container).not.toHaveAttribute('data-qk-scope');
   await expect(widget).toHaveCount(0);
 
   const ticksAfterDispose = await ticks.textContent();
@@ -95,7 +100,11 @@ test('a fresh controller re-prepares the same container after a classic evaluati
 
   // and isolation still holds for the second controller
   const isolatedStyle = container.locator('qiankun-head style');
-  await expect.poll(async () => isolatedStyle.textContent()).toContain('@scope ([data-name="pulseboard-widget"])');
+  await expect
+    .poll(async () => isolatedStyle.textContent())
+    .toContain(
+      '@scope ([data-qk-scope="pulseboard-widget"], [data-qk-portal="pulseboard-widget"]) to ([data-qk-scope]:not([data-qk-scope="pulseboard-widget"]))',
+    );
   const realmState = await page.evaluate(() => ({
     classic: Reflect.has(window, '__STANDALONE_WIDGET__'),
     esm: Reflect.has(window, '__STANDALONE_ESM__'),

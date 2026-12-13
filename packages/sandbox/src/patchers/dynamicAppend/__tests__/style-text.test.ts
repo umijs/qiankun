@@ -1,6 +1,7 @@
 import { Deferred } from '@qiankunjs/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSandbox, type CreateSandboxOptions } from '../../../core/sandbox';
+import { rebuildCSSRules, recordStyledComponentsCSSRules } from '../common';
 
 const controllers: Array<ReturnType<typeof createSandbox>> = [];
 const containers: HTMLElement[] = [];
@@ -14,6 +15,10 @@ function createController(options: Partial<CreateSandboxOptions> = {}) {
   const controller = createSandbox(name, { container, styleIsolation: true, ...options });
   controllers.push(controller);
   return { container, controller, name };
+}
+
+function expectedScopePrelude(name: string): string {
+  return `@scope ([data-qk-scope="${name}"], [data-qk-portal="${name}"]) to ([data-qk-scope]:not([data-qk-scope="${name}"]))`;
 }
 
 describe.sequential('owned style content updates', () => {
@@ -31,7 +36,7 @@ describe.sequential('owned style content updates', () => {
       container.appendChild(style);
       const css = '.theme { color: red }';
       style[property] = css;
-      expect(style.textContent).toBe(`@scope ([data-name="${name}"]) {\n${css}\n}`);
+      expect(style.textContent).toBe(`${expectedScopePrelude(name)} {\n${css}\n}`);
       style[property] = css;
       expect(style.textContent?.match(/@scope/g)).toHaveLength(1);
       style[property] = '';
@@ -85,7 +90,7 @@ describe.sequential('owned style content updates', () => {
     target.innerHTML = '<style>.old { color: red }</style>';
     const style = target.querySelector('style')!;
     style.innerHTML = '.new { color: blue }';
-    expect(style.textContent).toContain(`@scope ([data-name="${name}"])`);
+    expect(style.textContent).toContain(expectedScopePrelude(name));
     expect(style.textContent).not.toContain('.old');
   });
 
@@ -99,7 +104,7 @@ describe.sequential('owned style content updates', () => {
       container.appendChild(style);
       style.textContent = '.theme { animation-name: zoom }';
       expect(style.textContent).toContain(`__qk_${name}_zoom`);
-      expect(style.textContent).toContain(`[data-name="${name}"]`);
+      expect(style.textContent).toContain(`[data-qk-scope="${name}"]`);
     }
     const host = document.createElement('style');
     const unisolated = document.createElement('style');
@@ -222,5 +227,120 @@ describe.sequential('owned style content updates', () => {
       if (original) Object.defineProperty(HTMLStyleElement.prototype, 'innerHTML', original);
       else Reflect.deleteProperty(HTMLStyleElement.prototype, 'innerHTML');
     }
+  });
+
+  it('isolates incremental TextNode mutations (appendChild, insertBefore, append, prepend, textContent +=) while preserving node identity', async () => {
+    const { container, controller, name } = createController();
+    await controller.mount();
+    const head = container.querySelector('qiankun-head')!;
+    const style = document.createElement('style');
+    head.appendChild(style);
+
+    const prelude = expectedScopePrelude(name);
+    const node1 = document.createTextNode('.sc-1 { color: red; }');
+    const returned1 = style.appendChild(node1);
+    expect(returned1).toBe(node1);
+    expect(node1.data).toBe(`${prelude} {\n.sc-1 { color: red; }\n}`);
+
+    const node0 = document.createTextNode(':root { --sc-color: blue; }');
+    const returned0 = style.insertBefore(node0, node1);
+    expect(returned0).toBe(node0);
+    expect(node0.data).toBe(`${prelude} {\n:scope { --sc-color: blue; }\n}`);
+    expect(style.childNodes[0]).toBe(node0);
+    expect(style.childNodes[1]).toBe(node1);
+
+    const frag = document.createDocumentFragment();
+    const fragText = document.createTextNode('html.dark .sc-2 { color: white; }');
+    frag.appendChild(fragText);
+    style.appendChild(frag);
+    expect(fragText.data).toBe(`${prelude} {\nhtml.dark :where(:scope) .sc-2 { color: white; }\n}`);
+
+    style.append('.sc-3 { padding: 4px; }');
+    expect(style.textContent).toContain(`${prelude} {\n.sc-3 { padding: 4px; }\n}`);
+
+    // Incremental textContent += appends a sibling scoped block without nesting @scope inside @scope.
+    const incStyle = document.createElement('style');
+    head.appendChild(incStyle);
+    incStyle.textContent = '.first { color: red; }';
+    incStyle.textContent += '.second { color: blue; }';
+    expect(incStyle.textContent).toContain(`${prelude} {\n.first { color: red; }\n}`);
+    expect(incStyle.textContent).toContain(`${prelude} {\n.second { color: blue; }\n}`);
+    expect(incStyle.textContent).not.toMatch(/@scope[^{]*\{[^}]*@scope/);
+
+    // Host style remains completely untouched.
+    const hostStyle = document.createElement('style');
+    document.head.appendChild(hostStyle);
+    const hostText = document.createTextNode('.host { color: black; }');
+    hostStyle.appendChild(hostText);
+    expect(hostText.data).toBe('.host { color: black; }');
+    hostStyle.remove();
+  });
+
+  it('restores HTMLStyleElement node mutation patches after last unmount', async () => {
+    const origAppendChild = Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'appendChild');
+    const first = createController();
+    const second = createController();
+    const patched = Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'appendChild');
+    expect(patched).not.toEqual(origAppendChild);
+
+    await first.controller.mount();
+    await second.controller.mount();
+    await first.controller.unmount();
+    expect(Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'appendChild')).toEqual(patched);
+
+    await second.controller.unmount();
+    expect(Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'appendChild')).toEqual(origAppendChild);
+  });
+
+  it('replays already-isolated CSSOM rules via native insertRule on warm remount without re-transpiling', async () => {
+    const style = document.createElement('style');
+    const styleIsolation = {
+      appName: 'remount-app',
+      scopeRoot: '[data-qk-scope="remount-app"], [data-qk-portal="remount-app"]',
+      scopeLimit: '[data-qk-scope]:not([data-qk-scope="remount-app"])',
+    };
+    const scopedRuleText = `@scope (${styleIsolation.scopeRoot}) to (${styleIsolation.scopeLimit}) { .anim { animation: __qk_remount-app_fade 1s; } }`;
+    const recordedRules = [{ cssText: scopedRuleText }] as unknown as CSSRuleList;
+    const patchedInsertRule = vi.fn();
+    const nativeInsertRule = vi.fn(function (this: { cssRules: Array<{ cssText: string }> }, rule: string) {
+      this.cssRules.push({ cssText: rule });
+      return this.cssRules.length - 1;
+    });
+
+    const mount1Sheet = { cssRules: recordedRules, insertRule: patchedInsertRule };
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => mount1Sheet });
+    recordStyledComponentsCSSRules([style], styleIsolation);
+
+    // Simulate remount with fresh empty sheet
+    const remountRules: Array<{ cssText: string }> = [];
+    const mount2Sheet = { cssRules: remountRules, insertRule: patchedInsertRule };
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => mount2Sheet });
+
+    await Promise.all(
+      rebuildCSSRules([style], async () => true, {
+        nativeInsertRule: nativeInsertRule as unknown as typeof CSSStyleSheet.prototype.insertRule,
+        styleIsolation,
+      }),
+    );
+
+    expect(nativeInsertRule).toHaveBeenCalledTimes(1);
+    expect(nativeInsertRule).toHaveBeenCalledWith(scopedRuleText, 0);
+    expect(patchedInsertRule).not.toHaveBeenCalled();
+    expect(remountRules).toEqual([{ cssText: scopedRuleText }]);
+
+    // When styleIsolation differs (e.g. moved to another app), falls back to sheet.insertRule
+    const otherRules: Array<{ cssText: string }> = [];
+    const mount3Sheet = { cssRules: otherRules, insertRule: patchedInsertRule };
+    Object.defineProperty(style, 'sheet', { configurable: true, get: () => mount3Sheet });
+
+    await Promise.all(
+      rebuildCSSRules([style], async () => true, {
+        nativeInsertRule: nativeInsertRule as unknown as typeof CSSStyleSheet.prototype.insertRule,
+        styleIsolation: { ...styleIsolation, appName: 'other-app' },
+      }),
+    );
+
+    expect(patchedInsertRule).toHaveBeenCalledTimes(1);
+    expect(patchedInsertRule).toHaveBeenCalledWith(scopedRuleText, 0);
   });
 });

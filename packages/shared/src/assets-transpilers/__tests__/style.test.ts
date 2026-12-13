@@ -222,7 +222,7 @@ describe('transpileStyleText', () => {
       expect(result).toContain('.a { color: red; }');
       expect(result).toContain('.b { color: blue; }');
       expect(result).toContain('.root { margin: 0; }');
-      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate @import'));
+      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Circular @import'));
       consoleSpy.mockRestore();
     });
 
@@ -243,7 +243,7 @@ describe('transpileStyleText', () => {
       });
 
       expect(mockFetch).not.toHaveBeenCalled();
-      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate @import'));
+      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Circular @import'));
       consoleSpy.mockRestore();
     });
 
@@ -306,7 +306,7 @@ describe('transpileStyleText', () => {
       expect(pos3).toBeLessThan(posLocal);
     });
 
-    it('reuses prefetched responses and preserves deterministic duplicate handling for diamond @import graphs', async () => {
+    it('deduplicates downloads while expanding repeated non-cyclic @import in cascade order (diamond & A->B->A)', async () => {
       const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const mockFetch = vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
@@ -316,21 +316,97 @@ describe('transpileStyleText', () => {
         if (url === 'https://example.com/shared.css') {
           return Promise.resolve(new Response('.shared { color: green; }'));
         }
+        if (url === 'https://example.com/b.css') {
+          return Promise.resolve(new Response('.b { color: blue; }'));
+        }
         return Promise.reject(new Error('unexpected'));
       });
 
-      const input = [
+      // Diamond graph: a.css -> shared.css, then top-level shared.css again after a.css.
+      const diamond = [
         '@import url("https://example.com/a.css");',
         '@import url("https://example.com/shared.css");',
       ].join('\n');
-      const result = await transpileStyleText(input, { ...defaultOpts, fetch: mockFetch });
+      const diamondResult = await transpileStyleText(diamond, { ...defaultOpts, fetch: mockFetch });
 
       expect(mockFetch).toHaveBeenCalledTimes(2);
-      expect(result.indexOf('.shared { color: green; }')).toBeGreaterThanOrEqual(0);
-      expect(result.indexOf('.shared { color: green; }')).toBeLessThan(result.indexOf('.a { color: red; }'));
-      expect(result.match(/\.shared/g)).toHaveLength(1);
-      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate @import'));
+      const firstShared = diamondResult.indexOf('.shared { color: green; }');
+      const aPos = diamondResult.indexOf('.a { color: red; }');
+      const secondShared = diamondResult.lastIndexOf('.shared { color: green; }');
+      expect(firstShared).toBeGreaterThanOrEqual(0);
+      expect(firstShared).toBeLessThan(aPos);
+      expect(aPos).toBeLessThan(secondShared);
+      expect(diamondResult.match(/\.shared/g)).toHaveLength(2);
+      expect(consoleSpy).not.toHaveBeenCalled();
+
+      // Explicit A -> B -> A repeat in entry: each occurrence expands in document order, single fetch per URL.
+      mockFetch.mockClear();
+      const repeat = [
+        '@import "https://example.com/shared.css";',
+        '@import "https://example.com/b.css";',
+        '@import "https://example.com/shared.css";',
+      ].join('\n');
+      const repeatResult = await transpileStyleText(repeat, { ...defaultOpts, fetch: mockFetch });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const rFirst = repeatResult.indexOf('.shared { color: green; }');
+      const rB = repeatResult.indexOf('.b { color: blue; }');
+      const rSecond = repeatResult.lastIndexOf('.shared { color: green; }');
+      expect(rFirst).toBeLessThan(rB);
+      expect(rB).toBeLessThan(rSecond);
       consoleSpy.mockRestore();
+    });
+
+    it('preserves layer(), anonymous layer, supports(), and media conditions on @import without syntax debris', async () => {
+      const mockFetch = vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === 'https://example.com/theme.css') return Promise.resolve(new Response('.t { color: red; }'));
+        if (url === 'https://example.com/anon.css') return Promise.resolve(new Response('.an { color: blue; }'));
+        if (url === 'https://example.com/grid.css') return Promise.resolve(new Response('.g { display: grid; }'));
+        if (url === 'https://example.com/combo.css') return Promise.resolve(new Response('.c { gap: 8px; }'));
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+
+      const input = [
+        '@import url("https://example.com/theme.css") layer(theme.base);',
+        '@import "https://example.com/anon.css" layer;',
+        '@import "https://example.com/grid.css" supports(display: grid) screen and (min-width: 640px);',
+        '@import url("https://example.com/combo.css") layer(components) supports((display: flex) and (gap: 1rem)) print;',
+      ].join('\n');
+
+      const result = await transpileStyleText(input, { ...defaultOpts, fetch: mockFetch });
+      expect(result).not.toContain('@import');
+      expect(result).toContain('@layer theme.base {\n.t { color: red; }\n}');
+      expect(result).toContain('@layer {\n.an { color: blue; }\n}');
+      expect(result).toContain(
+        '@supports (display: grid) {\n@media screen and (min-width: 640px) {\n.g { display: grid; }\n}\n}',
+      );
+      expect(result).toContain(
+        '@layer components {\n@supports (display: flex) and (gap: 1rem) {\n@media print {\n.c { gap: 8px; }\n}\n}\n}',
+      );
+    });
+
+    it('ignores fake @import, @font-face, @namespace, @property, @layer, and url() inside comments and strings', async () => {
+      const mockFetch = vi.fn();
+      const input = [
+        '/* @import "https://evil.example/a.css"; @font-face { font-family: "Fake"; } @namespace x "y"; url("./fake.png") */',
+        '.probe {',
+        '  content: "@import \\"https://evil.example/b.css\\"; @font-face {} @property --fake {} @layer fake; url(./fake.svg)";',
+        '  --note: \'@namespace z "w"; url(./also-fake.png)\';',
+        '}',
+      ].join('\n');
+
+      const result = transpileStyleText(input, {
+        ...defaultOpts,
+        fetch: mockFetch,
+        baseURL: 'https://cdn.example.com/styles/app.css',
+      });
+      // Must stay synchronous because no real @import exists.
+      expect(typeof result).toBe('string');
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(result).toContain('@scope ([data-name="test-app"])');
+      expect(result).not.toContain('https://cdn.example.com/styles/fake');
+      // Nothing should have been falsely hoisted ahead of @scope.
+      expect((result as string).startsWith('@scope ([data-name="test-app"])')).toBe(true);
     });
 
     it('handles partial failures among concurrent sibling @import URLs in document order', async () => {
@@ -447,6 +523,26 @@ describe('transpileStyleText', () => {
       expect(result).toContain('data:image/svg+xml,...');
     });
 
+    it('preserves SVG internal fragment url(#...) and protocol-relative // URLs, while resolving nested image-set()', async () => {
+      const input = [
+        '.svg-clip { clip-path: url(#clip0); filter: url("#blur-1"); mask: url(\'#mask-2\'); }',
+        '.proto-rel { background: url(//cdn.other.com/img.png); }',
+        '.retina { background-image: image-set(url("./1x.png") 1x, url("./2x.png") 2x); }',
+      ].join('\n');
+      const result = await transpileStyleText(input, {
+        ...defaultOpts,
+        baseURL: 'https://cdn.example.com/styles/main.css',
+      });
+
+      expect(result).toContain('clip-path: url(#clip0)');
+      expect(result).toContain('filter: url("#blur-1")');
+      expect(result).toContain("mask: url('#mask-2')");
+      expect(result).toContain('url(//cdn.other.com/img.png)');
+      expect(result).toContain('url("https://cdn.example.com/styles/1x.png")');
+      expect(result).toContain('url("https://cdn.example.com/styles/2x.png")');
+      expect(result).not.toContain('https://cdn.example.com/styles/main.css#clip0');
+    });
+
     it('does not rewrite url() when baseURL is not provided', async () => {
       const input = `.bg { background: url("../images/hero.png"); }`;
       const result = await transpileStyleText(input, defaultOpts);
@@ -465,7 +561,7 @@ describe('transpileStyleText', () => {
     });
   });
 
-  describe('@namespace handling', () => {
+  describe('@namespace, @property, and statement @layer hoisting', () => {
     it('hoists @namespace outside @scope', async () => {
       const input = `@namespace svg "http://www.w3.org/2000/svg";\nsvg|rect { fill: red; }`;
       const result = await transpileStyleText(input, defaultOpts);
@@ -473,6 +569,65 @@ describe('transpileStyleText', () => {
       const scopePos = result.indexOf('@scope');
       expect(nsPos).toBeGreaterThanOrEqual(0);
       expect(nsPos).toBeLessThan(scopePos);
+    });
+
+    it('hoists @property and statement @layer while keeping block @layer scoped', async () => {
+      const input = [
+        '@layer properties;',
+        '@layer theme, base, utilities;',
+        '@property --tw-rotate { syntax: "<angle>"; inherits: false; initial-value: 0deg; }',
+        '@layer utilities { .p-4 { padding: 1rem; } }',
+        '@layer base { .p-4 { padding: 0; } }',
+      ].join('\n');
+      const result = await transpileStyleText(input, defaultOpts);
+      const scopePos = result.indexOf('@scope');
+      expect(result.indexOf('@layer properties;')).toBeLessThan(scopePos);
+      expect(result.indexOf('@layer theme, base, utilities;')).toBeLessThan(scopePos);
+      expect(result.indexOf('@property --tw-rotate')).toBeLessThan(scopePos);
+      expect(result.indexOf('@layer utilities {')).toBeGreaterThan(scopePos);
+      expect(result.indexOf('@layer base {')).toBeGreaterThan(scopePos);
+    });
+
+    it('rewrites :root, html, body, and ancestor state selectors accurately inside @scope', async () => {
+      const input = [
+        ':root, :host { --color-primary: #1677ff; }',
+        'html { font-size: 16px; }',
+        'body { margin: 0; }',
+        'html.dark { --bg: #141414; }',
+        ':root.dark { --fg: #ffffff; }',
+        'html[data-theme="dark"] .btn { color: white; }',
+        'html.dark .card { background: #1f1f1f; }',
+        'body.dark .modal { background: #222; }',
+        'body > .app-root { min-height: 100vh; }',
+        '.html, #body, x-body, [data-html="true"] { opacity: 1; }',
+      ].join('\n');
+      const result = (await transpileStyleText(input, defaultOpts)) as string;
+      expect(result).toContain(':scope, :host { --color-primary: #1677ff; }');
+      expect(result).toContain(':scope { font-size: 16px; }');
+      expect(result).toContain(':scope { margin: 0; }');
+      expect(result).toContain('html.dark :where(:scope) { --bg: #141414; }');
+      expect(result).toContain(':root.dark :where(:scope) { --fg: #ffffff; }');
+      expect(result).toContain('html[data-theme="dark"] :where(:scope) .btn { color: white; }');
+      expect(result).toContain('html.dark :where(:scope) .card { background: #1f1f1f; }');
+      expect(result).toContain('body.dark :where(:scope) .modal, :scope.dark .modal { background: #222; }');
+      expect(result).toContain(':scope > .app-root { min-height: 100vh; }');
+      expect(result).toContain('.html, #body, x-body, [data-html="true"] { opacity: 1; }');
+      // Idempotency: re-transpiling produces the exact same output.
+      expect(await transpileStyleText(result, defaultOpts)).toBe(result);
+    });
+
+    it('supports donut + portal scopeLimit formatting and idempotency', async () => {
+      const donutOpts: StyleTranspilerOpts = {
+        appName: 'portal-app',
+        scopeRoot: '[data-qk-scope="portal-app"], [data-qk-portal="portal-app"]',
+        scopeLimit: '[data-qk-scope]:not([data-qk-scope="portal-app"])',
+        fetch: window.fetch,
+      };
+      const once = (await transpileStyleText(':root { --a: 1; }\n.btn { color: red; }', donutOpts)) as string;
+      expect(once).toBe(
+        '@scope ([data-qk-scope="portal-app"], [data-qk-portal="portal-app"]) to ([data-qk-scope]:not([data-qk-scope="portal-app"])) {\n:scope { --a: 1; }\n.btn { color: red; }\n}',
+      );
+      expect(await transpileStyleText(once, donutOpts)).toBe(once);
     });
   });
 
@@ -528,9 +683,31 @@ describe('transpileStyleRule', () => {
   it.each([
     ['@font-face', '@font-face { font-family: "MyFont"; src: url("/f.woff2"); }'],
     ['@namespace', '@namespace svg "http://www.w3.org/2000/svg";'],
+    ['@property', '@property --accent { syntax: "<color>"; inherits: false; initial-value: red; }'],
+    ['statement @layer', '@layer reset, base, utilities;'],
     ['already-scoped', '@scope ([data-name="test-app"]) { .foo { color: red; } }'],
   ])('returns %s rule as-is without double-wrapping', (_label, input) => {
     expect(transpileStyleRule(input, ruleOpts)).toBe(input);
+  });
+
+  it('wraps block @layer rules and rewrites root/ancestor selectors in CSSOM insertRule', () => {
+    expect(transpileStyleRule('@layer base { :root { --c: red; } }', ruleOpts)).toBe(
+      '@scope ([data-name="test-app"]) { @layer base { :scope { --c: red; } } }',
+    );
+    expect(transpileStyleRule('html.dark .card { color: white; }', ruleOpts)).toBe(
+      '@scope ([data-name="test-app"]) { html.dark :where(:scope) .card { color: white; } }',
+    );
+  });
+
+  it('recognizes donut + portal already-scoped rules without double-wrapping', () => {
+    const donutRuleOpts = {
+      appName: 'test-app',
+      scopeRoot: '[data-qk-scope="test-app"], [data-qk-portal="test-app"]',
+      scopeLimit: '[data-qk-scope]:not([data-qk-scope="test-app"])',
+    };
+    const scoped =
+      '@scope ([data-qk-scope="test-app"], [data-qk-portal="test-app"]) to ([data-qk-scope]:not([data-qk-scope="test-app"])) { .foo { color: red; } }';
+    expect(transpileStyleRule(scoped, donutRuleOpts)).toBe(scoped);
   });
 
   it('prefixes @keyframes name and wraps in @scope', () => {

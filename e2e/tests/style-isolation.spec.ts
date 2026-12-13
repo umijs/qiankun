@@ -801,7 +801,7 @@ test.describe('runtime style isolation (@scope)', () => {
       cssomStyle.sheet!.insertRule(String.raw`.w-1\/2 { border-top: 3px solid rgb(12, 34, 56); }`, 0);
       cssomStyle.sheet!.insertRule('.tw-cssom-anim { animation: twPulse 10s paused both; }', 1);
       cssomStyle.sheet!.insertRule(
-        String.raw`@scope ([data-name="sub-classic"]) { .hover\:bg-blue-500 { letter-spacing: 4px; } }`,
+        String.raw`@scope ([data-qk-scope="sub-classic"], [data-qk-portal="sub-classic"]) to ([data-qk-scope]:not([data-qk-scope="sub-classic"])) { .hover\:bg-blue-500 { letter-spacing: 4px; } }`,
         2,
       );
     });
@@ -910,5 +910,245 @@ test.describe('runtime style isolation (@scope)', () => {
       await remountApp(page, 'sub-classic');
       expect(await probeAndMeasure()).toEqual(expected);
     }
+  });
+
+  test('modern UI CSS semantics: Tailwind v4 @property/@layer, AntD :root/html.dark/Portal, SVG url(#clip0), and incremental style TextNode', async ({
+    page,
+  }) => {
+    await loadApp(page, 'sub-classic', { sandbox: { styleIsolation: true } });
+
+    await page.evaluate(() => {
+      const container = document.querySelector('[data-name="sub-classic"]')!;
+      const head = container.querySelector('qiankun-head')!;
+
+      // Tailwind v4 (@property + statement @layer + block @layer) + AntD 5 (:root + html.dark + html[data-theme="dark"])
+      // + SVG internal fragment url(#clip0) + fake rules inside comments/strings.
+      const ecoStyle = document.createElement('style');
+      ecoStyle.dataset.testid = 'ecosystem-style';
+      ecoStyle.textContent = `
+        /* @import "https://blocked.example/fake.css"; @font-face { font-family: "Fake"; } */
+        @layer properties;
+        @layer theme, base, utilities;
+        @property --tw-accent {
+          syntax: "<color>";
+          inherits: false;
+          initial-value: rgb(99, 102, 241);
+        }
+        @layer utilities {
+          .tw-layer-probe { color: rgb(16, 185, 129); }
+        }
+        @layer base {
+          .tw-layer-probe { color: rgb(239, 68, 68); }
+        }
+        :root, :host {
+          --ant-bg: rgb(250, 250, 250);
+          --ant-fg: rgb(30, 30, 30);
+        }
+        html.dark {
+          --ant-bg: rgb(20, 20, 20);
+          --ant-fg: rgb(245, 245, 245);
+        }
+        .ant-card {
+          background-color: var(--ant-bg);
+          color: var(--ant-fg);
+          border: 1px solid rgb(200, 200, 200);
+          content: "url(#fake) @property --x {}";
+        }
+        html.dark .ant-card {
+          border-color: rgb(56, 189, 248);
+        }
+        html[data-theme="dark"] .ant-btn {
+          background-color: rgb(37, 99, 235);
+        }
+        .svg-probe {
+          clip-path: url(#qk-clip0);
+          filter: url("#qk-filter0");
+        }
+        .prop-probe {
+          color: var(--tw-accent);
+        }
+      `;
+      head.appendChild(ecoStyle);
+
+      // styled-components / emotion dev-mode incremental TextNode writes on an already-mounted <style>.
+      const devStyle = document.createElement('style');
+      devStyle.dataset.testid = 'dev-textnode-style';
+      head.appendChild(devStyle);
+      devStyle.appendChild(document.createTextNode('.dev-node-1 { color: rgb(147, 51, 234); }'));
+      devStyle.appendChild(document.createTextNode('h1 { text-decoration-line: underline; }'));
+
+      // Incremental textContent += must keep both old and new rules working (no nested same-@scope).
+      const incStyle = document.createElement('style');
+      incStyle.dataset.testid = 'inc-textcontent-style';
+      head.appendChild(incStyle);
+      incStyle.textContent = '.inc-old { color: rgb(12, 74, 110); }';
+      incStyle.textContent += '.inc-new { background-color: rgb(254, 240, 138); }';
+
+      // Mount probes inside micro-app container, inside a body Portal, and in host.
+      const subMount = document.createElement('div');
+      subMount.dataset.testid = 'eco-sub';
+      subMount.innerHTML = `
+        <svg width="0" height="0">
+          <defs>
+            <clipPath id="qk-clip0"><rect width="10" height="10" /></clipPath>
+            <filter id="qk-filter0"><feGaussianBlur stdDeviation="1" /></filter>
+          </defs>
+        </svg>
+        <div class="tw-layer-probe" data-p="layer">layer</div>
+        <div class="prop-probe" data-p="prop">prop</div>
+        <div class="ant-card" data-p="card">card</div>
+        <button class="ant-btn" data-p="btn">btn</button>
+        <div class="svg-probe" data-p="svg">svg</div>
+        <div class="dev-node-1" data-p="dev1">dev1</div>
+        <div class="inc-old inc-new" data-p="inc">inc</div>
+      `;
+      container.appendChild(subMount);
+
+      const portal = document.createElement('div');
+      portal.dataset.testid = 'eco-portal';
+      portal.setAttribute('data-qk-portal', 'sub-classic');
+      portal.innerHTML = `
+        <div class="ant-card" data-p="card">portal-card</div>
+        <button class="ant-btn" data-p="btn">portal-btn</button>
+        <div class="dev-node-1" data-p="dev1">portal-dev1</div>
+      `;
+      document.body.appendChild(portal);
+
+      const hostProbe = document.createElement('div');
+      hostProbe.dataset.testid = 'eco-host';
+      hostProbe.innerHTML = `
+        <div class="tw-layer-probe" data-p="layer">host-layer</div>
+        <div class="ant-card" data-p="card">host-card</div>
+        <div class="dev-node-1" data-p="dev1">host-dev1</div>
+      `;
+      document.body.appendChild(hostProbe);
+    });
+
+    const readState = () =>
+      page.evaluate(() => {
+        const q = (rootTestId: string, probe: string) =>
+          getComputedStyle(document.querySelector(`[data-testid="${rootTestId}"] [data-p="${probe}"]`)!);
+        return {
+          sub: {
+            layerColor: q('eco-sub', 'layer').color,
+            propColor: q('eco-sub', 'prop').color,
+            cardBg: q('eco-sub', 'card').backgroundColor,
+            cardFg: q('eco-sub', 'card').color,
+            cardBorder: q('eco-sub', 'card').borderTopColor,
+            btnBg: q('eco-sub', 'btn').backgroundColor,
+            svgClipPath: q('eco-sub', 'svg').clipPath,
+            svgFilter: q('eco-sub', 'svg').filter,
+            dev1Color: q('eco-sub', 'dev1').color,
+            incColor: q('eco-sub', 'inc').color,
+            incBg: q('eco-sub', 'inc').backgroundColor,
+          },
+          portal: {
+            cardBg: q('eco-portal', 'card').backgroundColor,
+            cardFg: q('eco-portal', 'card').color,
+            cardBorder: q('eco-portal', 'card').borderTopColor,
+            btnBg: q('eco-portal', 'btn').backgroundColor,
+            dev1Color: q('eco-portal', 'dev1').color,
+          },
+          host: {
+            layerColor: q('eco-host', 'layer').color,
+            cardBg: q('eco-host', 'card').backgroundColor,
+            dev1Color: q('eco-host', 'dev1').color,
+            titleDecor: getComputedStyle(document.querySelector('#main-title')!).textDecorationLine,
+          },
+        };
+      });
+
+    try {
+      // Light mode assertions
+      const light = await readState();
+      expect(light.sub.layerColor).toBe('rgb(16, 185, 129)');
+      expect(light.sub.propColor).toBe('rgb(99, 102, 241)');
+      expect(light.sub.cardBg).toBe('rgb(250, 250, 250)');
+      expect(light.sub.cardFg).toBe('rgb(30, 30, 30)');
+      expect(light.sub.cardBorder).toBe('rgb(200, 200, 200)');
+      expect(light.sub.svgClipPath).toBe('url("#qk-clip0")');
+      expect(light.sub.svgFilter).toBe('url("#qk-filter0")');
+      expect(light.sub.dev1Color).toBe('rgb(147, 51, 234)');
+      expect(light.sub.incColor).toBe('rgb(12, 74, 110)');
+      expect(light.sub.incBg).toBe('rgb(254, 240, 138)');
+      // Portal inherits :root tokens & scoped styles
+      expect(light.portal.cardBg).toBe('rgb(250, 250, 250)');
+      expect(light.portal.cardFg).toBe('rgb(30, 30, 30)');
+      expect(light.portal.dev1Color).toBe('rgb(147, 51, 234)');
+      // Host stays completely unaffected
+      expect(light.host.layerColor).toBe('rgb(0, 0, 0)');
+      expect(light.host.cardBg).toBe('rgba(0, 0, 0, 0)');
+      expect(light.host.dev1Color).toBe('rgb(0, 0, 0)');
+      expect(light.host.titleDecor).toBe('none');
+
+      // Switch host <html> to dark mode (class="dark" + data-theme="dark")
+      await page.evaluate(() => {
+        document.documentElement.classList.add('dark');
+        document.documentElement.setAttribute('data-theme', 'dark');
+      });
+
+      const dark = await readState();
+      expect(dark.sub.cardBg).toBe('rgb(20, 20, 20)');
+      expect(dark.sub.cardFg).toBe('rgb(245, 245, 245)');
+      expect(dark.sub.cardBorder).toBe('rgb(56, 189, 248)');
+      expect(dark.sub.btnBg).toBe('rgb(37, 99, 235)');
+      expect(dark.portal.cardBg).toBe('rgb(20, 20, 20)');
+      expect(dark.portal.cardFg).toBe('rgb(245, 245, 245)');
+      expect(dark.portal.cardBorder).toBe('rgb(56, 189, 248)');
+      expect(dark.portal.btnBg).toBe('rgb(37, 99, 235)');
+      expect(dark.host.cardBg).toBe('rgba(0, 0, 0, 0)');
+    } finally {
+      await page.evaluate(() => {
+        document.documentElement.classList.remove('dark');
+        document.documentElement.removeAttribute('data-theme');
+        document.querySelector('[data-testid="eco-portal"]')?.remove();
+        document.querySelector('[data-testid="eco-host"]')?.remove();
+      });
+    }
+  });
+
+  test('donut @scope blocks outer styles from leaking into nested micro-app without punching holes on business data-name elements', async ({
+    page,
+  }) => {
+    await loadApp(page, 'sub-nested', { sandbox: { styleIsolation: true } });
+
+    const colors = await page.evaluate(() => {
+      const outer = document.querySelector('[data-name="sub-nested"]')!;
+      const inner = document.querySelector('[data-name="nested-inner"]')!;
+
+      // Inject an outer app style that targets `.donut-probe`.
+      const outerStyle = document.createElement('style');
+      outerStyle.textContent = '.donut-probe { color: rgb(220, 38, 38); }';
+      outer.querySelector(':scope > qiankun-head')!.appendChild(outerStyle);
+
+      // Business DOM inside outer carrying `data-name="header"` must NOT be excluded by donut limit.
+      const bizHeader = document.createElement('div');
+      bizHeader.setAttribute('data-name', 'header');
+      const bizTarget = document.createElement('span');
+      bizTarget.className = 'donut-probe';
+      bizTarget.textContent = 'business header';
+      bizHeader.appendChild(bizTarget);
+      outer.appendChild(bizHeader);
+
+      // Inner micro-app DOM carrying `data-qk-scope="nested-inner"` MUST be excluded from outer's scope.
+      const innerTarget = document.createElement('span');
+      innerTarget.className = 'donut-probe';
+      innerTarget.textContent = 'inner app';
+      inner.appendChild(innerTarget);
+
+      return {
+        outerScopeAttr: outer.getAttribute('data-qk-scope'),
+        innerScopeAttr: inner.getAttribute('data-qk-scope'),
+        bizColor: getComputedStyle(bizTarget).color,
+        innerColor: getComputedStyle(innerTarget).color,
+      };
+    });
+
+    expect(colors).toEqual({
+      outerScopeAttr: 'sub-nested',
+      innerScopeAttr: 'nested-inner',
+      bizColor: 'rgb(220, 38, 38)',
+      innerColor: 'rgb(0, 0, 0)',
+    });
   });
 });

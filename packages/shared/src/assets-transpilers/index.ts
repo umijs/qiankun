@@ -4,7 +4,7 @@
  */
 import transpileLink from './link';
 import transpileScript, { getAssetScope } from './script';
-import transpileStyle, { setStyleText } from './style';
+import transpileStyle, { setStyleText, transpileStyleTextNode } from './style';
 import { type AssetsTranspilerOpts } from './types';
 
 /**
@@ -75,8 +75,21 @@ export function transpileStyleContent(
   }
 }
 
+/** Transpile a Text node in place before incremental insertion into an owned live `<style>`. */
+export function transpileStyleNode(text: Text, baseURI: string, opts: AssetsTranspilerOpts): void {
+  if (opts.styleIsolation) {
+    transpileStyleTextNode(text, {
+      ...opts.styleIsolation,
+      baseURL: baseURI,
+      fetch: opts.fetch,
+      signal: getAssetScope(opts.compartment ?? opts.fetch).controller.signal,
+    });
+  }
+}
+
 export { isValidJavaScriptType } from './utils';
 export { transpileStyleText, transpileStyleRule } from './style';
+export { resolveCssUrls, rewriteRootSelectors, scanCssImports } from './css';
 export type { StyleTranspilerOpts } from './style';
 export { clearStylesheetCache, getStylesheetCacheStats } from './link';
 export { attachChildAssetOwner, disposeCompartmentAssets } from './script';

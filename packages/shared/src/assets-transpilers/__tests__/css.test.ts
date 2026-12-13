@@ -217,4 +217,17 @@ describe('existing scope boundaries', () => {
     expect(isScopedStyleText(localScopeRule, root)).toBe(false);
     expect(transpileStyleRule(localScopeRule, opts)).toBe(`@scope (${root}) { ${localScopeRule} }`);
   });
+
+  it('validates donut scope limits accurately', () => {
+    const donutRoot = '[data-qk-scope="app"], [data-qk-portal="app"]';
+    const donutLimit = '[data-qk-scope]:not([data-qk-scope="app"])';
+    const matching = `@scope (${donutRoot}) to (${donutLimit}) { .a { color: red; } }`;
+    const missingLimit = `@scope (${donutRoot}) { .a { color: red; } }`;
+    const wrongLimit = `@scope (${donutRoot}) to ([data-name]) { .a { color: red; } }`;
+
+    expect(isScopedStyleText(matching, donutRoot, donutLimit)).toBe(true);
+    expect(isScopedStyleText(missingLimit, donutRoot, donutLimit)).toBe(false);
+    expect(isScopedStyleText(wrongLimit, donutRoot, donutLimit)).toBe(false);
+    expect(isScopedStyleText(matching, donutRoot)).toBe(false);
+  });
 });

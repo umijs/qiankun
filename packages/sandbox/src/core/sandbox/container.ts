@@ -1,6 +1,9 @@
 import { type StyleIsolationOpts } from '@qiankunjs/shared';
 import { nativeDocument, qiankunHeadTagName } from '../../consts';
 
+export const QIANKUN_SCOPE_ATTR = 'data-qk-scope';
+export const QIANKUN_PORTAL_ATTR = 'data-qk-portal';
+
 export interface SandboxContainerPreparation {
   styleIsolation: StyleIsolationOpts;
   cleanup: () => void;
@@ -11,17 +14,79 @@ interface HeadPreparationState {
   owners: Set<symbol>;
 }
 
-interface NamePreparationState {
-  originalHadName: boolean;
-  originalName: string | null;
-  owners: Array<{ appName: string; token: symbol }>;
+interface AttributePreparationState {
+  originalHadAttr: boolean;
+  originalValue: string | null;
+  owners: Array<{ value: string; token: symbol }>;
 }
 
 const headPreparationStates = new WeakMap<HTMLElement, HeadPreparationState>();
-const namePreparationStates = new WeakMap<HTMLElement, NamePreparationState>();
+const attributePreparationStates = new Map<string, WeakMap<HTMLElement, AttributePreparationState>>();
+
+function escapeCssAttributeValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function getAttributeStateMap(attrName: string): WeakMap<HTMLElement, AttributePreparationState> {
+  let map = attributePreparationStates.get(attrName);
+  if (!map) {
+    map = new WeakMap();
+    attributePreparationStates.set(attrName, map);
+  }
+  return map;
+}
+
+function prepareContainerAttribute(container: HTMLElement, attrName: string, value: string): () => void {
+  const states = getAttributeStateMap(attrName);
+  let state = states.get(container);
+  if (!state) {
+    state = {
+      originalHadAttr: container.hasAttribute(attrName),
+      originalValue: container.getAttribute(attrName),
+      owners: [],
+    };
+    states.set(container, state);
+  }
+  const token = Symbol(`sandbox-container-${attrName}-owner`);
+  state.owners.push({ value, token });
+  container.setAttribute(attrName, value);
+
+  let cleaned = false;
+  return () => {
+    if (cleaned) return;
+    cleaned = true;
+    const currentState = states.get(container);
+    if (currentState !== state) return;
+    const ownerIndex = currentState.owners.findIndex((owner) => owner.token === token);
+    if (ownerIndex < 0) return;
+    const wasCurrentOwner = ownerIndex === currentState.owners.length - 1;
+    currentState.owners.splice(ownerIndex, 1);
+    if (!wasCurrentOwner || container.getAttribute(attrName) !== value) {
+      if (!currentState.owners.length) states.delete(container);
+      return;
+    }
+
+    const previousOwner = currentState.owners.at(-1);
+    if (previousOwner) {
+      container.setAttribute(attrName, previousOwner.value);
+      return;
+    }
+    if (currentState.originalHadAttr && currentState.originalValue !== null) {
+      container.setAttribute(attrName, currentState.originalValue);
+    } else {
+      container.removeAttribute(attrName);
+    }
+    states.delete(container);
+  };
+}
 
 export function createStyleIsolationOpts(appName: string): StyleIsolationOpts {
-  return { appName, scopeRoot: `[data-name="${appName}"]` };
+  const escaped = escapeCssAttributeValue(appName);
+  return {
+    appName,
+    scopeRoot: `[${QIANKUN_SCOPE_ATTR}="${escaped}"], [${QIANKUN_PORTAL_ATTR}="${escaped}"]`,
+    scopeLimit: `[${QIANKUN_SCOPE_ATTR}]:not([${QIANKUN_SCOPE_ATTR}="${escaped}"])`,
+  };
 }
 
 export function ensureSandboxContainerHead(container: HTMLElement): {
@@ -69,45 +134,14 @@ export function ensureSandboxContainerHead(container: HTMLElement): {
 }
 
 export function prepareSandboxContainerName(container: HTMLElement, appName: string): () => void {
-  let state = namePreparationStates.get(container);
-  if (!state) {
-    state = {
-      originalHadName: container.hasAttribute('data-name'),
-      originalName: container.getAttribute('data-name'),
-      owners: [],
-    };
-    namePreparationStates.set(container, state);
-  }
-  const token = Symbol('sandbox-container-name-owner');
-  state.owners.push({ appName, token });
-  container.dataset.name = appName;
-
+  const cleanupName = prepareContainerAttribute(container, 'data-name', appName);
+  const cleanupScope = prepareContainerAttribute(container, QIANKUN_SCOPE_ATTR, appName);
   let cleaned = false;
   return () => {
     if (cleaned) return;
     cleaned = true;
-    const currentState = namePreparationStates.get(container);
-    if (currentState !== state) return;
-    const ownerIndex = currentState.owners.findIndex((owner) => owner.token === token);
-    if (ownerIndex < 0) return;
-    const wasCurrentOwner = ownerIndex === currentState.owners.length - 1;
-    currentState.owners.splice(ownerIndex, 1);
-    if (!wasCurrentOwner || container.dataset.name !== appName) {
-      if (!currentState.owners.length) namePreparationStates.delete(container);
-      return;
-    }
-
-    const previousOwner = currentState.owners.at(-1);
-    if (previousOwner) {
-      container.dataset.name = previousOwner.appName;
-      return;
-    }
-    if (currentState.originalHadName && currentState.originalName !== null) {
-      container.setAttribute('data-name', currentState.originalName);
-    } else {
-      container.removeAttribute('data-name');
-    }
-    namePreparationStates.delete(container);
+    cleanupScope();
+    cleanupName();
   };
 }
 

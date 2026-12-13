@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import type { AssetsTranspilerOpts, ScriptTranspilerOpts } from '@qiankunjs/shared';
+import type { AssetsTranspilerOpts, ScriptTranspilerOpts, StyleIsolationOpts } from '@qiankunjs/shared';
 /**
  * @author Kuitos
  * @since 2019-10-21
@@ -70,9 +70,17 @@ const defineNonEnumerableProperty = (target: unknown, key: string | symbol, valu
   });
 };
 
-const styledComponentCSSRulesMap = new WeakMap<HTMLStyleElement, CSSRuleList>();
+interface RecordedStyledComponentRules {
+  cssRules: CSSRuleList;
+  styleIsolation?: StyleIsolationOpts;
+}
 
-export function recordStyledComponentsCSSRules(styleElements: HTMLStyleElement[]): void {
+const styledComponentCSSRulesMap = new WeakMap<HTMLStyleElement, RecordedStyledComponentRules>();
+
+export function recordStyledComponentsCSSRules(
+  styleElements: HTMLStyleElement[],
+  styleIsolation?: StyleIsolationOpts,
+): void {
   styleElements.forEach((styleElement) => {
     /*
      With a styled-components generated style element, we need to record its cssRules for restore next re-mounting time.
@@ -82,14 +90,22 @@ export function recordStyledComponentsCSSRules(styleElements: HTMLStyleElement[]
     if (styleElement instanceof HTMLStyleElement && isStyledComponentsLike(styleElement)) {
       if (styleElement.sheet) {
         // record the original css rules of the style element for restore
-        styledComponentCSSRulesMap.set(styleElement, styleElement.sheet.cssRules);
+        styledComponentCSSRulesMap.set(styleElement, {
+          cssRules: styleElement.sheet.cssRules,
+          styleIsolation,
+        });
       }
     }
   });
 }
 
 export function getStyledElementCSSRules(styledElement: HTMLStyleElement): CSSRuleList | undefined {
-  return styledComponentCSSRulesMap.get(styledElement);
+  return styledComponentCSSRulesMap.get(styledElement)?.cssRules;
+}
+
+function isSameStyleIsolation(a?: StyleIsolationOpts, b?: StyleIsolationOpts): boolean {
+  if (!a || !b) return false;
+  return a.appName === b.appName && a.scopeRoot === b.scopeRoot && a.scopeLimit === b.scopeLimit;
 }
 
 /**
@@ -479,9 +495,16 @@ export function getNewRemoveChild(
   return removeChildInSandbox;
 }
 
+export interface RebuildCSSRulesOptions {
+  /** Native `CSSStyleSheet.prototype.insertRule` used to replay already-transpiled rules without re-tokenizing. */
+  nativeInsertRule?: typeof CSSStyleSheet.prototype.insertRule;
+  styleIsolation?: StyleIsolationOpts;
+}
+
 export function rebuildCSSRules(
   styleSheetElements: Array<HTMLStyleElement | HTMLLinkElement>,
   reAppendElement: (stylesheetElement: HTMLStyleElement | HTMLLinkElement) => Promise<boolean>,
+  options?: RebuildCSSRulesOptions,
 ): Array<Promise<void>> {
   return styleSheetElements.map(async (styleSheetElement) => {
     // re-append the dynamic stylesheet to sub-app container
@@ -493,13 +516,24 @@ export function rebuildCSSRules(
       check the spec https://www.w3.org/TR/cssom-1/#associated-css-style-sheet
        */
       if (styleSheetElement instanceof HTMLStyleElement && isStyledComponentsLike(styleSheetElement)) {
-        const cssRules = getStyledElementCSSRules(styleSheetElement);
-        if (cssRules) {
+        const recorded = styledComponentCSSRulesMap.get(styleSheetElement);
+        if (recorded) {
+          const { cssRules, styleIsolation: recordedIsolation } = recorded;
+          const useNativeInsert =
+            Boolean(options?.nativeInsertRule) && isSameStyleIsolation(recordedIsolation, options?.styleIsolation);
           // eslint-disable-next-line no-plusplus
           for (let i = 0; i < cssRules.length; i++) {
             const cssRule = cssRules[i];
             const cssStyleSheetElement = styleSheetElement.sheet as CSSStyleSheet;
-            cssStyleSheetElement.insertRule(cssRule.cssText, cssStyleSheetElement.cssRules.length);
+            if (useNativeInsert) {
+              options!.nativeInsertRule!.call(
+                cssStyleSheetElement,
+                cssRule.cssText,
+                cssStyleSheetElement.cssRules.length,
+              );
+            } else {
+              cssStyleSheetElement.insertRule(cssRule.cssText, cssStyleSheetElement.cssRules.length);
+            }
           }
         }
       }
