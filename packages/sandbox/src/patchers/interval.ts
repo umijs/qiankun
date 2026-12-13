@@ -39,6 +39,7 @@ function createTimerLedger() {
   const boot = new Set<TimerEntry>();
   let accepting: Set<TimerEntry> | undefined = boot;
   let bootAttached = true;
+  let paused = false;
   let disposed = false;
   let syntheticId = 1_000_000_000;
 
@@ -61,11 +62,17 @@ function createTimerLedger() {
 
   const register = (pool: Map<number, TimerEntry>, owner: Set<TimerEntry>, start: TimerEntry['start']): number => {
     const entry: TimerEntry = { id: 0, pool, owner, start };
-    const { nativeId, stop } = start(entry);
-    let id = nativeId;
-    while (pool.has(id)) id = ++syntheticId;
+    let id: number;
+    if (paused) {
+      id = ++syntheticId;
+      while (pool.has(id)) id = ++syntheticId;
+    } else {
+      const { nativeId, stop } = start(entry);
+      id = nativeId;
+      while (pool.has(id)) id = ++syntheticId;
+      entry.stop = stop;
+    }
     entry.id = id;
-    entry.stop = stop;
     owner.add(entry);
     pool.set(id, entry);
     return id;
@@ -140,6 +147,7 @@ function createTimerLedger() {
     cancelAnimationFrame,
     enterMount() {
       if (disposed) return noop;
+      paused = false;
       retireMount();
       const mine = new Set<TimerEntry>();
       accepting = mine;
@@ -150,15 +158,36 @@ function createTimerLedger() {
     detachBootstrap() {
       if (accepting === boot) accepting = undefined;
       bootAttached = false;
+      paused = false;
       for (const e of boot) detach(e);
     },
     reattachBootstrap() {
       if (disposed || bootAttached) return;
       bootAttached = true;
+      if (paused) return;
       for (const e of boot) attach(e);
+    },
+    pause() {
+      if (disposed || paused) return;
+      paused = true;
+      for (const e of boot) detach(e);
+      if (accepting && accepting !== boot) {
+        for (const e of accepting) detach(e);
+      }
+    },
+    resume() {
+      if (disposed || !paused) return;
+      paused = false;
+      if (bootAttached) {
+        for (const e of boot) attach(e);
+      }
+      if (accepting && accepting !== boot) {
+        for (const e of accepting) attach(e);
+      }
     },
     dispose() {
       disposed = true;
+      paused = false;
       retireMount();
       bootAttached = false;
       for (const e of boot) drop(e);
@@ -203,6 +232,14 @@ export function mountInterval(compartment: PluginCompartment): Free {
     freeMount();
     return noopRebuild;
   };
+}
+
+export function pauseInterval(compartment: PluginCompartment): void {
+  timerLedgers.get(compartment)?.pause();
+}
+
+export function resumeInterval(compartment: PluginCompartment): void {
+  timerLedgers.get(compartment)?.resume();
 }
 
 export function disposeInterval(compartment: PluginCompartment): void {

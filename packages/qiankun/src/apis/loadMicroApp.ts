@@ -1,7 +1,7 @@
 import { AppOrParcelStatus, mountRootParcel, type Parcel, type ParcelConfigObject } from '@qiankunjs/single-spa';
 import { Deferred, warn } from '@qiankunjs/shared';
 import { IdleInstanceCache } from '../core/idleInstanceCache';
-import loadApp, { type ParcelConfigObjectGetter } from '../core/loadApp';
+import loadApp, { type KeepAliveParcelConfig, type ParcelConfigObjectGetter } from '../core/loadApp';
 import { QiankunError } from '../error';
 import { type AppConfiguration, type LifeCycles, type LoadableApp, type MicroApp, type ObjectType } from '../types';
 import { toArray, withAbortSignal } from '../utils';
@@ -10,7 +10,7 @@ import { start, started } from './registerMicroApps';
 interface Instance {
   container: HTMLElement;
   parcel?: Parcel;
-  config?: ParcelConfigObject;
+  config?: KeepAliveParcelConfig;
   props: ObjectType;
   /**
    * Every operation requested through the handle or already entered by single-spa, mapped to
@@ -18,18 +18,20 @@ interface Instance {
    */
   operations: Map<Promise<unknown>, boolean>;
   /**
-   * Tail of the public mount and unmount requests, starting with the initial mount. Each request
-   * runs once the ones before it settled, so the last request decides the final state.
+   * Tail of the public mount, unmount, pause and resume requests, starting with the initial mount.
+   * Each request runs once the ones before it settled, so the last request decides the final state.
    */
   lifecycle: Promise<unknown>;
   /** The latest lifecycle request; the initial mount counts as one. */
-  lastRequest: 'mount' | 'unmount';
+  lastRequest: 'mount' | 'unmount' | 'pause' | 'resume';
   /**
    * Why the latest mount attempt failed (its load, bootstrap or mount), cleared once a mount
    * succeeds. An unmount with nothing to unmount carries it as the cause.
    */
   failure?: unknown;
   active: boolean;
+  paused: boolean;
+  updating?: Promise<unknown>;
   done: Deferred<void>;
   /** Tick of the latest unmount requested through the handle, to order draining generations. */
   unmountRequestedAt?: number;
@@ -46,6 +48,8 @@ interface Generation {
   container?: HTMLElement;
   /** Reclamation allows retained handles to cold-load; explicit unload remains terminal. */
   reclaimed?: boolean;
+  /** True while the active instance is suspended in keep-alive pause; excludes generation reuse. */
+  paused: boolean;
   /** Set once the load succeeded. */
   getter?: ParcelConfigObjectGetter;
   /** Settles with the first instance's bootstrap; later instances share its outcome. */
@@ -132,6 +136,7 @@ function isIdle(generation: Generation): boolean {
   return Boolean(
     generation.getter &&
     !generation.unloading &&
+    !generation.paused &&
     !generation.instances.size &&
     !generation.getter.loadPhaseOpen &&
     !generation.getter.occupiesContainer,
@@ -139,17 +144,18 @@ function isIdle(generation: Generation): boolean {
 }
 
 /**
- * Draining: loaded, not being unloaded, its entry no longer streaming, and the last request of
- * every instance it still tracks is an unmount — an instance still mounting counts once it was
- * asked to unmount, since its unmount runs right after that mount. The unmounting predecessor may
- * still hold its mount hold ②; that is fine, since a newcomer targets another container and waits
- * for the predecessor in the generation queue anyway. An open load phase ① is not: the entry is
- * still being written into the old container.
+ * Draining: loaded, not being unloaded, not paused in keep-alive, its entry no longer streaming,
+ * and the last request of every instance it still tracks is an unmount — an instance still mounting
+ * counts once it was asked to unmount, since its unmount runs right after that mount. The unmounting
+ * predecessor may still hold its mount hold ②; that is fine, since a newcomer targets another
+ * container and waits for the predecessor in the generation queue anyway. An open load phase ① is
+ * not: the entry is still being written into the old container.
  */
 function isDraining(generation: Generation): boolean {
   return Boolean(
     generation.getter &&
     !generation.unloading &&
+    !generation.paused &&
     !generation.getter.loadPhaseOpen &&
     generation.instances.size &&
     [...generation.instances].every(({ lastRequest }) => lastRequest === 'unmount'),
@@ -261,6 +267,10 @@ function request(
 }
 
 function finish(instance: Instance, generation: Generation): void {
+  if (instance.paused) {
+    instance.paused = false;
+    generation.paused = false;
+  }
   instance.active = false;
   instance.done.resolve();
   const index = generation.queue.indexOf(instance);
@@ -326,6 +336,7 @@ function unloadGeneration(generation: Generation, reason: unknown = unloadedErro
         }
         generation.instances.clear();
         generation.queue.length = 0;
+        generation.paused = false;
         generation.config = undefined;
         generation.getter = undefined;
         generation.container = undefined;
@@ -388,6 +399,8 @@ export function loadMicroApp<T extends ObjectType>(
       return cycle.handle.mount();
     },
     unmount: () => cycle.handle.unmount(),
+    pause: () => cycle.handle.pause(),
+    resume: () => cycle.handle.resume(),
     get update() {
       return cycle.handle.update ? update : undefined;
     },
@@ -412,6 +425,7 @@ function loadMicroAppCycle<T extends ObjectType>(
       name,
       entry,
       container,
+      paused: false,
       idleSince: 0,
       bootstrapped: new Deferred<void>(),
       stopped: new AbortController(),
@@ -481,6 +495,7 @@ function createHandle(
     lifecycle: Promise.resolve(),
     lastRequest: 'mount',
     active: false,
+    paused: false,
     done: new Deferred<void>(),
   };
   generation.instances.add(instance);
@@ -624,6 +639,45 @@ function createHandle(
       });
       return operation.then((result) => (handedToUnload ? generation.unloading!.then(() => null) : result));
     },
+    pause: async () => {
+      if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+      await request(instance, generation, 'pause', async () => {
+        if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+        if (instance.paused) return null;
+        if (instance.updating) {
+          await instance.updating.catch(() => undefined);
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unload may abort while update settles
+          if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+        }
+        const status = instance.parcel!.getStatus();
+        if (status !== AppOrParcelStatus.MOUNTED) {
+          throw notMountedError(generation.name, instance.failure);
+        }
+        await instance.config?.pause?.({ ...instance.props, ...app.props });
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unload may abort while app pause hook is pending
+        if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+        instance.paused = true;
+        generation.paused = true;
+        return null;
+      });
+    },
+    resume: async () => {
+      if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+      await request(instance, generation, 'resume', async () => {
+        if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+        const status = instance.parcel!.getStatus();
+        if (status !== AppOrParcelStatus.MOUNTED) {
+          throw notMountedError(generation.name, instance.failure);
+        }
+        if (!instance.paused) return null;
+        instance.paused = false;
+        generation.paused = false;
+        await instance.config?.resume?.({ ...instance.props, ...app.props });
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unload may abort while app resume hook is pending
+        if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+        return null;
+      });
+    },
     get update() {
       return instance.parcel?.update
         ? (nextProps: ObjectType) => {
@@ -631,7 +685,8 @@ function createHandle(
             if (instance.parcel!.getStatus() !== AppOrParcelStatus.MOUNTED) {
               return Promise.reject(new TypeError(`App ${generation.name} is not mounted`));
             }
-            return observed(track(instance, generation, instance.parcel!.update!(nextProps)))
+            const prevUpdating = instance.updating;
+            const updating = observed(track(instance, generation, instance.parcel!.update!(nextProps)))
               .then((result: unknown) => {
                 app = { ...app, props: nextProps };
                 return result;
@@ -641,6 +696,17 @@ function createHandle(
                 void unloadGeneration(generation).catch(() => undefined);
                 throw error;
               });
+            const settledCurrent = updating.then(
+              () => undefined,
+              () => undefined,
+            );
+            const trackedUpdating: Promise<void> = (
+              prevUpdating ? Promise.all([prevUpdating, settledCurrent]).then(() => undefined) : settledCurrent
+            ).then(() => {
+              if (instance.updating === trackedUpdating) instance.updating = undefined;
+            });
+            instance.updating = trackedUpdating;
+            return updating;
           }
         : undefined;
     },

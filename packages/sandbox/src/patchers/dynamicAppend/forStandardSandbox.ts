@@ -127,6 +127,79 @@ const replayedStylesheets = (sharedState.replayedStylesheets ??= {
 const activeHeadPatchers = new WeakMap<PluginCompartment, (headElement: HTMLHeadElement) => void>();
 const documentListenerLedgers = new WeakMap<PluginCompartment, EventListenerLedger>();
 
+interface StylesheetPauseState {
+  sheetDisabledStates: WeakMap<CSSStyleSheet, boolean>;
+  linkDisabledStates: WeakMap<HTMLLinkElement, boolean>;
+  trackedElements: Set<HTMLStyleElement | HTMLLinkElement>;
+  pendingLoadCleanups: Map<HTMLLinkElement, () => void>;
+}
+
+const stylesheetPauseStates = new WeakMap<PluginCompartment, StylesheetPauseState>();
+
+function disableStylesheetElement(
+  element: HTMLStyleElement | HTMLLinkElement,
+  state: StylesheetPauseState,
+  sandboxConfig: SandboxConfig,
+): void {
+  state.trackedElements.add(element);
+  const { sheet } = element;
+  if (sheet) {
+    if (!state.sheetDisabledStates.has(sheet)) {
+      state.sheetDisabledStates.set(sheet, sheet.disabled);
+    }
+    sheet.disabled = true;
+    return;
+  }
+  if (element.tagName === 'LINK') {
+    const link = element as HTMLLinkElement;
+    if (!state.linkDisabledStates.has(link)) {
+      state.linkDisabledStates.set(link, Boolean(link.disabled));
+    }
+    link.disabled = true;
+    if (!state.pendingLoadCleanups.has(link)) {
+      const originalDisabled = state.linkDisabledStates.get(link) ?? false;
+      const onLoad = () => {
+        cleanup();
+        if (sandboxConfig.paused && link.sheet) {
+          if (!state.sheetDisabledStates.has(link.sheet)) {
+            state.sheetDisabledStates.set(link.sheet, originalDisabled);
+          }
+          link.sheet.disabled = true;
+        }
+      };
+      const cleanup = () => {
+        link.removeEventListener('load', onLoad);
+        state.pendingLoadCleanups.delete(link);
+      };
+      state.pendingLoadCleanups.set(link, cleanup);
+      link.addEventListener('load', onLoad, { once: true });
+    }
+  }
+}
+
+function clearStylesheetPauseState(compartment: PluginCompartment, sandboxConfig?: SandboxConfig): void {
+  if (sandboxConfig) {
+    sandboxConfig.paused = false;
+    sandboxConfig.onPausedStylesheetAttached = undefined;
+  }
+  const state = stylesheetPauseStates.get(compartment);
+  if (!state) return;
+  state.pendingLoadCleanups.forEach((cleanup) => cleanup());
+  state.pendingLoadCleanups.clear();
+  // Restore synthetic `disabled` set on unloaded <link> nodes so warm remount's cloneNode(true)
+  // never inherits a stale disabled attribute; static <style> sheets stay disabled until DOM wipe.
+  state.trackedElements.forEach((element) => {
+    if (element.tagName === 'LINK') {
+      const link = element as HTMLLinkElement;
+      if (state.linkDisabledStates.has(link)) {
+        link.disabled = state.linkDisabledStates.get(link)!;
+        state.linkDisabledStates.delete(link);
+      }
+    }
+  });
+  state.trackedElements.clear();
+}
+
 const getSandboxConfig = (element: HTMLElement) => elementConfigs.get(element);
 // Only the mount points carry both an owning config and instance-level insertion methods (installed
 // by patchDocumentHeadAndBodyMethods); stylesheet elements and nodes resolved by DOM position have a
@@ -706,6 +779,9 @@ function patchStyleText(): Unpatch {
           } else {
             native.set.call(this, value);
           }
+          if (config?.paused) {
+            config.onPausedStylesheetAttached?.(this);
+          }
         },
       };
       Object.defineProperty(HTMLStyleElement.prototype, property, patched);
@@ -775,6 +851,7 @@ export function patchStandardSandbox(
 
   let released = false;
   return function free() {
+    clearStylesheetPauseState(compartment, sandboxConfig);
     if (freeMountListeners) {
       freeMountListeners();
     } else {
@@ -817,6 +894,73 @@ const disposedNodeTransformer: SandboxConfig['nodeTransformer'] = () => {
 const disposedFetch: SandboxConfig['fetch'] = () =>
   Promise.reject(new QiankunError('The owning sandbox has been disposed', 'compartment-disposed'));
 
+export function pauseStandardSandbox(context: IsolationPluginContext): void {
+  const { compartment, getContainer } = context;
+  documentListenerLedgers.get(compartment)?.pause();
+  const sandboxConfig = sandboxConfigs.get(compartment);
+  if (!sandboxConfig || sandboxConfig.paused) return;
+
+  sandboxConfig.paused = true;
+  let state = stylesheetPauseStates.get(compartment);
+  if (!state) {
+    state = {
+      sheetDisabledStates: new WeakMap(),
+      linkDisabledStates: new WeakMap(),
+      trackedElements: new Set(),
+      pendingLoadCleanups: new Map(),
+    };
+    stylesheetPauseStates.set(compartment, state);
+  }
+  sandboxConfig.onPausedStylesheetAttached = (element) => {
+    if (sandboxConfig.paused) disableStylesheetElement(element, state, sandboxConfig);
+  };
+
+  const container = getContainer();
+  if (container) {
+    container
+      .querySelectorAll<HTMLStyleElement | HTMLLinkElement>('style, link[rel="stylesheet"]')
+      .forEach((element) => disableStylesheetElement(element, state, sandboxConfig));
+  }
+  sandboxConfig.dynamicStyleSheetElements.forEach((element) => {
+    const current = getCurrentStylesheet(replayedStylesheets, element) as HTMLStyleElement | HTMLLinkElement;
+    disableStylesheetElement(current, state, sandboxConfig);
+  });
+}
+
+export function resumeStandardSandbox(context: IsolationPluginContext): void {
+  const { compartment } = context;
+  const sandboxConfig = sandboxConfigs.get(compartment);
+  if (sandboxConfig?.paused) {
+    sandboxConfig.paused = false;
+    sandboxConfig.onPausedStylesheetAttached = undefined;
+    const state = stylesheetPauseStates.get(compartment);
+    if (state) {
+      state.pendingLoadCleanups.forEach((cleanup) => cleanup());
+      state.pendingLoadCleanups.clear();
+      state.trackedElements.forEach((element) => {
+        const { sheet } = element;
+        if (element.tagName === 'LINK' && state.linkDisabledStates.has(element as HTMLLinkElement)) {
+          const link = element as HTMLLinkElement;
+          const originalDisabled = state.linkDisabledStates.get(link)!;
+          link.disabled = originalDisabled;
+          state.linkDisabledStates.delete(link);
+          if (sheet) {
+            sheet.disabled = state.sheetDisabledStates.has(sheet)
+              ? state.sheetDisabledStates.get(sheet)!
+              : originalDisabled;
+            state.sheetDisabledStates.delete(sheet);
+          }
+        } else if (sheet && state.sheetDisabledStates.has(sheet)) {
+          sheet.disabled = state.sheetDisabledStates.get(sheet)!;
+          state.sheetDisabledStates.delete(sheet);
+        }
+      });
+      state.trackedElements.clear();
+    }
+  }
+  documentListenerLedgers.get(compartment)?.resume();
+}
+
 /** Drop terminal DOM state without invalidating the views and ledgers needed by warm remounts. */
 export function disposeStandardSandbox(compartment: PluginCompartment): void {
   activeHeadPatchers.delete(compartment);
@@ -826,6 +970,8 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
     listenerLedger.dispose();
   }
   const config = sandboxConfigs.get(compartment);
+  clearStylesheetPauseState(compartment, config);
+  stylesheetPauseStates.delete(compartment);
   if (!config) return;
   sandboxConfigs.delete(compartment);
   config.documentView?.revoke();

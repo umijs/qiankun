@@ -4,16 +4,34 @@
  */
 
 import { QiankunError } from '@qiankunjs/shared';
-import { disposeStandardSandbox, patchStandardSandbox, reattachDynamicStylesheets } from './dynamicAppend';
-import patchHistoryListener from './historyListener';
-import { bootstrapInterval, disposeInterval, mountInterval } from './interval';
+import {
+  disposeStandardSandbox,
+  patchStandardSandbox,
+  pauseStandardSandbox,
+  reattachDynamicStylesheets,
+  resumeStandardSandbox,
+} from './dynamicAppend';
+import patchHistoryListener, {
+  disposeHistoryListener,
+  pauseHistoryListener,
+  resumeHistoryListener,
+} from './historyListener';
+import { bootstrapInterval, disposeInterval, mountInterval, pauseInterval, resumeInterval } from './interval';
 import { type IsolationPlugin } from './types';
-import { bootstrapWindowListener, disposeWindowListener, mountWindowListener } from './windowListener';
+import {
+  bootstrapWindowListener,
+  disposeWindowListener,
+  mountWindowListener,
+  pauseWindowListener,
+  resumeWindowListener,
+} from './windowListener';
 
 const intervalPlugin: IsolationPlugin = {
   name: 'interval',
   bootstrap: ({ compartment }) => bootstrapInterval(compartment),
   mount: ({ compartment }) => mountInterval(compartment),
+  pause: ({ compartment }) => pauseInterval(compartment),
+  resume: ({ compartment }) => resumeInterval(compartment),
   dispose: ({ compartment }) => disposeInterval(compartment),
 };
 
@@ -21,18 +39,25 @@ const windowListenerPlugin: IsolationPlugin = {
   name: 'windowListener',
   bootstrap: ({ compartment }) => bootstrapWindowListener(compartment),
   mount: ({ compartment }) => mountWindowListener(compartment),
+  pause: ({ compartment }) => pauseWindowListener(compartment),
+  resume: ({ compartment }) => resumeWindowListener(compartment),
   dispose: ({ compartment }) => disposeWindowListener(compartment),
 };
 
 const historyListenerPlugin: IsolationPlugin = {
   name: 'historyListener',
-  mount: () => patchHistoryListener(),
+  mount: ({ compartment }) => patchHistoryListener(compartment),
+  pause: ({ compartment }) => pauseHistoryListener(compartment),
+  resume: ({ compartment }) => resumeHistoryListener(compartment),
+  dispose: ({ compartment }) => disposeHistoryListener(compartment),
 };
 
 const dynamicAppendPlugin: IsolationPlugin = {
   name: 'dynamicAppend',
   dispose: ({ compartment }) => disposeStandardSandbox(compartment),
   bootstrap: (context) => patchStandardSandbox(context, 'bootstrap'),
+  pause: (context) => pauseStandardSandbox(context),
+  resume: (context) => resumeStandardSandbox(context),
   mount: async (context) => {
     const container = context.getContainer();
     if (!container) {

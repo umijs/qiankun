@@ -279,6 +279,22 @@ const testAPI = {
     return app.getStatus();
   },
 
+  async pause(key: string): Promise<number> {
+    const app = instances.get(key);
+    if (!app) throw new Error(`no app instance for key ${key}`);
+    const t0 = performance.now();
+    await app.pause();
+    return performance.now() - t0;
+  },
+
+  async resume(key: string): Promise<number> {
+    const app = instances.get(key);
+    if (!app) throw new Error(`no app instance for key ${key}`);
+    const t0 = performance.now();
+    await app.resume();
+    return performance.now() - t0;
+  },
+
   /**
    * What a binding does when it swaps its container element: ask the old instance to unmount
    * without waiting, then load into the new element right away. Resolves with the new instance's

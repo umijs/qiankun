@@ -88,6 +88,8 @@ export interface SandboxController {
   styleIsolation?: StyleIsolationOpts;
   mount(container?: HTMLElement): Promise<void>;
   unmount(): Promise<void>;
+  pause(): void;
+  resume(): void;
   dispose(): Promise<void>;
 }
 
@@ -150,6 +152,36 @@ function disposePlugins(
   return firstError;
 }
 
+function pausePlugins(plugins: readonly IsolationPlugin[], context: IsolationPluginContext): CapturedError | undefined {
+  let firstError: CapturedError | undefined;
+  plugins
+    .slice()
+    .reverse()
+    .forEach((plugin) => {
+      try {
+        plugin.pause?.(context);
+      } catch (error) {
+        firstError ??= { value: error };
+      }
+    });
+  return firstError;
+}
+
+function resumePlugins(
+  plugins: readonly IsolationPlugin[],
+  context: IsolationPluginContext,
+): CapturedError | undefined {
+  let firstError: CapturedError | undefined;
+  plugins.forEach((plugin) => {
+    try {
+      plugin.resume?.(context);
+    } catch (error) {
+      firstError ??= { value: error };
+    }
+  });
+  return firstError;
+}
+
 /**
  * The controller handed this compartment to the asset transpilers as their owner key, so it — not
  * the Compartment — signals that owner terminal before the Compartment releases its own resources.
@@ -203,6 +235,14 @@ class TerminalSandboxController implements SandboxController {
 
   readonly unmount = (): Promise<void> => {
     return this.controller?.unmount() ?? Promise.resolve();
+  };
+
+  readonly pause = (): void => {
+    this.controller?.pause();
+  };
+
+  readonly resume = (): void => {
+    this.controller?.resume();
   };
 
   readonly dispose = (): Promise<void> => {
@@ -390,6 +430,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
   let bootstrappingEffectsActive = bootstrappingFrees.length > 0;
   let mountingEffectsActive = false;
   let mounted = false;
+  let paused = false;
   let disposed = false;
   let mountingPromise: Promise<void> | undefined;
   let unmountingPromise: Promise<void> | undefined;
@@ -418,6 +459,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     }
 
     // Mount-phase effects were installed after the bootstrap ones, so they go first.
+    paused = false;
     const mountingRelease = mountingEffectsActive
       ? releaseSideEffects(mountingFrees)
       : { rebuilds: [], error: undefined };
@@ -505,6 +547,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (disposed) return;
 
+    paused = false;
     // record the rebuilds of window side effects (event listeners or timers)
     // note that the frees of mounting phase are one-off as it will be re-init at next mounting
     // Only overwrite the captured rebuilds when this call actually released live effects.
@@ -588,6 +631,20 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
       });
       unmountingPromise = trackedUnmount;
       return trackedUnmount;
+    },
+
+    pause() {
+      if (disposed || !mounted || paused || mountingPromise || unmountingPromise) return;
+      paused = true;
+      const error = pausePlugins(isolationPlugins, pluginContext);
+      if (error) throw error.value;
+    },
+
+    resume() {
+      if (disposed || !mounted || !paused || mountingPromise || unmountingPromise) return;
+      paused = false;
+      const error = resumePlugins(isolationPlugins, pluginContext);
+      if (error) throw error.value;
     },
   };
 }

@@ -14,4 +14,6 @@ export type SandboxConfig = {
   nodeTransformer: NodeTransformer;
   styleIsolation?: StyleIsolationOpts;
   updateStyleText?: (style: HTMLStyleElement, cssText: string) => void;
+  paused?: boolean;
+  onPausedStylesheetAttached?: (element: HTMLStyleElement | HTMLLinkElement) => void;
 } & BaseLoaderOpts;

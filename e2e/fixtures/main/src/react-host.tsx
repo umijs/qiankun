@@ -5,6 +5,7 @@ import { SUB_APP_ENTRIES } from '../../../ports';
 
 const params = new URLSearchParams(window.location.search);
 const isGated = params.get('gated') === '1';
+const isKeepAlive = params.get('keepalive') === '1';
 
 const APPS = {
   'binding-a': { name: 'sub-binding-a', entry: SUB_APP_ENTRIES['sub-binding-a'], appLabel: 'binding-a' },
@@ -176,5 +177,44 @@ function ReactHost() {
   );
 }
 
+function KeepAliveReactHost() {
+  const [activeTab, setActiveTab] = useState<'a' | 'b'>('a');
+  const [mountedA, setMountedA] = useState(true);
+
+  return (
+    <main>
+      <div style={{ marginBottom: '12px' }}>
+        <button type="button" data-testid="ka-tab-a" onClick={() => setActiveTab('a')}>
+          Tab A
+        </button>
+        <button type="button" data-testid="ka-tab-b" onClick={() => setActiveTab('b')}>
+          Tab B
+        </button>
+        <button type="button" data-testid="ka-unmount-a" onClick={() => setMountedA(false)}>
+          Unmount A
+        </button>
+      </div>
+      {mountedA && (
+        <MicroApp
+          name="sub-keep-alive-a"
+          entry={SUB_APP_ENTRIES['sub-keep-alive-a']}
+          className="ka-container-a"
+          keepAlive
+          active={activeTab === 'a'}
+          settings={{ sandbox: { styleIsolation: false } }}
+        />
+      )}
+      <MicroApp
+        name="sub-keep-alive-b"
+        entry={SUB_APP_ENTRIES['sub-keep-alive-b']}
+        className="ka-container-b"
+        keepAlive
+        active={activeTab === 'b'}
+        settings={{ sandbox: { styleIsolation: false } }}
+      />
+    </main>
+  );
+}
+
 const root = createRoot(document.getElementById('react-root')!);
-root.render(<ReactHost />);
+root.render(isKeepAlive ? <KeepAliveReactHost /> : <ReactHost />);
