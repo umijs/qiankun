@@ -620,9 +620,37 @@ function tryResolveUrlCall(css: string, urlStart: number, parenEnd: number, base
   }
 }
 
+/** Advance from right after `@keyword` to the end of an at-statement (`;` inclusive, or before `{` / EOF). */
+function skipAtStatementEnd(css: string, start: number, len: number): number {
+  let i = start;
+  while (i < len) {
+    const c = css.charCodeAt(i);
+    if (c === 92) {
+      i = escapeEnd(css, i);
+    } else if (c === 47 && i + 1 < len && css.charCodeAt(i + 1) === 42) {
+      const close = css.indexOf('*/', i + 2);
+      i = close === -1 ? len : close + 2;
+    } else if (c === 34 || c === 39) {
+      i = skipString(css, i, c);
+    } else if (c === 40) {
+      i = skipBalanced(css, i, 40, 41);
+    } else if (c === 91) {
+      i = skipBalanced(css, i, 91, 93);
+    } else if (c === 59) {
+      return i + 1;
+    } else if (c === 123) {
+      return i;
+    } else {
+      i += 1;
+    }
+  }
+  return len;
+}
+
 /**
  * Resolve relative CSS `url(...)` values against `baseURL` while skipping comments, strings,
- * attribute brackets, SVG internal fragments (`#...`), protocol-relative (`//`), and scheme URLs.
+ * attribute brackets, `@namespace` statements (whose URIs are literal namespace identifiers),
+ * SVG internal fragments (`#...`), protocol-relative (`//`), and scheme URLs.
  */
 export function resolveCssUrls(css: string, baseURL: string): string {
   if (!baseURL || !MAY_HAVE_URL_RE.test(css)) return css;
@@ -649,6 +677,15 @@ export function resolveCssUrls(css: string, baseURL: string): string {
     }
     if (code === 91) {
       i = skipBalanced(css, i, 91, 93);
+      continue;
+    }
+    if (code === 64) {
+      const kwInfo = readDecodedAtKeyword(css, i, len);
+      if (kwInfo?.keyword === 'namespace') {
+        i = skipAtStatementEnd(css, kwInfo.kwEnd, len);
+        continue;
+      }
+      i += 1;
       continue;
     }
     if ((code === 117 || code === 85) && isUrlFunctionAt(css, i, len)) {
@@ -943,6 +980,7 @@ function parseCompound(raw: string): ParsedCompound {
   let rootKind: ParsedCompound['rootKind'] = null;
   let qualifiers = '';
   let pseudoElement = '';
+  let rawWithoutPseudo = '';
   let fnKind: 'is' | 'where' | undefined;
   let fnInner: string | undefined;
   let fnAllBranchesRoot: boolean | undefined;
@@ -954,19 +992,24 @@ function parseCompound(raw: string): ParsedCompound {
       // `*|type`
       const typeEnd = readNameEnd(raw, i + 2, len);
       if (typeEnd !== -1) {
+        const part = raw.slice(i, typeEnd);
         const tName = raw.slice(i + 2, typeEnd).toLowerCase();
         if (tName === 'html' || tName === 'body') {
           rootKind = tName;
         } else {
-          qualifiers += raw.slice(i, typeEnd);
+          qualifiers += part;
         }
+        rawWithoutPseudo += part;
         i = typeEnd;
       } else {
-        qualifiers += raw.slice(i, i + 2);
+        const part = raw.slice(i, i + 2);
+        qualifiers += part;
+        rawWithoutPseudo += part;
         i += 2;
       }
     } else if (first === 42 || first === 38) {
       qualifiers += raw[i];
+      rawWithoutPseudo += raw[i];
       i += 1;
     } else if (isNameStart(first)) {
       const typeEnd = readNameEnd(raw, i, len);
@@ -975,7 +1018,9 @@ function parseCompound(raw: string): ParsedCompound {
           // `ns|type`
           const afterPipe = readNameEnd(raw, typeEnd + 1, len);
           const end = afterPipe === -1 ? typeEnd + 1 : afterPipe;
-          qualifiers += raw.slice(i, end);
+          const part = raw.slice(i, end);
+          qualifiers += part;
+          rawWithoutPseudo += part;
           i = end;
         } else {
           const tName = raw.slice(i, typeEnd);
@@ -985,6 +1030,7 @@ function parseCompound(raw: string): ParsedCompound {
           } else {
             qualifiers += tName;
           }
+          rawWithoutPseudo += tName;
           i = typeEnd;
         }
       }
@@ -1002,19 +1048,36 @@ function parseCompound(raw: string): ParsedCompound {
       onlySingleFn = false;
       const end = readNameEnd(raw, i + 1, len);
       i = end === -1 ? i + 1 : end;
-      qualifiers += raw.slice(start, i);
+      const part = raw.slice(start, i);
+      if (pseudoElement) {
+        pseudoElement += part;
+      } else {
+        qualifiers += part;
+        rawWithoutPseudo += part;
+      }
     } else if (code === 91) {
       // `[attr]`
       onlySingleFn = false;
       i = skipBalanced(raw, i, 91, 93);
-      qualifiers += raw.slice(start, i);
+      const part = raw.slice(start, i);
+      if (pseudoElement) {
+        pseudoElement += part;
+      } else {
+        qualifiers += part;
+        rawWithoutPseudo += part;
+      }
     } else if (code === 58) {
       const isDoubleColon = i + 1 < len && raw.charCodeAt(i + 1) === 58;
       const nameStart = isDoubleColon ? i + 2 : i + 1;
       const nameEnd = readNameEnd(raw, nameStart, len);
       if (nameEnd === -1) {
         onlySingleFn = false;
-        qualifiers += raw[i];
+        if (pseudoElement) {
+          pseudoElement += raw[i];
+        } else {
+          qualifiers += raw[i];
+          rawWithoutPseudo += raw[i];
+        }
         i += 1;
         continue;
       }
@@ -1024,20 +1087,23 @@ function parseCompound(raw: string): ParsedCompound {
       const partEnd = hasParen ? skipBalanced(raw, nameEnd, 40, 41) : nameEnd;
       const part = raw.slice(start, partEnd);
 
-      if (isDoubleColon || (!hasParen && LEGACY_PSEUDO_ELEMENTS.has(lower))) {
+      if (pseudoElement || isDoubleColon || (!hasParen && LEGACY_PSEUDO_ELEMENTS.has(lower))) {
         onlySingleFn = false;
         pseudoElement += part;
       } else if (!hasParen && lower === 'root') {
         onlySingleFn = false;
         if (rootKind === null) rootKind = 'root';
+        rawWithoutPseudo += part;
       } else if (hasParen && (lower === 'is' || lower === 'where') && onlySingleFn && fnCount === 0) {
         fnCount += 1;
         fnKind = lower;
         fnInner = raw.slice(nameEnd + 1, partEnd - 1);
         qualifiers += part;
+        rawWithoutPseudo += part;
       } else {
         onlySingleFn = false;
         qualifiers += part;
+        rawWithoutPseudo += part;
       }
       i = partEnd;
     } else if (code === 47 && i + 1 < len && raw.charCodeAt(i + 1) === 42) {
@@ -1045,7 +1111,12 @@ function parseCompound(raw: string): ParsedCompound {
       i = close === -1 ? len : close + 2;
     } else {
       onlySingleFn = false;
-      qualifiers += raw[i];
+      if (pseudoElement) {
+        pseudoElement += raw[i];
+      } else {
+        qualifiers += raw[i];
+        rawWithoutPseudo += raw[i];
+      }
       i += 1;
     }
   }
@@ -1066,7 +1137,6 @@ function parseCompound(raw: string): ParsedCompound {
     }
   }
 
-  const rawWithoutPseudo = pseudoElement ? raw.slice(0, raw.length - pseudoElement.length) : raw;
   return { raw, rawWithoutPseudo, rootKind, qualifiers, pseudoElement, fnKind, fnInner, fnAllBranchesRoot };
 }
 
@@ -1307,6 +1377,7 @@ export function transformCssForScope(css: string, opts: TransformCssOptions): Tr
   let chunks: string[] | undefined;
   let lastFlush = 0;
   let segStart = 0;
+  let seenRuleBlock = false;
   let i = 0;
 
   while (i < len) {
@@ -1327,6 +1398,26 @@ export function transformCssForScope(css: string, opts: TransformCssOptions): Tr
     if (code === 91) {
       i = skipBalanced(css, i, 91, 93);
       continue;
+    }
+    // Handle top-level `@charset` and `@namespace` immediately upon seeing `@`, before scanning
+    // their body — `@namespace` URIs are literal namespace identifiers and must never be resolved
+    // against `baseURL` (which would also advance `lastFlush` ahead of the statement start).
+    if (code === 64 && blockStack.length === 0 && skipTrivia(css, segStart, i) === i) {
+      const kwInfo = readDecodedAtKeyword(css, i, len);
+      if (kwInfo && (kwInfo.keyword === 'charset' || kwInfo.keyword === 'namespace')) {
+        const stmtEnd = skipAtStatementEnd(css, kwInfo.kwEnd, len);
+        if (needHoist && stmtEnd > i && css.charCodeAt(stmtEnd - 1) === 59) {
+          const stmt = css.slice(i, stmtEnd);
+          if (kwInfo.keyword === 'charset') (charsets ??= []).push(stmt);
+          else (namespaces ??= []).push(stmt);
+          chunks ??= [];
+          chunks.push(css.slice(lastFlush, i));
+          lastFlush = stmtEnd;
+        }
+        segStart = stmtEnd;
+        i = stmtEnd;
+        continue;
+      }
     }
     if (needUrl && (code === 117 || code === 85) && isUrlFunctionAt(css, i, len)) {
       const parenEnd = findBalancedEnd(css, i + 3, 40, 41);
@@ -1434,6 +1525,7 @@ export function transformCssForScope(css: string, opts: TransformCssOptions): Tr
           }
         }
       }
+      if (blockStack.length === 0) seenRuleBlock = true;
       blockStack.push(nextKind);
       segStart = i + 1;
       i += 1;
@@ -1441,14 +1533,22 @@ export function transformCssForScope(css: string, opts: TransformCssOptions): Tr
     }
 
     // `;` or `}`
-    if (code === 59 && needHoist && blockStack.length === 0 && pos < segEnd && css.charCodeAt(pos) === 64) {
+    // Only hoist top-level statement `@layer ...;` while no rule block that can declare a layer has
+    // been encountered yet — hoisting a later `@layer utilities;` ahead of an earlier `@layer base {}`
+    // would invert cascade priority.
+    if (
+      code === 59 &&
+      needHoist &&
+      !seenRuleBlock &&
+      blockStack.length === 0 &&
+      pos < segEnd &&
+      css.charCodeAt(pos) === 64
+    ) {
       const kwInfo = readDecodedAtKeyword(css, pos, segEnd);
-      if (kwInfo && (kwInfo.keyword === 'charset' || kwInfo.keyword === 'namespace' || kwInfo.keyword === 'layer')) {
+      if (kwInfo?.keyword === 'layer') {
         const stmtEnd = i + 1;
         const stmt = css.slice(pos, stmtEnd);
-        if (kwInfo.keyword === 'charset') (charsets ??= []).push(stmt);
-        else if (kwInfo.keyword === 'namespace') (namespaces ??= []).push(stmt);
-        else (layerStatements ??= []).push(stmt);
+        (layerStatements ??= []).push(stmt);
         chunks ??= [];
         chunks.push(css.slice(lastFlush, pos));
         lastFlush = stmtEnd;

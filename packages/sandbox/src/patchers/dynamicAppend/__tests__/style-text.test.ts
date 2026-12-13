@@ -258,6 +258,9 @@ describe.sequential('owned style content updates', () => {
     style.append('.sc-3 { padding: 4px; }');
     expect(style.textContent).toContain(`${prelude} {\n.sc-3 { padding: 4px; }\n}`);
 
+    // Non-Node values (per DOM ParentNode spec) are coerced to Text without throwing.
+    expect(() => style.append(123 as unknown as string)).not.toThrow();
+
     // Incremental textContent += appends a sibling scoped block without nesting @scope inside @scope.
     const incStyle = document.createElement('style');
     head.appendChild(incStyle);

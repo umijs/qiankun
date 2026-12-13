@@ -970,6 +970,17 @@ test.describe('runtime style isolation (@scope)', () => {
       `;
       head.appendChild(ecoStyle);
 
+      // Late statement `@layer` placed after a block `@layer` must keep document cascade order
+      // (`late-utilities` wins over `late-base`, never inverted by hoisting above `@scope`).
+      const lateLayerStyle = document.createElement('style');
+      lateLayerStyle.dataset.testid = 'late-layer-style';
+      lateLayerStyle.textContent = `
+        @layer late-base { .late-layer-probe { color: rgb(255, 0, 0); } }
+        @layer late-utilities;
+        @layer late-utilities { .late-layer-probe { color: rgb(0, 0, 255); } }
+      `;
+      head.appendChild(lateLayerStyle);
+
       // styled-components / emotion dev-mode incremental TextNode writes on an already-mounted <style>.
       const devStyle = document.createElement('style');
       devStyle.dataset.testid = 'dev-textnode-style';
@@ -995,6 +1006,7 @@ test.describe('runtime style isolation (@scope)', () => {
           </defs>
         </svg>
         <div class="tw-layer-probe" data-p="layer">layer</div>
+        <div class="late-layer-probe" data-p="lateLayer">late-layer</div>
         <div class="prop-probe" data-p="prop">prop</div>
         <div class="ant-card" data-p="card">card</div>
         <button class="ant-btn" data-p="btn">btn</button>
@@ -1031,6 +1043,7 @@ test.describe('runtime style isolation (@scope)', () => {
         return {
           sub: {
             layerColor: q('eco-sub', 'layer').color,
+            lateLayerColor: q('eco-sub', 'lateLayer').color,
             propColor: q('eco-sub', 'prop').color,
             cardBg: q('eco-sub', 'card').backgroundColor,
             cardFg: q('eco-sub', 'card').color,
@@ -1062,6 +1075,7 @@ test.describe('runtime style isolation (@scope)', () => {
       // Light mode assertions
       const light = await readState();
       expect(light.sub.layerColor).toBe('rgb(16, 185, 129)');
+      expect(light.sub.lateLayerColor).toBe('rgb(0, 0, 255)');
       expect(light.sub.propColor).toBe('rgb(99, 102, 241)');
       expect(light.sub.cardBg).toBe('rgb(250, 250, 250)');
       expect(light.sub.cardFg).toBe('rgb(30, 30, 30)');

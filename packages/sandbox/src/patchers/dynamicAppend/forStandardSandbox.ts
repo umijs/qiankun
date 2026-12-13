@@ -796,8 +796,8 @@ function patchStyleNodeMutation(): Unpatch {
               const processed: Node[] = [];
               for (let i = 0; i < nodes.length; i += 1) {
                 const item = nodes[i];
-                if (typeof item === 'string') {
-                  const textNode = this.ownerDocument.createTextNode(item);
+                if (!(item instanceof Node)) {
+                  const textNode = this.ownerDocument.createTextNode(String(item));
                   config.transpileStyleTextNode(textNode);
                   processed.push(textNode);
                 } else {

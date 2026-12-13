@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveCssUrls, rewriteRootSelectors } from '../css';
 import transpileStyle, { transpileStyleText, transpileStyleRule, setStyleText } from '../style';
 import { type StyleTranspilerOpts } from '../style';
 
@@ -569,6 +570,54 @@ describe('transpileStyleText', () => {
       const scopePos = result.indexOf('@scope');
       expect(nsPos).toBeGreaterThanOrEqual(0);
       expect(nsPos).toBeLessThan(scopePos);
+    });
+
+    it('hoists @namespace with url(...) verbatim when baseURL is set without leaving debris in @scope', async () => {
+      const input = '@namespace foo url(./rel);\n.a { background: url(./bg.png); color: red; }';
+      const result = (await transpileStyleText(input, {
+        ...defaultOpts,
+        baseURL: 'https://example.com/styles/main.css',
+      })) as string;
+      expect(result).toBe(
+        '@namespace foo url(./rel);\n@scope ([data-name="test-app"]) {\n.a { background: url("https://example.com/styles/bg.png"); color: red; }\n}',
+      );
+      expect(resolveCssUrls(input, 'https://example.com/styles/main.css')).toBe(
+        '@namespace foo url(./rel);\n.a { background: url("https://example.com/styles/bg.png"); color: red; }',
+      );
+    });
+
+    it('hoists leading statement @layer but keeps later statement @layer in order after block @layer / @import layer()', async () => {
+      const input = [
+        '@layer base { .btn { color: rgb(255, 0, 0); } }',
+        '@layer utilities;',
+        '@layer utilities { .btn { color: rgb(0, 0, 255); } }',
+      ].join('\n');
+      const result = (await transpileStyleText(input, defaultOpts)) as string;
+      const scopePos = result.indexOf('@scope');
+      const basePos = result.indexOf('@layer base {');
+      const stmtPos = result.indexOf('@layer utilities;');
+      const utilsPos = result.indexOf('@layer utilities {');
+      expect(scopePos).toBe(0);
+      expect(basePos).toBeGreaterThan(scopePos);
+      expect(stmtPos).toBeGreaterThan(basePos);
+      expect(utilsPos).toBeGreaterThan(stmtPos);
+
+      // Same invariant when the preceding layer came from `@import ... layer(base)`.
+      const mockFetch = vi.fn().mockResolvedValue(new Response('.btn { color: rgb(255, 0, 0); }'));
+      const importInput = [
+        '@import "https://example.com/base.css" layer(base);',
+        '@layer utilities;',
+        '@layer utilities { .btn { color: rgb(0, 0, 255); } }',
+      ].join('\n');
+      const importResult = await transpileStyleText(importInput, { ...defaultOpts, fetch: mockFetch });
+      expect(importResult.indexOf('@scope')).toBe(0);
+      expect(importResult.indexOf('@layer utilities;')).toBeGreaterThan(importResult.indexOf('@layer base {'));
+    });
+
+    it('rewrites root selectors with trailing comments and post-pseudo-element pseudo-classes without corruption', () => {
+      expect(rewriteRootSelectors('html.dark::before/*comment*/')).toBe('html.dark :where(:scope)::before');
+      expect(rewriteRootSelectors('html.dark::part(x):hover')).toBe('html.dark :where(:scope)::part(x):hover');
+      expect(rewriteRootSelectors('body::before:hover')).toBe(':scope::before:hover');
     });
 
     it('hoists @property and statement @layer while keeping block @layer scoped', async () => {
