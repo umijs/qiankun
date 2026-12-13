@@ -41,6 +41,15 @@ export interface IsolationPlugin {
    */
   mount?: (context: IsolationPluginContext) => Free | Promise<Free>;
   /**
+   * Runs when a mounted sandbox enters keep-alive pause, in reverse installation order.
+   * Suspend active side effects without destroying state needed to resume in place.
+   */
+  pause?: (context: IsolationPluginContext) => void;
+  /**
+   * Runs when a paused sandbox resumes, in installation order.
+   */
+  resume?: (context: IsolationPluginContext) => void;
+  /**
    * Runs once on terminal disposal, after active Free callbacks and before the Compartment
    * is disposed, in reverse installation order like the Frees. Release caches and retained
    * views here; ordinary unmount keeps them for remount. Must also tolerate partially

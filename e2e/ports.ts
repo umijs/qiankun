@@ -45,4 +45,7 @@ export const SUB_APP_ENTRIES = {
   // classic sub-app variants exposing update() + action button for React/Vue host binding tests
   'sub-binding-a': `http://localhost:${PORTS['sub-classic']}/binding-target.html`,
   'sub-binding-b': `http://localhost:${PORTS['sub-classic']}/binding-target-b.html`,
+  // keep-alive in-place pause/resume fixtures (iframe, form, scroll, ResizeObserver, timers/listeners, global styles, portal)
+  'sub-keep-alive-a': `http://localhost:${PORTS['sub-classic']}/keep-alive-a.html`,
+  'sub-keep-alive-b': `http://localhost:${PORTS['sub-classic']}/keep-alive-b.html`,
 } as const;

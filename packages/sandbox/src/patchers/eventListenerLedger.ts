@@ -21,6 +21,8 @@ export interface EventListenerLedger {
   enterMount(): () => void;
   detachBootstrap(): void;
   reattachBootstrap(): void;
+  pause(): void;
+  resume(): void;
   dispose(): void;
 }
 
@@ -59,6 +61,7 @@ export function createEventListenerLedger(nativeTarget: EventListenerLedgerOptio
   const boot = new Set<Entry>();
   let accepting: Set<Entry> | undefined = boot;
   let bootAttached = true;
+  let paused = false;
   let disposed = false;
 
   const getAccepting = () => accepting;
@@ -153,8 +156,10 @@ export function createEventListenerLedger(nativeTarget: EventListenerLedgerOptio
       },
     };
 
-    attach(e);
-    if (!e.attached) return;
+    if (!paused) {
+      attach(e);
+      if (!e.attached) return;
+    }
     owner.add(e);
     put(e);
 
@@ -183,6 +188,7 @@ export function createEventListenerLedger(nativeTarget: EventListenerLedgerOptio
     removeEventListener,
     enterMount() {
       if (disposed) return noop;
+      paused = false;
       retireMount();
       const mine = new Set<Entry>();
       accepting = mine;
@@ -193,6 +199,7 @@ export function createEventListenerLedger(nativeTarget: EventListenerLedgerOptio
     detachBootstrap() {
       if (accepting === boot) accepting = undefined;
       bootAttached = false;
+      paused = false;
       for (const e of boot) {
         if (e.opts.signal?.aborted) drop(e);
         else detach(e);
@@ -201,10 +208,36 @@ export function createEventListenerLedger(nativeTarget: EventListenerLedgerOptio
     reattachBootstrap() {
       if (disposed || bootAttached) return;
       bootAttached = true;
+      if (paused) return;
       for (const e of boot) attach(e);
+    },
+    pause() {
+      if (disposed || paused) return;
+      paused = true;
+      for (const e of boot) {
+        if (e.opts.signal?.aborted) drop(e);
+        else detach(e);
+      }
+      if (accepting && accepting !== boot) {
+        for (const e of accepting) {
+          if (e.opts.signal?.aborted) drop(e);
+          else detach(e);
+        }
+      }
+    },
+    resume() {
+      if (disposed || !paused) return;
+      paused = false;
+      if (bootAttached) {
+        for (const e of boot) attach(e);
+      }
+      if (accepting && accepting !== boot) {
+        for (const e of accepting) attach(e);
+      }
     },
     dispose() {
       disposed = true;
+      paused = false;
       retireMount();
       bootAttached = false;
       for (const e of boot) drop(e);

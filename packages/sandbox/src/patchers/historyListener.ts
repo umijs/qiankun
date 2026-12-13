@@ -4,6 +4,15 @@
  */
 
 import { isFunction, noop } from 'lodash';
+import { type IsolationPluginContext } from './types';
+
+type PluginCompartment = IsolationPluginContext['compartment'];
+
+interface HistoryPauseState {
+  paused: boolean;
+}
+
+const historyPauseStates = new WeakMap<PluginCompartment, HistoryPauseState>();
 
 declare global {
   interface Window {
@@ -13,11 +22,27 @@ declare global {
   }
 }
 
-export default function patch() {
+export function pauseHistoryListener(compartment: PluginCompartment): void {
+  const state = historyPauseStates.get(compartment);
+  if (state) state.paused = true;
+}
+
+export function resumeHistoryListener(compartment: PluginCompartment): void {
+  const state = historyPauseStates.get(compartment);
+  if (state) state.paused = false;
+}
+
+export function disposeHistoryListener(compartment: PluginCompartment): void {
+  historyPauseStates.delete(compartment);
+}
+
+export default function patch(compartment?: PluginCompartment) {
   // FIXME umi unmount feature request
   let rawHistoryListen = (_: unknown) => noop;
   const historyListeners: Array<typeof noop> = [];
   const historyUnListens: Array<typeof noop> = [];
+  const pauseState: HistoryPauseState = { paused: false };
+  if (compartment) historyPauseStates.set(compartment, pauseState);
 
   if (window.g_history && isFunction(window.g_history.listen)) {
     rawHistoryListen = window.g_history.listen.bind(window.g_history) as typeof rawHistoryListen;
@@ -25,18 +50,26 @@ export default function patch() {
     window.g_history.listen = (listener: typeof noop) => {
       historyListeners.push(listener);
 
-      const unListen = rawHistoryListen(listener);
+      const wrappedListener: typeof noop = (...args: unknown[]) => {
+        if (pauseState.paused) return;
+        return (listener as (...cbArgs: unknown[]) => unknown)(...args);
+      };
+
+      const unListen = rawHistoryListen(wrappedListener);
       historyUnListens.push(unListen);
 
       return () => {
         unListen();
-        historyUnListens.splice(historyUnListens.indexOf(unListen), 1);
-        historyListeners.splice(historyListeners.indexOf(listener), 1);
+        const unListenIdx = historyUnListens.indexOf(unListen);
+        if (unListenIdx >= 0) historyUnListens.splice(unListenIdx, 1);
+        const listenerIdx = historyListeners.indexOf(listener);
+        if (listenerIdx >= 0) historyListeners.splice(listenerIdx, 1);
       };
     };
   }
 
   return function free() {
+    pauseState.paused = false;
     let rebuild = () => Promise.resolve();
 
     /*

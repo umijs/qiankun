@@ -2,11 +2,20 @@ import { AppOrParcelStatus } from '@qiankunjs/single-spa';
 import type { AppConfiguration, MicroApp as MicroAppTypeDefinition, LifeCycles } from 'qiankun';
 import { loadMicroApp } from 'qiankun';
 import { omit } from 'lodash';
+import { type KeepAlivePool } from './keepAlive';
 
 export { isMicroAppLinkActive, navigateMicroAppLink, subscribeToMicroAppLinkLocation } from './link';
+export {
+  createKeepAlivePool,
+  DEFAULT_KEEP_ALIVE_MAX,
+  defaultKeepAlivePool,
+  type KeepAlivePool,
+  type KeepAlivePoolEntry,
+} from './keepAlive';
 
 export type MicroAppType = {
   _unmounting?: boolean;
+  _paused?: boolean;
   _updatingPromise?: Promise<null>;
   _updatingTimestamp?: number;
 } & MicroAppTypeDefinition;
@@ -22,6 +31,14 @@ export type SharedProps = {
   // 仅开启 loader 时需要
   wrapperClassName?: string;
   className?: string;
+  /** Keep the micro-app mounted in place when `active` flips to `false`. */
+  keepAlive?: boolean;
+  /** Whether this micro-app is currently active (visible). Defaults to `true`. */
+  active?: boolean;
+  /** Maximum kept-alive instances retained before LRU eviction. Defaults to 4. */
+  keepAliveMax?: number;
+  /** Optional custom LRU pool to scope keep-alive capacity independently. */
+  keepAlivePool?: KeepAlivePool;
 };
 
 export type SharedSlots<T> = {
@@ -45,6 +62,10 @@ const componentOwnedProps = [
   'errorBoundary',
   'wrapperClassName',
   'className',
+  'keepAlive',
+  'active',
+  'keepAliveMax',
+  'keepAlivePool',
   // the Vue binding's channel for the micro app's own props: its contents are forwarded, the
   // wrapper object itself is not
   'appProps',
@@ -140,7 +161,7 @@ export function updateMicroApp({
   // 确保 microApp.update 调用是跟组件状态变更顺序一致的，且后一个微应用更新必须等待前一个更新完成
   microApp._updatingPromise = microApp._updatingPromise.then(() => {
     const canUpdate = (app: MicroAppType) =>
-      app.update && app.getStatus() === AppOrParcelStatus.MOUNTED && !app._unmounting;
+      app.update && app.getStatus() === AppOrParcelStatus.MOUNTED && !app._unmounting && !app._paused;
     if (canUpdate(microApp)) {
       const props = {
         ...microAppProps,
@@ -189,12 +210,43 @@ export async function unmountMicroApp(microApp: MicroAppType) {
   if (!unmountableStatuses.includes(microApp.getStatus())) return;
   // 微应用 unmount 是异步的，中间的流转状态不能确定，所有需要一个标志位来确保 unmount 开始之后不会再触发 update
   microApp._unmounting = true;
+  microApp._paused = false;
   try {
     await microApp.unmount();
   } catch (error) {
     // The mount failed after the request was made: nothing to unmount, and mountMicroApp has
     // already reported that very failure. Anything else is a real unmount failure.
     if (!(await isReportedMountFailure(microApp, error))) throw error;
+  }
+}
+
+export async function pauseMicroApp(microApp: MicroAppType) {
+  if (microApp._unmounting || microApp._paused) return;
+  if (!unmountableStatuses.includes(microApp.getStatus())) return;
+  microApp._paused = true;
+  try {
+    await microApp.pause();
+  } catch (error) {
+    microApp._paused = false;
+    if (!(await isReportedMountFailure(microApp, error))) throw error;
+  }
+}
+
+export async function resumeMicroApp(microApp: MicroAppType) {
+  if (microApp._unmounting || !microApp._paused) return;
+  if (!unmountableStatuses.includes(microApp.getStatus())) return;
+  // Core unpauses the sandbox, container, and generation before running the optional app resume
+  // hook, so even if that hook rejects the instance is already resumed — keep `_paused` aligned.
+  microApp._paused = false;
+  await microApp.resume();
+}
+
+/** Fully release a kept-alive instance evicted by LRU capacity limits (`unmount() + unload()`). */
+export async function evictMicroApp(microApp: MicroAppType) {
+  try {
+    await unmountMicroApp(microApp);
+  } finally {
+    await microApp.unload();
   }
 }
 

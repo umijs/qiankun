@@ -339,6 +339,9 @@ export function getOverwrittenAppendChildOrInsertBefore(
           const targetContainerDOM =
             stylesheetTargetDetached && anchorNode?.parentNode !== this ? document[target] : this;
           const result = appendChild.call(targetContainerDOM, transpiledStyleSheetElement, referenceNode);
+          if (sandboxConfig.paused) {
+            sandboxConfig.onPausedStylesheetAttached?.(transpiledStyleSheetElement);
+          }
 
           // record the position among the static nodes thus we can keep order while remounting
           if (referenceNode && transpiledStyleSheetElement.parentNode === this) {

@@ -54,6 +54,14 @@ export function mountWindowListener(compartment: PluginCompartment): Free {
   };
 }
 
+export function pauseWindowListener(compartment: PluginCompartment): void {
+  windowListenerLedgers.get(compartment)?.pause();
+}
+
+export function resumeWindowListener(compartment: PluginCompartment): void {
+  windowListenerLedgers.get(compartment)?.resume();
+}
+
 export function disposeWindowListener(compartment: PluginCompartment): void {
   const ledger = windowListenerLedgers.get(compartment);
   if (!ledger) return;

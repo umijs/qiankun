@@ -41,11 +41,17 @@ import {
   withAbortSignal,
 } from '../utils';
 import { acquireContainer, isContainerHeld, type ContainerHold } from './containerOccupancy';
+import { cleanupKeepAliveContainer, pauseKeepAliveContainer, resumeKeepAliveContainer } from './keepAliveContainer';
 
 declare const __QIANKUN_VERSION__: string;
 
+export type KeepAliveParcelConfig = ParcelConfigObject & {
+  pause?: (props: ObjectType) => Promise<void>;
+  resume?: (props: ObjectType) => Promise<void>;
+};
+
 export interface ParcelConfigObjectGetter {
-  (mountContainer: HTMLElement, mountApp?: LoadableApp<ObjectType>): ParcelConfigObject;
+  (mountContainer: HTMLElement, mountApp?: LoadableApp<ObjectType>): KeepAliveParcelConfig;
   readonly loadPhaseSettled: Promise<void>;
   dispose(): Promise<void>;
   /**
@@ -134,6 +140,7 @@ export default async function loadApp<T extends ObjectType>(
   let mountTimes = 1;
 
   let microAppDOMContainer: HTMLElement = container;
+  let pausedContainer: HTMLElement | undefined;
   const containerInitToken: ContainerInitToken = Symbol(appName);
   const holds = new Set<ContainerHold>();
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,6 +172,10 @@ export default async function loadApp<T extends ObjectType>(
             try {
               enhancedFetch.invalidate();
               moduleFetch.invalidate();
+              if (pausedContainer) {
+                cleanupKeepAliveContainer(pausedContainer);
+                pausedContainer = undefined;
+              }
               if (initializedContainers.get(microAppDOMContainer) === containerInitToken) {
                 clearContainer(microAppDOMContainer);
               }
@@ -394,11 +405,29 @@ export default async function loadApp<T extends ObjectType>(
     }
     throw error;
   });
-  const { bootstrap, mount, unmount, update, beforeUnmount, afterUnmount, afterMount, beforeMount } = lifecycleSetup;
+  const {
+    bootstrap,
+    mount,
+    unmount,
+    update,
+    pause: appPause,
+    resume: appResume,
+    beforeUnmount,
+    afterUnmount,
+    afterMount,
+    beforeMount,
+  } = lifecycleSetup;
 
-  const getParcelConfig = (mountContainer: HTMLElement, mountApp = app): ParcelConfigObject => {
+  const getParcelConfig = (mountContainer: HTMLElement, mountApp = app): KeepAliveParcelConfig => {
     signal.throwIfAborted();
     const hookApp = { ...mountApp, container: mountContainer };
+    let containerPaused = false;
+    const cleanupContainerIfPaused = () => {
+      if (!containerPaused) return;
+      containerPaused = false;
+      if (pausedContainer === mountContainer) pausedContainer = undefined;
+      cleanupKeepAliveContainer(mountContainer);
+    };
     // ② mount→unmount occupancy period. Regular release is the clearContainer step at the end of
     // the unmount chain, but single-spa marks an app SKIP_BECAUSE_BROKEN after a mount OR unmount
     // failure and never runs the rest of its chains — without the failure fallback below, the
@@ -451,6 +480,7 @@ export default async function loadApp<T extends ObjectType>(
               } catch {
                 // The hook failure keeps precedence; the teardown is best-effort.
               }
+              cleanupContainerIfPaused();
               dropMountHold();
               throw error;
             }
@@ -458,7 +488,7 @@ export default async function loadApp<T extends ObjectType>(
       );
 
     let appMountStarted = false;
-    const parcelConfig: ParcelConfigObject = {
+    const parcelConfig: KeepAliveParcelConfig = {
       name: appName,
 
       bootstrap: async () => {
@@ -570,6 +600,7 @@ export default async function loadApp<T extends ObjectType>(
         unmountSandbox,
         async () => execHooksChain(toArray(afterUnmount), hookApp, global),
         async () => {
+          cleanupContainerIfPaused();
           // only while still holding ②: after a fallback release the container may belong to a
           // later app already, and clearing it here would destroy that app's live DOM
           if (mountHold?.held) {
@@ -578,6 +609,43 @@ export default async function loadApp<T extends ObjectType>(
           }
         },
       ],
+
+      pause: async (props: ObjectType) => {
+        signal.throwIfAborted();
+        if (containerPaused) return;
+        if (typeof appPause === 'function') {
+          await appPause({ ...props, container: mountContainer });
+        }
+        signal.throwIfAborted();
+        pauseKeepAliveContainer(mountContainer, appName);
+        try {
+          sandboxController?.pause();
+        } catch (error) {
+          // Roll back both sandbox plugins and container freeze if a custom plugin throws,
+          // so the container is never left stranded offscreen while instance.paused stays false.
+          try {
+            sandboxController?.resume();
+          } catch {
+            // Preserve the original plugin pause failure.
+          }
+          resumeKeepAliveContainer(mountContainer);
+          throw error;
+        }
+        containerPaused = true;
+        pausedContainer = mountContainer;
+      },
+
+      resume: async (props: ObjectType) => {
+        signal.throwIfAborted();
+        if (!containerPaused) return;
+        containerPaused = false;
+        if (pausedContainer === mountContainer) pausedContainer = undefined;
+        sandboxController?.resume();
+        resumeKeepAliveContainer(mountContainer);
+        if (typeof appResume === 'function') {
+          await appResume({ ...props, container: mountContainer });
+        }
+      },
 
       // Registered-application unload = the app is fully torn down (not just deactivated), the
       // right time to release the Compartment module mechanism and blob URLs. Root parcels ignore
