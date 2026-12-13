@@ -36,7 +36,7 @@ const instanceOf = (handle: InstanceHandle): EsmInstance | undefined =>
 type EngineOverrides = Partial<
   Pick<
     EsmSandboxEngineOpts,
-    'importHook' | 'loadHook' | 'materializeRedirect' | 'modules' | 'resolveHook' | 'subscribeGlobalSets'
+    'cspNonce' | 'importHook' | 'loadHook' | 'materializeRedirect' | 'modules' | 'resolveHook' | 'subscribeGlobalSets'
   >
 >;
 
@@ -141,14 +141,23 @@ const createWorld = (
   };
 };
 
+const readInjectedImportMapScripts = (): HTMLScriptElement[] =>
+  Array.from(document.head.querySelectorAll<HTMLScriptElement>('script[type="importmap"][data-qiankun="esm"]'));
+
 const readInjectedImports = (): Record<string, string> =>
-  Array.from(document.head.querySelectorAll('script[type="importmap"][data-qiankun="esm"]')).reduce(
+  readInjectedImportMapScripts().reduce(
     (acc, script) => ({ ...acc, ...(JSON.parse(script.textContent) as { imports: Record<string, string> }).imports }),
     {},
   );
 
+const findFinalBlobBySourceUrl = (world: MockWorld, sourceUrl: string): [string, string] | undefined =>
+  Array.from(world.codeByUrl.entries()).find(
+    ([, code]) => code.includes(`//# sourceURL=${sourceUrl}`) && !code.includes('/__probe__'),
+  );
+
 beforeEach(() => {
   resetImportMapRegistry();
+  vi.mocked(assertEsmSupport).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -157,14 +166,17 @@ afterEach(() => {
 
 describe('EsmSandboxEngine', () => {
   it.each([true, false])(
-    'rejects an unsupported ESM document before loading modules (explicit entry: %s)',
+    'lazily checks ESM capability and rejects an unsupported document when a cyclic graph requires import maps (explicit entry: %s)',
     async (isEntry) => {
       const error = new QiankunError('Native dynamic import maps are unavailable', 'esm-unsupported');
-      vi.mocked(assertEsmSupport).mockRejectedValueOnce(error).mockRejectedValueOnce(error);
-      const world = createWorld({});
+      vi.mocked(assertEsmSupport).mockRejectedValueOnce(error);
+      const world = createWorld({
+        'https://a.host/main.js': `import { b } from './b.js';\nexport const mount = () => b;`,
+        'https://a.host/b.js': `import { mount } from './main.js';\nexport const b = () => mount;`,
+      });
       world.engine.registerDocumentModule({ url: 'https://a.host/main.js', baseUrl: 'https://a.host/', isEntry });
       await expect(world.engine.importDocumentModules()).rejects.toBe(error);
-      expect(world.fetchMock).not.toHaveBeenCalled();
+      expect(assertEsmSupport).toHaveBeenCalledTimes(1);
       expect(world.importerMock).not.toHaveBeenCalled();
       expect(readInjectedImports()).toEqual({});
       world.engine.dispose();
@@ -172,27 +184,24 @@ describe('EsmSandboxEngine', () => {
   );
 
   it.each(['load', 'import'] as const)(
-    'checks direct Compartment %s before fetching or evaluating a module',
+    'lazily checks direct Compartment %s when the graph requires import maps (cycle/typed import)',
     async (operation) => {
       const error = new QiankunError('Probe blocked', 'esm-capability-check-failed');
       vi.mocked(assertEsmSupport).mockRejectedValueOnce(error);
-      const world = createWorld({});
+      const world = createWorld({
+        'https://a.host/main.js': `import data from './data.json' with { type: 'json' };\nexport { data };`,
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       await expect(world.engine[operation]('./main.js')).rejects.toBe(error);
-      expect(world.fetchMock).not.toHaveBeenCalled();
+      expect(assertEsmSupport).toHaveBeenCalledTimes(1);
       expect(world.importerMock).not.toHaveBeenCalled();
+      expect(readInjectedImports()).toEqual({});
       world.engine.dispose();
     },
   );
 
-  it('does not probe documents without module scripts', async () => {
-    vi.mocked(assertEsmSupport).mockClear();
-    const world = createWorld({});
-    await expect(world.engine.importDocumentModules()).resolves.toBeUndefined();
-    expect(assertEsmSupport).not.toHaveBeenCalled();
-    world.engine.dispose();
-  });
-
-  it('transpiles the module graph, injects the import map and resolves the entry namespace', async () => {
+  it('does not probe capability or inject import maps for acyclic graphs even when assertEsmSupport would fail', async () => {
+    vi.mocked(assertEsmSupport).mockRejectedValueOnce(new QiankunError('blocked', 'esm-capability-check-failed'));
     const world = createWorld({
       'https://a.host/main.js': `import { inc } from './dep.js';\nconsole.log(window);\nexport function mount() { return inc(); }`,
       'https://a.host/dep.js': `export const inc = () => 1;`,
@@ -204,17 +213,26 @@ describe('EsmSandboxEngine', () => {
     expect(engine.importDocumentModules()).toBe(entryPromise);
     const ns = (await entryPromise) as { code: string };
 
-    // both modules fetched in parallel through the provided fetch
+    expect(assertEsmSupport).not.toHaveBeenCalled();
     expect(world.fetchMock).toHaveBeenCalledTimes(2);
+    expect(readInjectedImportMapScripts()).toHaveLength(0);
+    expect(readInjectedImports()).toEqual({});
 
-    // the injected import map covers the runtime module and both graph modules
-    const imports = readInjectedImports();
-    expect(imports[`${engine.instanceKey}/__runtime__`]).toBeDefined();
-    expect(imports[`${engine.instanceKey}/https://a.host/main.js`]).toBeDefined();
-    expect(imports[`${engine.instanceKey}/https://a.host/dep.js`]).toBeDefined();
+    const depBlob = findFinalBlobBySourceUrl(world, 'https://a.host/dep.js');
+    expect(depBlob).toBeDefined();
+    // Runtime and dependency are both directly linked via blob URLs.
+    expect(ns.code).toContain(`from '${depBlob![0]}'`);
+    expect(ns.code).toContain(`from "mock:1"`);
+    expect(ns.code).not.toContain(engine.instanceKey);
+    engine.dispose();
+  });
 
-    // the entry module was rewritten against the synthetic specifier space
-    expect(ns.code).toContain(`from '${engine.instanceKey}/https://a.host/dep.js'`);
+  it('does not probe documents without module scripts', async () => {
+    vi.mocked(assertEsmSupport).mockClear();
+    const world = createWorld({});
+    await expect(world.engine.importDocumentModules()).resolves.toBeUndefined();
+    expect(assertEsmSupport).not.toHaveBeenCalled();
+    world.engine.dispose();
   });
 
   it('executes every module script in document order and picks the lifecycle-bearing entry', async () => {
@@ -331,14 +349,14 @@ describe('EsmSandboxEngine', () => {
           ).toBe(true);
         });
         expect(settled).toBe(false);
-        expect(readInjectedImports()[`${world.engine.instanceKey}/https://a.host/shared.js`]).toBeUndefined();
+        expect(findFinalBlobBySourceUrl(world, 'https://a.host/shared.js')).toBeUndefined();
         probe.release();
         await Promise.all([first, second]);
-        const imports = readInjectedImports();
-        const sharedUrl = imports[`${world.engine.instanceKey}/https://a.host/shared.js`];
-        expect(sharedUrl).toBeDefined();
-        expect(world.revoked).not.toContain(sharedUrl);
-        expect(world.codeByUrl.get(sharedUrl)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+        const sharedBlob = findFinalBlobBySourceUrl(world, 'https://a.host/shared.js');
+        expect(sharedBlob).toBeDefined();
+        expect(world.revoked).not.toContain(sharedBlob![0]);
+        expect(sharedBlob![1]).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+        expect(readInjectedImports()).toEqual({});
       } finally {
         probe.release();
         await Promise.allSettled([first, second]);
@@ -361,11 +379,9 @@ describe('EsmSandboxEngine', () => {
       });
 
       try {
-        // Wait until b.js has been fetched and compiled (creating its immediate non-colliding moduleUrl).
+        // Wait until b.js has been fetched; its final direct-blob URL cannot be created until shared.js settles.
         await vi.waitFor(() => {
-          expect(
-            Array.from(world.codeByUrl.values()).some((code) => code.includes('sourceURL=https://a.host/b.js')),
-          ).toBe(true);
+          expect(world.fetchMock.mock.calls.some(([input]) => String(input) === 'https://a.host/b.js')).toBe(true);
         });
         // Flush microtasks to prove b.js stays parked on shared.js's in-flight probe without probing itself.
         await Promise.resolve();
@@ -377,15 +393,19 @@ describe('EsmSandboxEngine', () => {
           }),
         ).toBe(false);
         expect(settled).toBe(false);
-        expect(readInjectedImports()[`${world.engine.instanceKey}/https://a.host/shared.js`]).toBeUndefined();
+        expect(findFinalBlobBySourceUrl(world, 'https://a.host/shared.js')).toBeUndefined();
+        expect(findFinalBlobBySourceUrl(world, 'https://a.host/b.js')).toBeUndefined();
 
         probe.release();
         await Promise.all([first, second]);
-        const imports = readInjectedImports();
-        const sharedUrl = imports[`${world.engine.instanceKey}/https://a.host/shared.js`];
-        expect(sharedUrl).toBeDefined();
-        expect(world.revoked).not.toContain(sharedUrl);
-        expect(world.codeByUrl.get(sharedUrl)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+        const sharedBlob = findFinalBlobBySourceUrl(world, 'https://a.host/shared.js');
+        const bBlob = findFinalBlobBySourceUrl(world, 'https://a.host/b.js');
+        expect(sharedBlob).toBeDefined();
+        expect(bBlob).toBeDefined();
+        expect(world.revoked).not.toContain(sharedBlob![0]);
+        expect(sharedBlob![1]).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+        expect(bBlob![1]).toContain(`from '${sharedBlob![0]}'`);
+        expect(readInjectedImports()).toEqual({});
       } finally {
         probe.release();
         await Promise.allSettled([first, second]);
@@ -451,19 +471,19 @@ describe('EsmSandboxEngine', () => {
           ).toBe(true);
         });
         expect(settled).toBe(false);
-        const midImports = readInjectedImports();
-        expect(midImports[`${world.engine.instanceKey}/https://a.host/alias.js`]).toBeUndefined();
-        expect(midImports[`${world.engine.instanceKey}/https://a.host/shared.js`]).toBeUndefined();
+        expect(findFinalBlobBySourceUrl(world, 'https://a.host/shared.js')).toBeUndefined();
+        expect(findFinalBlobBySourceUrl(world, 'https://a.host/b.js')).toBeUndefined();
 
         probe.release();
         await Promise.all([first, second]);
-        const imports = readInjectedImports();
-        const sharedUrl = imports[`${world.engine.instanceKey}/https://a.host/shared.js`];
-        const aliasUrl = imports[`${world.engine.instanceKey}/https://a.host/alias.js`];
-        expect(sharedUrl).toBeDefined();
-        expect(aliasUrl).toBe(sharedUrl);
-        expect(world.revoked).not.toContain(sharedUrl);
-        expect(world.codeByUrl.get(sharedUrl)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+        const sharedBlob = findFinalBlobBySourceUrl(world, 'https://a.host/shared.js');
+        const bBlob = findFinalBlobBySourceUrl(world, 'https://a.host/b.js');
+        expect(sharedBlob).toBeDefined();
+        expect(bBlob).toBeDefined();
+        expect(bBlob![1]).toContain(`from '${sharedBlob![0]}'`);
+        expect(world.revoked).not.toContain(sharedBlob![0]);
+        expect(sharedBlob![1]).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+        expect(readInjectedImports()).toEqual({});
       } finally {
         probe.release();
         await Promise.allSettled([first, second]);
@@ -492,9 +512,11 @@ describe('EsmSandboxEngine', () => {
 
     const ns = (await engine.importDocumentModules()) as { code: string };
     expect(world.fetchMock.mock.calls.map((call) => String(call[0]))).toContain('https://cdn.host/vue.js');
-    expect(ns.code).toContain(`from '${engine.instanceKey}/https://cdn.host/vue.js'`);
-    // the bare specifier itself never reaches the document import map
-    expect(readInjectedImports()['vue']).toBeUndefined();
+    const vueBlob = findFinalBlobBySourceUrl(world, 'https://cdn.host/vue.js');
+    expect(vueBlob).toBeDefined();
+    expect(ns.code).toContain(`from '${vueBlob![0]}'`);
+    // neither the bare specifier nor the acyclic dep reaches the document import map
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('rejects the entry when a bare specifier cannot be resolved', async () => {
@@ -510,7 +532,7 @@ describe('EsmSandboxEngine', () => {
     await expect(entryPromise).rejects.toHaveProperty('code', 'module-unresolved');
   });
 
-  it('runs the dynamic import pipeline with import map entries flushed beforehand', async () => {
+  it('runs the dynamic import pipeline with direct-blob linking and zero import maps for acyclic subgraphs', async () => {
     const world = createWorld({
       'https://a.host/main.js': `export const mount = 1;`,
       'https://a.host/lazy.js': `import './lazy-dep.js';\nexport const lazy = true;`,
@@ -527,9 +549,10 @@ describe('EsmSandboxEngine', () => {
     };
 
     expect(ns.code).toContain('sourceURL=https://a.host/lazy.js');
-    const imports = readInjectedImports();
-    expect(imports[`${engine.instanceKey}/https://a.host/lazy.js`]).toBeDefined();
-    expect(imports[`${engine.instanceKey}/https://a.host/lazy-dep.js`]).toBeDefined();
+    const lazyDepBlob = findFinalBlobBySourceUrl(world, 'https://a.host/lazy-dep.js');
+    expect(lazyDepBlob).toBeDefined();
+    expect(ns.code).toContain(`import '${lazyDepBlob![0]}'`);
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('rejects synthetic specifiers in dynamic imports', async () => {
@@ -562,11 +585,13 @@ describe('EsmSandboxEngine', () => {
 
     engine.registerDocumentModule({ url: 'https://a.host/main.js', baseUrl: 'https://a.host/', isEntry: true });
 
-    await engine.importDocumentModules();
+    const ns = (await engine.importDocumentModules()) as { code: string };
     // the vite client is never fetched from the network, its stub feeds the pipeline directly
     expect(world.fetchMock.mock.calls.map((call) => String(call[0]))).not.toContain('https://a.host/@vite/client');
-    const imports = readInjectedImports();
-    expect(imports[`${engine.instanceKey}/https://a.host/@vite/client`]).toBeDefined();
+    const viteStubBlob = findFinalBlobBySourceUrl(world, 'https://a.host/@vite/client');
+    expect(viteStubBlob).toBeDefined();
+    expect(ns.code).toContain(`from '${viteStubBlob![0]}'`);
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('resolves the entry namespace with undefined when no module script exists', async () => {
@@ -634,14 +659,21 @@ describe('EsmSandboxEngine', () => {
   });
 
   it('disposes one engine without removing another engine import maps or runtime bridge', async () => {
-    const first = createWorld({ 'https://a.host/main.js': 'export const value = 1;' });
-    const second = createWorld({ 'https://a.host/main.js': 'export const value = 2;' });
+    const first = createWorld({
+      'https://a.host/main.js': "import { b } from './b.js'; export const value = () => b;",
+      'https://a.host/b.js': "import { value } from './main.js'; export const b = () => value;",
+    });
+    const second = createWorld({
+      'https://a.host/main.js': "import { b } from './b.js'; export const value = () => b;",
+      'https://a.host/b.js': "import { value } from './main.js'; export const b = () => value;",
+    });
     await first.engine.import('./main.js');
     await second.engine.import('./main.js');
     const staleInstance = first.getInstance();
     const secondImports = Object.fromEntries(
       Object.entries(readInjectedImports()).filter(([specifier]) => specifier.startsWith(second.engine.instanceKey)),
     );
+    expect(Object.keys(secondImports)).toHaveLength(1);
 
     first.engine.dispose();
 
@@ -907,10 +939,19 @@ describe('EsmSandboxEngine', () => {
     expect(sharedCalls).toHaveLength(2);
     expect(sharedCalls.map(([, init]) => init?.credentials)).toEqual(expect.arrayContaining([undefined, 'include']));
 
-    const sharedMappings = Object.keys(readInjectedImports()).filter((specifier) =>
-      specifier.endsWith('/https://a.host/shared.js'),
+    const sharedBlobs = Array.from(world.codeByUrl.entries()).filter(
+      ([, code]) => code.includes('//# sourceURL=https://a.host/shared.js') && !code.includes('/__probe__'),
     );
-    expect(sharedMappings).toHaveLength(2);
+    expect(sharedBlobs).toHaveLength(2);
+    const includeBlob = findFinalBlobBySourceUrl(world, 'https://a.host/include.js')!;
+    const defaultBlob = findFinalBlobBySourceUrl(world, 'https://a.host/default.js')!;
+    const anonymousBlob = findFinalBlobBySourceUrl(world, 'https://a.host/anonymous.js')!;
+    const includeDepUrl = /import '([^']+)'/.exec(includeBlob[1])?.[1];
+    const defaultDepUrl = /import '([^']+)'/.exec(defaultBlob[1])?.[1];
+    const anonymousDepUrl = /import '([^']+)'/.exec(anonymousBlob[1])?.[1];
+    expect(defaultDepUrl).toBe(anonymousDepUrl);
+    expect(includeDepUrl).not.toBe(defaultDepUrl);
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('keeps public imports on default credentials after an include document graph', async () => {
@@ -945,15 +986,12 @@ describe('EsmSandboxEngine', () => {
       credentials: 'include',
       isEntry: true,
     });
-    await world.engine.importDocumentModules();
-
-    const imports = readInjectedImports();
-    const runtimeSpecifier = Object.keys(imports).find(
-      (specifier) => specifier.includes('credentials_include__') && specifier.endsWith('/__runtime__'),
-    );
-    expect(runtimeSpecifier).toBeDefined();
-    const runtimeSource = world.codeByUrl.get(imports[runtimeSpecifier!]);
+    const mainNs = (await world.engine.importDocumentModules()) as { code: string };
+    const runtimeImportMatch = /from "([^"]+)"/.exec(mainNs.code);
+    expect(runtimeImportMatch?.[1]).toBeDefined();
+    const runtimeSource = world.codeByUrl.get(runtimeImportMatch![1]);
     expect(runtimeSource).toContain('instance.dynamicImport("include", specifier, ...args)');
+    expect(readInjectedImports()).toEqual({});
 
     await world.getInstance().dynamicImport('include', './lazy.js', 'https://a.host/main.js');
 
@@ -1019,15 +1057,15 @@ describe('EsmSandboxEngine', () => {
       },
     );
 
-    const namespace = (await world.engine.import('virtual:alias')) as { code: string };
+    const namespace = (await world.engine.import('virtual:alias')) as { moduleUrl: string; code: string };
 
     expect(importHook).not.toHaveBeenCalled();
     expect(namespace.code).toContain('sourceURL=virtual:target');
-    const imports = readInjectedImports();
-    expect(imports[`${world.engine.instanceKey}/virtual:alias`]).toBeDefined();
-    expect(imports[`${world.engine.instanceKey}/virtual:middle`]).toBe(
-      imports[`${world.engine.instanceKey}/virtual:alias`],
-    );
+    const middleNamespace = (await world.engine.import('virtual:middle')) as { moduleUrl: string };
+    const targetNamespace = (await world.engine.import('virtual:target')) as { moduleUrl: string };
+    expect(middleNamespace.moduleUrl).toBe(namespace.moduleUrl);
+    expect(targetNamespace.moduleUrl).toBe(namespace.moduleUrl);
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('rejects modules redirect cycles with the complete chain', async () => {
@@ -1065,11 +1103,11 @@ export { history };`,
 
     await world.engine.load('virtual:alias');
 
-    const imports = readInjectedImports();
-    const aliasUrl = imports[`${world.engine.instanceKey}/virtual:alias`];
-    const targetUrl = imports[`${world.engine.instanceKey}/virtual:target`];
-    expect(aliasUrl).toBe(targetUrl);
-    expect(world.codeByUrl.get(targetUrl)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+    const aliasNs = (await world.engine.import('virtual:alias')) as { moduleUrl: string; code: string };
+    const targetNs = (await world.engine.import('virtual:target')) as { moduleUrl: string; code: string };
+    expect(aliasNs.moduleUrl).toBe(targetNs.moduleUrl);
+    expect(targetNs.code).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('materializes host redirects as descriptors instead of changing resolveHook', async () => {
@@ -1171,12 +1209,15 @@ export { history };`,
     expect(secondHook).toHaveBeenCalledTimes(2);
     expect(firstNamespace.code).toContain('linked-path');
     expect(secondNamespace.code).toContain('linked-path');
-    expect(firstNamespace.code).toContain(first.engine.instanceKey);
-    expect(secondNamespace.code).toContain(second.engine.instanceKey);
+    const firstDep = findFinalBlobBySourceUrl(first, depUrl)!;
+    const secondDep = findFinalBlobBySourceUrl(second, depUrl)!;
+    expect(firstNamespace.code).toContain(`from '${firstDep[0]}'`);
+    expect(secondNamespace.code).toContain(`from '${secondDep[0]}'`);
     expect(firstNamespace.code).not.toContain(moduleSourceInstanceKeyPlaceholder);
     expect(secondNamespace.code).not.toContain(moduleSourceInstanceKeyPlaceholder);
     expect(entryArtifact.instanceKey).toBe(moduleSourceInstanceKeyPlaceholder);
     expect(entryArtifact.code).toContain(moduleSourceInstanceKeyPlaceholder);
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('relocates only structured synthetic prefixes in portable ModuleSource code', async () => {
@@ -1219,7 +1260,8 @@ export { history };`,
 
     const namespace = (await world.engine.import(entryUrl)) as { code: string };
 
-    expect(namespace.code).toContain(`${world.engine.instanceKey}/${depUrl}`);
+    const depBlob = findFinalBlobBySourceUrl(world, depUrl)!;
+    expect(namespace.code).toContain(`from '${depBlob[0]}'`);
     expect(namespace.code).not.toContain(`${placeholder}/${depUrl}`);
     expect(namespace.code).toContain(JSON.stringify(userString));
     expect(namespace.code).toContain(`// ${userComment}`);
@@ -1229,6 +1271,7 @@ export { history };`,
     expect(entryArtifact.deps).toEqual([depUrl]);
     expect(importHook).toHaveBeenCalledTimes(2);
     expect(world.fetchMock).not.toHaveBeenCalled();
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('rebuilds a precompiled ModuleSource collision without recalling importHook', async () => {
@@ -1274,13 +1317,16 @@ export { history };`;
     expect(await world.engine.import('virtual:shared')).toBe(sharedNamespace);
     await world.engine.load('./main.js');
 
-    const imports = readInjectedImports();
-    const bridgeUrl = imports[`${world.engine.instanceKey}/virtual:shared`];
-    expect(bridgeUrl).toBeDefined();
-    const bridgeCode = world.codeByUrl.get(bridgeUrl);
+    const bridgeBlob = findFinalBlobBySourceUrl(world, 'virtual:shared');
+    const mainBlob = findFinalBlobBySourceUrl(world, 'https://a.host/main.js');
+    expect(bridgeBlob).toBeDefined();
+    expect(mainBlob).toBeDefined();
+    expect(mainBlob![1]).toContain(`from '${bridgeBlob![0]}'`);
+    const bridgeCode = bridgeBlob![1];
     expect(bridgeCode).toContain('__qk_get_namespace');
     expect(bridgeCode).toContain('export default __qk_namespace.default');
     expect(bridgeCode).toContain('export const sharedValue');
+    expect(readInjectedImports()).toEqual({});
   });
 
   it('rebuilds probe collisions without recalling importHook', async () => {
@@ -1350,14 +1396,15 @@ export { history };`;
       await branchBReachedProbe.promise;
       expect(sharedProbeAttempts).toBe(1);
       expect(loadBSettledBeforeProbe).toBe(false);
-      expect(readInjectedImports()[sharedKey]).toBeUndefined();
+      expect(findFinalBlobBySourceUrl(world, 'https://a.host/shared.js')).toBeUndefined();
 
       probeGate.resolve();
       await Promise.all([loadA, loadB]);
 
-      const sharedUrl = readInjectedImports()[sharedKey];
-      expect(sharedUrl).toBeDefined();
-      expect(world.codeByUrl.get(sharedUrl!)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+      const sharedBlob = findFinalBlobBySourceUrl(world, 'https://a.host/shared.js');
+      expect(sharedBlob).toBeDefined();
+      expect(sharedBlob![1]).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+      expect(readInjectedImports()).toEqual({});
     } finally {
       probeGate.resolve();
       await Promise.allSettled([loadA, loadB].filter(Boolean));
@@ -1386,22 +1433,22 @@ export { history };`;
       },
     );
 
-    const slowKey = `${world.engine.instanceKey}/https://a.host/slow.js`;
     const slowPromise = world.engine.import('./slow.js');
 
     try {
       await slowProbeStarted.promise;
 
       await expect(world.engine.import('./fast.js')).resolves.toBeDefined();
-      expect(readInjectedImports()[slowKey]).toBeUndefined();
+      expect(findFinalBlobBySourceUrl(world, 'https://a.host/slow.js')).toBeUndefined();
 
       slowProbeGate.resolve();
       const slowNamespace = (await slowPromise) as { code: string };
       expect(slowNamespace.code).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
 
-      const slowUrl = readInjectedImports()[slowKey];
-      expect(slowUrl).toBeDefined();
-      expect(world.codeByUrl.get(slowUrl!)).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+      const slowBlob = findFinalBlobBySourceUrl(world, 'https://a.host/slow.js');
+      expect(slowBlob).toBeDefined();
+      expect(slowBlob![1]).not.toMatch(/const \{ [^}]*history[^}]*\} = __qk_view;/);
+      expect(readInjectedImports()).toEqual({});
     } finally {
       slowProbeGate.resolve();
       await Promise.allSettled([slowPromise]);
@@ -1515,9 +1562,12 @@ export { history };`;
     }
   });
 
-  it('notifies all queued document modules via onError when ESM capability check rejects', async () => {
+  it('notifies queued document modules via onError when lazy ESM capability check rejects on a cyclic graph', async () => {
     vi.mocked(assertEsmSupport).mockRejectedValueOnce(new QiankunError('unsupported', 'esm-unsupported'));
-    const world = createWorld({ 'https://a.host/main.js': `export const mount = 1;` });
+    const world = createWorld({
+      'https://a.host/main.js': `import { b } from './b.js';\nexport const mount = () => b;`,
+      'https://a.host/b.js': `import { mount } from './main.js';\nexport const b = () => mount;`,
+    });
     const onLoad = vi.fn();
     const onError = vi.fn();
     world.engine.registerDocumentModule({
@@ -1695,7 +1745,7 @@ export { history };`;
       world.engine.dispose();
     });
 
-    it('prepends an explicit static sentinel probe import even when runtime specifier is already in the import map', async () => {
+    it('prepends an explicit static sentinel probe import even after an earlier module has been evaluated', async () => {
       let evaluatedCount = 0;
       const seenProbeCodes: string[] = [];
       const world = createWorld(
@@ -1707,13 +1757,9 @@ export { history };`;
           wrapImporter: async (moduleUrl, next) => {
             const code = world.codeByUrl.get(moduleUrl)!;
             if (code.includes('sourceURL=https://a.host/second.js')) {
-              const runtimeSpec = `${world.engine.instanceKey}/__runtime__`;
-              const imports = readInjectedImports();
-              // Even though runtimeSpec is already published in the import map, any probe must contain
-              // the explicit leading sentinel import of __probe__ so it fails at link stage.
+              // Any probe must contain the explicit leading sentinel import of __probe__ so it fails at link stage.
               if (code.includes('/__probe__')) {
                 seenProbeCodes.push(code);
-                expect(imports[runtimeSpec]).toBeDefined();
                 expect(code.startsWith(`import "${world.engine.instanceKey}/__probe__";\n`)).toBe(true);
               }
             }
@@ -1726,11 +1772,11 @@ export { history };`;
         },
       );
 
-      // Publish runtime specifier via first.js
+      // Evaluate first.js (direct-blob linked with zero import maps)
       await world.engine.import('./first.js');
-      expect(readInjectedImports()[`${world.engine.instanceKey}/__runtime__`]).toBeDefined();
+      expect(readInjectedImports()).toEqual({});
 
-      // Load second.js while runtime specifier is already published in the import map
+      // Load second.js
       await world.engine.load('./second.js');
       expect(evaluatedCount).toBe(0);
       expect(seenProbeCodes).toHaveLength(2); // round 1: SyntaxError(history), round 2: sentinel link TypeError
@@ -1780,9 +1826,10 @@ export { history };`;
         expect(world.revoked).toContain(probeUrl);
       }
 
-      const imports = readInjectedImports();
-      expect(imports[`${world.engine.instanceKey}/https://a.host/multi.js`]).toBe(finalBlobs[0][0]);
+      const depBlob = findFinalBlobBySourceUrl(world, 'https://a.host/dep.js')!;
+      expect(finalBlobs[0][1]).toContain(`from '${depBlob[0]}'`);
       expect(finalBlobs[0][1]).toMatch(/const \{ window \} = __qk_view;/);
+      expect(readInjectedImports()).toEqual({});
       world.engine.dispose();
     });
 
@@ -1870,10 +1917,11 @@ export { history };`;
       );
 
       const ns = (await world.engine.import('./main.js')) as { code: string };
-      expect(ns.code).toContain(`${world.engine.instanceKey}/https://cdn.host/pkg-v2/file.js`);
-      expect(ns.code).toContain(`${world.engine.instanceKey}/https://cdn.host/pkg-v1/other.js`);
-      expect(ns.code).toContain(`${world.engine.instanceKey}/https://cdn.host/exact.js`);
-      expect(ns.code).toContain(`${world.engine.instanceKey}/https://a.host/rel.js`);
+      expect(ns.code).toContain(findFinalBlobBySourceUrl(world, 'https://cdn.host/pkg-v2/file.js')![0]);
+      expect(ns.code).toContain(findFinalBlobBySourceUrl(world, 'https://cdn.host/pkg-v1/other.js')![0]);
+      expect(ns.code).toContain(findFinalBlobBySourceUrl(world, 'https://cdn.host/exact.js')![0]);
+      expect(ns.code).toContain(findFinalBlobBySourceUrl(world, 'https://a.host/rel.js')![0]);
+      expect(readInjectedImports()).toEqual({});
 
       world.engine.dispose();
     });
@@ -2006,6 +2054,307 @@ export { history };`;
       expect(executed).toHaveLength(1);
       expect(ns.code).toMatch(/const \{ [^}]*window[^}]*\} = __qk_view;/);
       world.engine.dispose();
+    });
+  });
+
+  describe('direct-blob topological linking, cspNonce, and preloadModule', () => {
+    it('links acyclic multi-level, diamond, re-export, import.meta.url, and inline-sourcemap graphs with 0 import maps', async () => {
+      const encodedMap = Buffer.from(
+        JSON.stringify({ version: 3, sources: ['./entry.ts'], mappings: 'AAAA' }),
+        'utf-8',
+      ).toString('base64');
+      const world = createWorld({
+        'https://a.host/entry.js': [
+          `import { leftVal } from './left.js';`,
+          `export { rightVal } from './right.js';`,
+          `export * from './reexport.js';`,
+          `export const metaUrl = import.meta.url;`,
+          `export const value = leftVal + window.location.pathname;`,
+          `//# sourceMappingURL=data:application/json;base64,${encodedMap}`,
+        ].join('\n'),
+        'https://a.host/left.js': `import { base } from './shared.js';\nexport const leftVal = base + 1;`,
+        'https://a.host/right.js': `import { base } from './shared.js';\nexport const rightVal = base + 2;`,
+        'https://a.host/reexport.js': `export * as sharedNs from './shared.js';`,
+        'https://a.host/shared.js': `export const base = 10;`,
+      });
+
+      const ns = (await world.engine.import('./entry.js')) as { moduleUrl: string; code: string };
+      expect(assertEsmSupport).not.toHaveBeenCalled();
+      expect(readInjectedImportMapScripts()).toHaveLength(0);
+      expect(readInjectedImports()).toEqual({});
+
+      const sharedBlob = findFinalBlobBySourceUrl(world, 'https://a.host/shared.js')!;
+      const leftBlob = findFinalBlobBySourceUrl(world, 'https://a.host/left.js')!;
+      const rightBlob = findFinalBlobBySourceUrl(world, 'https://a.host/right.js')!;
+      const reexportBlob = findFinalBlobBySourceUrl(world, 'https://a.host/reexport.js')!;
+
+      // Diamond: both left and right directly point to the exact same shared blob URL.
+      expect(leftBlob[1]).toContain(`from '${sharedBlob[0]}'`);
+      expect(rightBlob[1]).toContain(`from '${sharedBlob[0]}'`);
+      expect(reexportBlob[1]).toContain(`from '${sharedBlob[0]}'`);
+      // Entry directly points to left, right (re-export), and reexport (export *) blobs.
+      expect(ns.code).toContain(`from '${leftBlob[0]}'`);
+      expect(ns.code).toContain(`from '${rightBlob[0]}'`);
+      expect(ns.code).toContain(`from '${reexportBlob[0]}'`);
+      expect(ns.code).toContain('url: "https://a.host/entry.js"');
+      expect(ns.code).toContain('//# sourceMappingURL=data:application/json;base64,');
+      expect(ns.code).not.toContain(world.engine.instanceKey);
+      // 1 runtime + 5 modules = 6 blobs exact.
+      expect(world.codeByUrl.size).toBe(6);
+      world.engine.dispose();
+    });
+
+    it('injects minimal back-edge import map entries for 2-node, 3-node, self-loop, and diamond+cycle graphs', async () => {
+      // 2-node cycle: a <-> b
+      const cycle2 = createWorld({
+        'https://a.host/a.js': `import { b } from './b.js';\nexport const a = () => b;`,
+        'https://a.host/b.js': `import { a } from './a.js';\nexport const b = () => a;`,
+      });
+      await cycle2.engine.import('./a.js');
+      const imports2 = readInjectedImports();
+      expect(Object.keys(imports2)).toHaveLength(1);
+      expect(imports2[`${cycle2.engine.instanceKey}/__runtime__`]).toBeUndefined();
+      cycle2.engine.dispose();
+
+      // 3-node cycle: a -> b -> c -> a
+      const cycle3 = createWorld({
+        'https://a.host/a.js': `import { b } from './b.js';\nexport const a = () => b;`,
+        'https://a.host/b.js': `import { c } from './c.js';\nexport const b = () => c;`,
+        'https://a.host/c.js': `import { a } from './a.js';\nexport const c = () => a;`,
+      });
+      await cycle3.engine.import('./a.js');
+      const imports3 = readInjectedImports();
+      expect(Object.keys(imports3)).toHaveLength(1);
+      expect(imports3[`${cycle3.engine.instanceKey}/__runtime__`]).toBeUndefined();
+      cycle3.engine.dispose();
+
+      // Self-loop: self -> self
+      const selfLoop = createWorld({
+        'https://a.host/self.js': `import * as me from './self.js';\nexport const selfRef = () => me;`,
+      });
+      await selfLoop.engine.import('./self.js');
+      const importsSelf = readInjectedImports();
+      expect(Object.keys(importsSelf)).toEqual([`${selfLoop.engine.instanceKey}/https://a.host/self.js`]);
+      selfLoop.engine.dispose();
+
+      // Diamond feeding into a 2-node cycle: entry -> {left, right} -> shared -> a <-> b
+      const diamondCycle = createWorld({
+        'https://a.host/entry.js': `import { l } from './left.js';\nimport { r } from './right.js';\nexport const res = [l, r];`,
+        'https://a.host/left.js': `import { s } from './shared.js';\nexport const l = s;`,
+        'https://a.host/right.js': `import { s } from './shared.js';\nexport const r = s;`,
+        'https://a.host/shared.js': `import { a } from './a.js';\nexport const s = a;`,
+        'https://a.host/a.js': `import { b } from './b.js';\nexport const a = () => b;`,
+        'https://a.host/b.js': `import { a } from './a.js';\nexport const b = () => a;`,
+      });
+      await diamondCycle.engine.import('./entry.js');
+      const importsDiamond = readInjectedImports();
+      // Only the single back-edge inside the a <-> b SCC enters the import map.
+      expect(Object.keys(importsDiamond)).toHaveLength(1);
+      const sharedBlob = findFinalBlobBySourceUrl(diamondCycle, 'https://a.host/shared.js')!;
+      const leftBlob = findFinalBlobBySourceUrl(diamondCycle, 'https://a.host/left.js')!;
+      const rightBlob = findFinalBlobBySourceUrl(diamondCycle, 'https://a.host/right.js')!;
+      expect(leftBlob[1]).toContain(`from '${sharedBlob[0]}'`);
+      expect(rightBlob[1]).toContain(`from '${sharedBlob[0]}'`);
+      diamondCycle.engine.dispose();
+    });
+
+    it('preserves dynamic import() singleton identity for already-loaded direct-blob and cyclic modules', async () => {
+      const world = createWorld({
+        'https://a.host/entry.js': `import { dep } from './dep.js';\nexport const value = dep;`,
+        'https://a.host/dep.js': `export const dep = 1;`,
+        'https://a.host/lazy.js': `import { dep } from './dep.js';\nexport const lazy = dep;`,
+        'https://a.host/cyc-a.js': `import { b } from './cyc-b.js';\nexport const a = () => b;`,
+        'https://a.host/cyc-b.js': `import { a } from './cyc-a.js';\nexport const b = () => a;`,
+      });
+
+      await world.engine.import('./entry.js');
+      const depBlob = findFinalBlobBySourceUrl(world, 'https://a.host/dep.js')!;
+      const blobsBeforeDynamic = world.codeByUrl.size;
+
+      // Dynamic import of an already-loaded direct-blob module must reuse the exact same blob URL.
+      const dynDep = (await world
+        .getInstance()
+        .dynamicImport('same-origin', './dep.js', 'https://a.host/entry.js')) as {
+        moduleUrl: string;
+      };
+      expect(dynDep.moduleUrl).toBe(depBlob[0]);
+      expect(world.codeByUrl.size).toBe(blobsBeforeDynamic);
+
+      // Dynamic import of a new acyclic subgraph links directly to already-loaded dep with 0 import maps.
+      const dynLazy = (await world
+        .getInstance()
+        .dynamicImport('same-origin', './lazy.js', 'https://a.host/entry.js')) as { code: string };
+      expect(dynLazy.code).toContain(`from '${depBlob[0]}'`);
+      expect(readInjectedImports()).toEqual({});
+
+      // Dynamic import of a cyclic module also reuses its exact finalized blob URL.
+      const cycA = (await world.engine.import('./cyc-a.js')) as { moduleUrl: string };
+      const dynCycA = (await world
+        .getInstance()
+        .dynamicImport('same-origin', './cyc-a.js', 'https://a.host/entry.js')) as { moduleUrl: string };
+      expect(dynCycA.moduleUrl).toBe(cycA.moduleUrl);
+      world.engine.dispose();
+    });
+
+    it('forwards cspNonce to both assertEsmSupport and injectImportMapEntries on cyclic graphs', async () => {
+      const world = createWorld(
+        {
+          'https://a.host/a.js': `import { b } from './b.js';\nexport const a = () => b;`,
+          'https://a.host/b.js': `import { a } from './a.js';\nexport const b = () => a;`,
+        },
+        { engine: { cspNonce: 'nonce-cycle-77' } },
+      );
+
+      await world.engine.import('./a.js');
+      expect(assertEsmSupport).toHaveBeenCalledWith(undefined, 'nonce-cycle-77');
+      const scripts = readInjectedImportMapScripts();
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0].getAttribute('nonce')).toBe('nonce-cycle-77');
+      expect(scripts[0].nonce).toBe('nonce-cycle-77');
+      world.engine.dispose();
+    });
+
+    it('preloads modules via preloadModule, reuses in-flight/cached sources, respects credentials & AbortSignal, and swallows orphan errors', async () => {
+      const seenRequests: Array<{ url: string; credentials?: RequestCredentials; signal?: AbortSignal | null }> = [];
+      let failOrphan = true;
+      const deferredPreload = createDeferred<Response>();
+      const abortableSignals: Array<AbortSignal | null | undefined> = [];
+
+      const customFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = String(input);
+        seenRequests.push({ url, credentials: init?.credentials, signal: init?.signal });
+        if (url === 'https://a.host/inflight.js') {
+          return deferredPreload.promise;
+        }
+        if (url === 'https://a.host/orphan-fail.js') {
+          if (failOrphan) {
+            return Promise.reject(new TypeError('orphan network error'));
+          }
+          return Promise.resolve(new Response('export const recovered = true;', { status: 200 }));
+        }
+        if (url === 'https://a.host/abortable.js') {
+          abortableSignals.push(init?.signal);
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')));
+          });
+        }
+        if (url === 'https://a.host/entry.js') {
+          return Promise.resolve(new Response(`import './inflight.js';\nexport const ok = true;`, { status: 200 }));
+        }
+        if (url === 'https://a.host/cred.js') {
+          return Promise.resolve(new Response(`export const cred = true;`, { status: 200 }));
+        }
+        return Promise.reject(new TypeError(`unexpected ${url}`));
+      });
+
+      const engine = new EsmSandboxEngine({
+        appName: 'preload-unit',
+        instanceId: 1,
+        entryUrl: 'https://a.host/',
+        fetch: customFetch as unknown as typeof window.fetch,
+        getGlobalsView: () => ({}),
+        globalsBaseSet: ['window'],
+        moduleImporter: async (url) => ({ url }),
+        createModuleUrl: (code) => `mock:${code.length}:${Math.random()}`,
+        revokeModuleUrl: () => {},
+      });
+
+      // 1. In-flight preload + duplicate preload call -> only 1 fetch; subsequent import reuses it!
+      engine.preloadModule('https://a.host/inflight.js', 'same-origin');
+      engine.preloadModule('https://a.host/inflight.js', 'same-origin');
+      const importPromise = engine.import('./entry.js');
+      deferredPreload.resolve(new Response('export const pre = 1;', { status: 200 }));
+      await importPromise;
+      expect(seenRequests.filter((r) => r.url === 'https://a.host/inflight.js')).toHaveLength(1);
+      expect(seenRequests.find((r) => r.url === 'https://a.host/inflight.js')?.credentials).toBe('same-origin');
+
+      // 2. Orphan preload failure is swallowed (no unhandled rejection), and later real import retries cleanly.
+      engine.preloadModule('https://a.host/orphan-fail.js', 'same-origin');
+      await Promise.resolve();
+      await Promise.resolve();
+      failOrphan = false;
+      await expect(engine.import('./orphan-fail.js')).resolves.toBeDefined();
+      expect(seenRequests.filter((r) => r.url === 'https://a.host/orphan-fail.js')).toHaveLength(2);
+
+      // 3. Credentials isolation: preloading with 'include' is reused by an 'include' document module, not default.
+      engine.preloadModule('https://a.host/cred.js', 'include');
+      engine.registerDocumentModule({
+        url: 'https://a.host/cred.js',
+        baseUrl: 'https://a.host/',
+        credentials: 'include',
+      });
+      await engine.importDocumentModules();
+      expect(seenRequests.filter((r) => r.url === 'https://a.host/cred.js')).toHaveLength(1);
+      expect(seenRequests.find((r) => r.url === 'https://a.host/cred.js')?.credentials).toBe('include');
+
+      // 4. Caller AbortSignal aborts the in-flight preload signal.
+      const callerController = new AbortController();
+      engine.preloadModule('https://a.host/abortable.js', 'same-origin', callerController.signal);
+      expect(abortableSignals[0]?.aborted).toBe(false);
+      callerController.abort(new Error('caller cancelled'));
+      expect(abortableSignals[0]?.aborted).toBe(true);
+
+      // 5. Engine dispose aborts any remaining in-flight preload.
+      engine.preloadModule('https://a.host/abortable.js', 'same-origin');
+      expect(abortableSignals[1]?.aborted).toBe(false);
+      engine.dispose();
+      expect(abortableSignals[1]?.aborted).toBe(true);
+    });
+
+    it('does not trigger a duplicate or zombie fetch when a claimed in-flight preload fails or aborts', async () => {
+      const networkDeferred = createDeferred<Response>();
+      const seenUrls: string[] = [];
+      const customFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = String(input);
+        seenUrls.push(url);
+        if (url === 'https://a.host/inflight-404.js') {
+          return networkDeferred.promise;
+        }
+        if (url === 'https://a.host/inflight-abort.js') {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')));
+          });
+        }
+        return Promise.reject(new TypeError(`unexpected ${url}`));
+      });
+
+      const engine = new EsmSandboxEngine({
+        appName: 'preload-no-zombie',
+        instanceId: 2,
+        entryUrl: 'https://a.host/',
+        fetch: customFetch as unknown as typeof window.fetch,
+        getGlobalsView: () => ({}),
+        globalsBaseSet: ['window'],
+        moduleImporter: async (url) => ({ url }),
+        createModuleUrl: (code) => `mock:${code.length}:${Math.random()}`,
+        revokeModuleUrl: () => {},
+      });
+
+      const flushMicrotasks = async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      };
+
+      // 1. In-flight preload claimed by import() fails with network/404 error -> no second fetch.
+      const failure = new TypeError('404 Not Found');
+      engine.preloadModule('https://a.host/inflight-404.js', 'same-origin');
+      const failingImport = engine.import('./inflight-404.js');
+      // Wait for defaultImportHook (after getModuleDescriptor + prepareEsmLexer) to claim the in-flight preload.
+      await flushMicrotasks();
+      networkDeferred.reject(failure);
+      await expect(failingImport).rejects.toBe(failure);
+      expect(seenUrls.filter((u) => u === 'https://a.host/inflight-404.js')).toHaveLength(1);
+
+      // 2. In-flight preload claimed by import() is aborted by caller AbortSignal -> no zombie fetch.
+      const callerController = new AbortController();
+      const abortReason = new DOMException('Load cancelled', 'AbortError');
+      engine.preloadModule('https://a.host/inflight-abort.js', 'same-origin', callerController.signal);
+      const abortedImport = engine.import('./inflight-abort.js');
+      await flushMicrotasks();
+      callerController.abort(abortReason);
+      await expect(abortedImport).rejects.toBe(abortReason);
+      expect(seenUrls.filter((u) => u === 'https://a.host/inflight-abort.js')).toHaveLength(1);
+
+      engine.dispose();
     });
   });
 });

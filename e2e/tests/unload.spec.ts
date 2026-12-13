@@ -8,17 +8,13 @@ test.describe('terminal unload', () => {
   });
 
   for (const name of ['sub-classic', 'sub-esm'] as const) {
-    test(`${name} unload clears its container and reload fetches and evaluates a fresh entry`, async ({
-      page,
-      browserName,
-    }) => {
-      test.fail(name === 'sub-esm' && browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+    test(`${name} unload clears its container and reload fetches and evaluates a fresh entry`, async ({ page }) => {
       const kind = name === 'sub-classic' ? 'classic' : 'esm';
       const counters = kind === 'classic' ? 'bootstrap:1,mount:1,unmount:0' : 'mount:1,importedCount:1';
       const importMaps = page.locator('head > script[type="importmap"][data-qiankun="esm"]');
       await loadApp(page, name, undefined, 'first', undefined, 'shared');
       await expect(page.getByTestId(`${kind}-counters`)).toHaveText(counters);
-      if (name === 'sub-esm') await expect(importMaps).not.toHaveCount(0);
+      if (name === 'sub-esm') await expect(importMaps).toHaveCount(0);
 
       expect(await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.unload('first'))).toBe('NOT_LOADED');
       await expect(page.locator('#container-shared')).toBeEmpty();
@@ -42,6 +38,20 @@ test.describe('terminal unload', () => {
       await expect(page.locator('#container-shared')).toBeEmpty();
     });
   }
+
+  test('sub-esm-cyclic unload removes its injected import map script', async ({ page, browserName }) => {
+    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+    const importMaps = page.locator('head > script[type="importmap"][data-qiankun="esm"]');
+    await loadApp(page, 'sub-esm-cyclic', undefined, 'cyclic-first', undefined, 'shared');
+    await expect(page.getByTestId('esm-cyclic-mutual')).toHaveText('B-saw-2:2');
+    await expect(importMaps).toHaveCount(1);
+
+    expect(await page.evaluate(() => (window as unknown as E2EWindow).__E2E__.unload('cyclic-first'))).toBe(
+      'NOT_LOADED',
+    );
+    await expect(page.locator('#container-shared')).toBeEmpty();
+    await expect(importMaps).toHaveCount(0);
+  });
 
   test('named unload cancels queued siblings and retires every handle', async ({ page }) => {
     await loadApp(page, 'sub-classic', undefined, 'holder', undefined, 'shared');

@@ -92,6 +92,7 @@ export type DocumentModule = ModuleScriptInput & {
 export interface CompartmentModuleFacade {
   import(specifier: string): Promise<ModuleNamespace>;
   load(specifier: string): Promise<void>;
+  preloadModule?(url: string, credentials?: RequestCredentials, signal?: AbortSignal): void;
   importDocumentModules(): Promise<ModuleNamespace | undefined>;
   registerDocumentModule(module: DocumentModule): void;
   evaluateModuleScript(module: ModuleScriptInput): Promise<ModuleNamespace>;

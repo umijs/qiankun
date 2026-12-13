@@ -112,6 +112,7 @@ export class Compartment implements CompartmentLoaderFacade {
       instanceId = compartmentId + 1,
       materializeRedirect,
       isLifecycleNamespace,
+      cspNonce,
       moduleImporter,
       createModuleUrl,
       revokeModuleUrl,
@@ -129,6 +130,7 @@ export class Compartment implements CompartmentLoaderFacade {
       loadHook,
       materializeRedirect,
       isLifecycleNamespace,
+      cspNonce,
       moduleImporter,
       createModuleUrl,
       revokeModuleUrl,
@@ -242,6 +244,11 @@ export class Compartment implements CompartmentLoaderFacade {
 
   load(specifier: string): Promise<void> {
     return this.getModuleEngine().load(specifier);
+  }
+
+  preloadModule(url: string, credentials?: RequestCredentials, signal?: AbortSignal): void {
+    if (this.disposed) return;
+    this.getModuleEngine().preloadModule(url, credentials, signal);
   }
 
   importDocumentModules(): Promise<ModuleNamespace | undefined> {

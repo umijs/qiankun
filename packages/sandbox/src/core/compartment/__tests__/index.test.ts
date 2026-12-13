@@ -58,6 +58,7 @@ const HOST_EXTENSIONS = [
   'latestSetProp',
   'moduleHost',
   'onGlobalSet',
+  'preloadModule',
   'registerDocumentModule',
   'registerImportMap',
   'transformClassicScript',
@@ -109,6 +110,7 @@ describe('public API shape', () => {
     [
       'import',
       'load',
+      'preloadModule',
       'importDocumentModules',
       'registerDocumentModule',
       'evaluateModuleScript',

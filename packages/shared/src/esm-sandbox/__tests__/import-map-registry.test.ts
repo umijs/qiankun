@@ -70,4 +70,14 @@ describe('injectImportMapEntries', () => {
     expect(readInjectedMaps()).toEqual([{ first: 'blob:first' }]);
     releaseReplacement();
   });
+
+  it('applies cspNonce to the injected importmap script element when provided', () => {
+    const release = injectImportMapEntries({ specWithNonce: 'blob:nonce-1' }, document, 'nonce-xyz');
+    const script = document.head.querySelector<HTMLScriptElement>('script[type="importmap"][data-qiankun="esm"]');
+    expect(script).not.toBeNull();
+    expect(script?.getAttribute('nonce')).toBe('nonce-xyz');
+    expect(script?.nonce).toBe('nonce-xyz');
+    release();
+    expect(readInjectedMaps()).toEqual([]);
+  });
 });

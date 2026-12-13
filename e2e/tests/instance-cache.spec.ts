@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { SUB_APP_ENTRIES } from '../ports';
-import { countLiveCompartments, FIREFOX_ESM_LIMITATION, loadApp, remountApp, unmountApp } from './helpers';
+import { countLiveCompartments, loadApp, remountApp, unmountApp } from './helpers';
 
 const idleTTL = 5 * 60 * 1000;
 
@@ -9,11 +9,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const name of ['sub-classic', 'sub-esm'] as const) {
-  test(`${name}: bootstrap receives stable identity across container replacement and cold reload`, async ({
-    page,
-    browserName,
-  }) => {
-    test.fail(name === 'sub-esm' && browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+  test(`${name}: bootstrap receives stable identity across container replacement and cold reload`, async ({ page }) => {
     const expected = JSON.stringify({ keys: ['entry', 'name'], name, entry: SUB_APP_ENTRIES[name], frozen: true });
     const probe = page.getByTestId(name === 'sub-classic' ? 'classic-bootstrap-context' : 'esm-bootstrap-context');
     await loadApp(page, name, undefined, 'first', { accountId: '42', entry: 'prop-entry', container: 'prop-div' });
@@ -33,8 +29,7 @@ for (const name of ['sub-classic', 'sub-esm'] as const) {
     await unmountApp(page, 'second');
   });
 
-  test(`${name}: an old handle warm-remounts, expires, and cold-loads again`, async ({ page, browserName }) => {
-    test.fail(name === 'sub-esm' && browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+  test(`${name}: an old handle warm-remounts, expires, and cold-loads again`, async ({ page }) => {
     await loadApp(page, name);
     await page.clock.install();
     await unmountApp(page, name);
@@ -57,11 +52,7 @@ for (const name of ['sub-classic', 'sub-esm'] as const) {
   });
 }
 
-test('reclaiming an old idle sandbox preserves a different app in the same container', async ({
-  page,
-  browserName,
-}) => {
-  test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+test('reclaiming an old idle sandbox preserves a different app in the same container', async ({ page }) => {
   await loadApp(page, 'sub-classic', undefined, 'old');
   await page.clock.install();
   await unmountApp(page, 'old');

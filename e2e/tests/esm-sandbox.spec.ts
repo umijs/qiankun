@@ -13,10 +13,6 @@ import {
 const SUB_ESM_ORIGIN = `http://localhost:${PORTS['sub-esm']}`;
 const PRELOADED_MODULE_PATH = '/modules/preloaded.js';
 
-// Expected failure, not a skip: the day Firefox starts passing, playwright reports
-// "passed unexpectedly" and we know to lift the annotation.
-test.fail(({ browserName }) => browserName === 'firefox', FIREFOX_ESM_LIMITATION);
-
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
 });
@@ -192,6 +188,87 @@ test.describe('esm sub app under sandbox', () => {
     });
   });
 
+  test('mounts acyclic ESM micro-app under strict CSP without unsafe-inline and injects 0 import maps', async ({
+    page,
+  }) => {
+    const cspViolations: Array<{ effectiveDirective: string; blockedURI: string }> = [];
+    await page.addInitScript(() => {
+      const violations: Array<{ effectiveDirective: string; blockedURI: string }> = [];
+      Object.assign(window, { __E2E_CSP_VIOLATIONS__: violations });
+      document.addEventListener('securitypolicyviolation', (event) => {
+        violations.push({ effectiveDirective: event.effectiveDirective, blockedURI: event.blockedURI });
+      });
+    });
+
+    const response = await page.goto('/?csp-no-inline-script');
+    expect(response?.ok()).toBe(true);
+    const policy = response?.headers()['content-security-policy'];
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toContain("script-src 'self' blob:");
+    expect(policy).toContain("object-src 'none'");
+    expect(policy).not.toContain("'unsafe-eval'");
+    expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+
+    const status = await loadApp(page, 'sub-esm');
+    expect(status).toBe('MOUNTED');
+    await expect(page.getByTestId('esm-title')).toHaveText('esm mounted');
+    await expect(page.getByTestId('esm-counters')).toHaveText('mount:1,importedCount:1');
+    await expect(page.locator('script[type="importmap"]')).toHaveCount(0);
+
+    const observedViolations = await page.evaluate(
+      () => (window as unknown as { __E2E_CSP_VIOLATIONS__: typeof cspViolations }).__E2E_CSP_VIOLATIONS__,
+    );
+    expect(observedViolations).toEqual([]);
+    expect(await readMainRealmGlobal(page, '__ESM_POLLUTION__')).toBeUndefined();
+  });
+
+  test('mounts cyclic ESM micro-app with cspNonce under strict nonce CSP and keeps live bindings and dynamic import singleton', async ({
+    page,
+    browserName,
+  }) => {
+    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+    const nonce = 'qkE2eNonce42';
+    await page.addInitScript(() => {
+      const violations: Array<{ effectiveDirective: string; blockedURI: string }> = [];
+      Object.assign(window, { __E2E_CSP_VIOLATIONS__: violations });
+      document.addEventListener('securitypolicyviolation', (event) => {
+        violations.push({ effectiveDirective: event.effectiveDirective, blockedURI: event.blockedURI });
+      });
+    });
+
+    const response = await page.goto(`/?csp-nonce=${nonce}`);
+    expect(response?.ok()).toBe(true);
+    const policy = response?.headers()['content-security-policy'];
+    expect(policy).toContain(`script-src 'self' 'nonce-${nonce}' blob:`);
+    expect(policy).toContain("object-src 'none'");
+    expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+
+    const status = await loadApp(page, 'sub-esm-cyclic', { sandbox: { cspNonce: nonce } });
+    expect(status).toBe('MOUNTED');
+    await expect(page.getByTestId('esm-cyclic-mutual')).toHaveText('B-saw-2:2');
+    await expect(page.getByTestId('esm-cyclic-ping')).toHaveText('A->B(live=3)');
+    await expect(page.getByTestId('esm-cyclic-singleton')).toHaveText('true:3');
+
+    const mapInfo = await page.evaluate(() => {
+      const scripts = Array.from(
+        document.querySelectorAll<HTMLScriptElement>('script[type="importmap"][data-qiankun="esm"]'),
+      );
+      return {
+        count: scripts.length,
+        nonces: scripts.map((s) => s.nonce),
+        keys: scripts.flatMap((s) => Object.keys(JSON.parse(s.textContent || '{}').imports ?? {})),
+        violations: (window as unknown as { __E2E_CSP_VIOLATIONS__: unknown[] }).__E2E_CSP_VIOLATIONS__,
+      };
+    });
+    expect(mapInfo.count).toBe(1);
+    expect(mapInfo.nonces).toEqual([nonce]);
+    // Only the single cycle back-edge enters the import map; runtime and acyclic edges stay direct-blob.
+    expect(mapInfo.keys).toHaveLength(1);
+    expect(mapInfo.keys.some((k) => k.endsWith('/__runtime__'))).toBe(false);
+    expect(mapInfo.violations).toEqual([]);
+    expect(await readMainRealmGlobal(page, '__CYCLIC_ESM_POLLUTION__')).toBeUndefined();
+  });
+
   test('mounts when CSP allows blob scripts but omits unsafe-eval', async ({ page }) => {
     const response = await page.goto('/?csp-no-eval');
     expect(response?.ok()).toBe(true);
@@ -258,7 +335,7 @@ test.describe('esm sub app under sandbox', () => {
     await expect(page.getByTestId('esm-counters')).toHaveText('mount:2,importedCount:2');
   });
 
-  test('modulepreload is rewritten to a preload-as-fetch warm-up that the module pipeline reuses', async ({
+  test('modulepreload warms up the engine moduleFetch pool and is reused with zero duplicate requests', async ({
     page,
     request,
   }) => {
@@ -270,24 +347,25 @@ test.describe('esm sub app under sandbox', () => {
     expect(status).toBe('MOUNTED');
     await expect(page.getByTestId('esm-preload-marker')).toHaveText('preloaded:on');
 
-    // rewritten in place, classic-path alignment (RFC §10.1): href kept, modulepreload's
-    // cors semantics mapped onto the preload so it can match the pipeline fetch().
-    // Scoped to the container: the main app is a vite build with its own modulepreloads.
+    // Handled via compartment.preloadModule into moduleFetch: the <link> is neutralized
+    // (href moved to data-href, data-consumed="true") so the browser never issues a duplicate request.
     const container = page.locator('#container-sub-esm-preload');
-    const rewritten = container.locator(`link[rel="preload"][as="fetch"][href$="${PRELOADED_MODULE_PATH}"]`);
-    await expect(rewritten).toHaveAttribute('crossorigin', 'anonymous');
-    await expect(container.locator('link[rel="modulepreload"]')).toHaveCount(0);
+    const consumedLink = container.locator(`link[rel="modulepreload"][data-consumed="true"]`);
+    await expect(consumedLink).toHaveCount(1);
+    await expect(consumedLink).toHaveAttribute('data-href', `${SUB_ESM_ORIGIN}${PRELOADED_MODULE_PATH}`);
+    expect(await consumedLink.getAttribute('href')).toBeNull();
+    await expect(page.locator('script[type="importmap"]')).toHaveCount(0);
 
-    // the warm-up request really came from the rewritten link, not from the pipeline fetch...
+    // The single request came from fetch() (moduleFetch pool), never a duplicate native <link> fetch.
     const initiators = await page.evaluate(
       (url) => performance.getEntriesByName(url).map((entry) => (entry as PerformanceResourceTiming).initiatorType),
       `${SUB_ESM_ORIGIN}${PRELOADED_MODULE_PATH}`,
     );
-    expect(initiators).toContain('link');
+    expect(initiators).toContain('fetch');
+    expect(initiators).not.toContain('link');
 
-    // ...and it is the only server hit: the pipeline fetch() was served from the browser
-    // preload cache. The fixture server sends Cache-Control: no-store, so a preload-cache
-    // miss cannot hide in the HTTP cache — it would surface as a second request here.
+    // Exactly one server hit even under Cache-Control: no-store: subsequent import() reused the
+    // in-flight/cached preload inside moduleFetch.
     const counter = await request.get(`${SUB_ESM_ORIGIN}/__e2e__/request-count?path=${PRELOADED_MODULE_PATH}`);
     expect(((await counter.json()) as { count: number }).count).toBe(1);
   });
@@ -390,9 +468,7 @@ test.describe('esm sub app under sandbox', () => {
     });
   });
 
-  test('does not flush another graph’s un-probed colliding import map entry while a sibling graph completes', async ({
-    page,
-  }) => {
+  test('does not flush another graph’s un-probed colliding entry while a sibling graph completes', async ({ page }) => {
     await page.goto('/esm-race.html');
     const result = await page.evaluate(() =>
       (
@@ -401,9 +477,11 @@ test.describe('esm sub app under sandbox', () => {
             verifyIndependentFlushBarrier(): Promise<{
               fastResult: unknown;
               slowInImportMapWhilePending: boolean;
+              slowBlobCreatedWhilePending: boolean;
               slowSettledWhilePending: boolean;
               slowResult: unknown;
-              slowInImportMapAfterRelease: boolean;
+              slowBlobCreatedAfterRelease: boolean;
+              importMapCount: number;
               sandboxValue: unknown;
               mainValue: unknown;
             }>;
@@ -414,9 +492,11 @@ test.describe('esm sub app under sandbox', () => {
 
     expect(result.fastResult).toBe('fast-ok');
     expect(result.slowInImportMapWhilePending).toBe(false);
+    expect(result.slowBlobCreatedWhilePending).toBe(false);
     expect(result.slowSettledWhilePending).toBe(false);
     expect(result.slowResult).toBe('independent-colliding');
-    expect(result.slowInImportMapAfterRelease).toBe(true);
+    expect(result.slowBlobCreatedAfterRelease).toBe(true);
+    expect(result.importMapCount).toBe(0);
     expect(result.sandboxValue).toBe('independent-colliding');
     expect(result.mainValue).toBeUndefined();
   });
@@ -424,6 +504,25 @@ test.describe('esm sub app under sandbox', () => {
   test('concurrent module graph preparation does not publish provisional blob URLs before probe settles', async ({
     page,
   }) => {
+    await page.addInitScript(() => {
+      const createdNonProbeSourceUrls: string[] = [];
+      Object.assign(window, { __E2E_CREATED_NON_PROBE_MODULES__: createdNonProbeSourceUrls });
+      const origCreateObjectURL = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (obj: Blob | MediaSource) => {
+        const url = origCreateObjectURL(obj);
+        if (obj instanceof Blob && obj.type === 'text/javascript') {
+          void obj.text().then((code) => {
+            if (!code.includes('/__probe__')) {
+              const match = /\/\/# sourceURL=(\S+)/.exec(code);
+              if (match?.[1]) createdNonProbeSourceUrls.push(match[1]);
+            }
+          });
+        }
+        return url;
+      };
+    });
+    await page.goto('/');
+
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on('console', (msg) => {
@@ -454,11 +553,10 @@ test.describe('esm sub app under sandbox', () => {
       await route.continue();
     });
 
-    const readImportMapSpecifiers = () =>
-      page.evaluate(() => {
-        const scripts = document.querySelectorAll('script[type="importmap"][data-qiankun="esm"]');
-        return Array.from(scripts).flatMap((s) => Object.keys(JSON.parse(s.textContent || '{}').imports ?? {}));
-      });
+    const readCreatedModuleSourceUrls = () =>
+      page.evaluate(() => [
+        ...(window as unknown as { __E2E_CREATED_NON_PROBE_MODULES__: string[] }).__E2E_CREATED_NON_PROBE_MODULES__,
+      ]);
 
     const loadPromise = loadApp(page, 'sub-esm-concurrent');
 
@@ -468,22 +566,24 @@ test.describe('esm sub app under sandbox', () => {
       // Let fetch().text() + compileModuleSource() finish creating shared-collision's provisional module entry.
       await page.evaluate(() => Promise.resolve());
 
-      // Release Graph B (concurrent-fast.js) and wait until its own import map is injected.
+      // Release Graph B (concurrent-fast.js) and wait until its own final blob is published.
       releaseFast();
       await expect
-        .poll(readImportMapSpecifiers)
+        .poll(readCreatedModuleSourceUrls)
         .toEqual(expect.arrayContaining([expect.stringContaining('/concurrent-fast.js')]));
 
-      // Graph B's flush must not expose Graph A's unprobed shared-collision.js blob URL.
-      const midSpecifiers = await readImportMapSpecifiers();
-      expect(midSpecifiers.some((spec) => spec.includes('/modules/shared-collision.js'))).toBe(false);
+      // Graph B's publish must not expose Graph A's unprobed shared-collision.js blob URL or inject any import maps.
+      const midModules = await readCreatedModuleSourceUrls();
+      expect(midModules.some((url) => url.includes('/modules/shared-collision.js'))).toBe(false);
+      await expect(page.locator('script[type="importmap"]')).toHaveCount(0);
 
       // Now unblock delayed.js so Graph A probes shared-collision.js (collides on `history`,
-      // rebuilds & revokes its old blob URL), publishes the settled URL, and mounts cleanly.
+      // rebuilds), publishes the settled direct-blob URL, and mounts cleanly.
       releaseDelayed();
       expect(await loadPromise).toBe('MOUNTED');
       await expect(page.getByTestId('esm-concurrent-result')).toHaveText('42:slow-ok:local-history');
       await expect(page.getByTestId('esm-concurrent-fast')).toHaveText('fast-done');
+      await expect(page.locator('script[type="importmap"]')).toHaveCount(0);
       expect(consoleErrors).toEqual([]);
       expect(pageErrors).toEqual([]);
       expect(await readMainRealmGlobal(page, '__SHARED_COLLISION_HISTORY__')).toBeUndefined();

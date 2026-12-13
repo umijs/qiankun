@@ -33,6 +33,8 @@ export const SUB_APP_ENTRIES = {
   'sub-esm-concurrent': `http://localhost:${PORTS['sub-esm']}/concurrent-race.html`,
   // concurrent dynamic imports with shared & independent global-colliding modules
   'sub-esm-concurrent-dynamic': `http://localhost:${PORTS['sub-esm']}/concurrent.html`,
+  // cyclic ESM module graph requiring minimal dynamic import-map fallback (+ optional cspNonce)
+  'sub-esm-cyclic': `http://localhost:${PORTS['sub-esm']}/cyclic.html`,
   'sub-misbehaving': `http://localhost:${PORTS['sub-misbehaving']}`,
   // a classic app that is itself a qiankun host: it loads sub-classic-bodyless inside its own DOM
   'sub-nested': `http://localhost:${PORTS['sub-nested']}`,

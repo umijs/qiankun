@@ -34,6 +34,8 @@ export interface CompartmentModuleHostOptions {
   instanceId?: number;
   materializeRedirect?: (fullSpecifier: string) => string | undefined;
   isLifecycleNamespace?: (namespace: ModuleNamespace) => boolean;
+  /** Optional CSP nonce applied when runtime dynamic import maps or capability probes are needed. */
+  cspNonce?: string;
   moduleImporter?: (moduleUrl: string) => Promise<ModuleNamespace>;
   createModuleUrl?: (code: string) => string;
   revokeModuleUrl?: (moduleUrl: string) => void;

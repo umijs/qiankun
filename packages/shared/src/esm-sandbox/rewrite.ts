@@ -54,6 +54,7 @@ export type ModuleRewriteResult = {
 };
 
 type TextEdit = { kind: 'text'; start: number; end: number; replacement: string };
+type StaticDepEdit = { kind: 'static-dep'; start: number; end: number; dep: string };
 type DynamicImportEdit = {
   kind: 'dynamic-import';
   start: number;
@@ -61,7 +62,7 @@ type DynamicImportEdit = {
   argumentStart: number;
   argumentEnd: number;
 };
-type Edit = TextEdit | DynamicImportEdit;
+type Edit = TextEdit | StaticDepEdit | DynamicImportEdit;
 type EditNode = { edit: Edit; children: EditNode[] };
 
 export type CompiledModuleBody = {
@@ -72,9 +73,17 @@ export type CompiledModuleBody = {
   candidateDestructured: string[];
   candidateLiveBindings: string[];
   usesImportMeta: boolean;
-  bodyBeforeMap: string;
+  bodyParts: string[];
+  depRefs: string[];
   trailingSuffix: string;
   preparedInlineMap: PreparedInlineSourceMap | undefined;
+};
+
+export type AssembleModuleLinkOpts = {
+  /** Override specifier for the per-instance runtime module import (e.g. direct blob URL or probe sentinel). */
+  runtimeSpecifier?: string;
+  /** Resolve a canonical static JS dependency to its link target (direct blob URL or synthetic specifier). */
+  resolveDep?: (dep: string) => string;
 };
 
 const stripTrailingComma = (source: string): string =>
@@ -117,17 +126,25 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
         );
       }
       const resolved = resolveSpecifier(specifier, url);
-      // still rewrite the specifier to the synthetic form; the `with { type }` clause that follows the
-      // specifier span stays untouched, so a typed import keeps its attributes (RFC §14)
-      edits.push({
-        kind: 'text',
-        start: imp.s,
-        end: imp.e,
-        replacement: buildSyntheticSpecifier(instanceKey, resolved),
-      });
       if (imp.a > -1) {
+        // typed static import (`with { type: 'json' | 'css' | ... }`): keep a synthetic specifier so
+        // the browser resolves the original URL with its attribute clause intact (RFC §14)
+        edits.push({
+          kind: 'text',
+          start: imp.s,
+          end: imp.e,
+          replacement: buildSyntheticSpecifier(instanceKey, resolved),
+        });
         typedDeps.add(resolved);
       } else {
+        // static JS dependency: keep as a linkable placeholder so assembleModuleRewrite can emit
+        // either a direct blob URL (acyclic edges) or a synthetic specifier (cycle back-edges / precompile)
+        edits.push({
+          kind: 'static-dep',
+          start: imp.s,
+          end: imp.e,
+          dep: resolved,
+        });
         deps.add(resolved);
       }
 
@@ -192,9 +209,10 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
   // Build a containment tree before rendering. Dynamic-import spans can contain other dynamic imports
   // or import.meta tokens; composing their children into the parent replacement keeps every nested
   // import on the runtime bridge instead of silently leaving the inner call native.
-  let bodyBeforeMap: string;
+  const bodyParts: string[] = [];
+  const depRefs: string[] = [];
   if (edits.length === 0) {
-    bodyBeforeMap = scanSource;
+    bodyParts.push(scanSource);
   } else {
     edits.sort((a, b) => a.start - b.start || b.end - a.end);
     const editRoots: EditNode[] = [];
@@ -217,7 +235,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
       editStack.push(node);
     });
 
-    const renderRange = (start: number, end: number, nodes: EditNode[]): string => {
+    const renderNestedRange = (start: number, end: number, nodes: EditNode[]): string => {
       const parts: string[] = [];
       let cursor = start;
       nodes.forEach(({ edit, children }) => {
@@ -227,9 +245,11 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
             throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
           }
           parts.push(edit.replacement);
-        } else {
-          const inner = stripTrailingComma(renderRange(edit.argumentStart, edit.argumentEnd, children));
+        } else if (edit.kind === 'dynamic-import') {
+          const inner = stripTrailingComma(renderNestedRange(edit.argumentStart, edit.argumentEnd, children));
           parts.push(`__qk_dynamic_import(${inner}, __qk_import_meta.url)`);
+        } else {
+          throw new QiankunError(`unexpected nested static dependency span in ${url}`, 'module-rewrite-invalid');
         }
         cursor = edit.end;
       });
@@ -237,7 +257,30 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
       return parts.join('');
     };
 
-    bodyBeforeMap = renderRange(0, scanSource.length, editRoots);
+    let currentParts: string[] = [];
+    let cursor = 0;
+    editRoots.forEach(({ edit, children }) => {
+      currentParts.push(scanSource.slice(cursor, edit.start));
+      if (edit.kind === 'static-dep') {
+        if (children.length > 0) {
+          throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
+        }
+        bodyParts.push(currentParts.join(''));
+        currentParts = [];
+        depRefs.push(edit.dep);
+      } else if (edit.kind === 'text') {
+        if (children.length > 0) {
+          throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
+        }
+        currentParts.push(edit.replacement);
+      } else {
+        const inner = stripTrailingComma(renderNestedRange(edit.argumentStart, edit.argumentEnd, children));
+        currentParts.push(`__qk_dynamic_import(${inner}, __qk_import_meta.url)`);
+      }
+      cursor = edit.end;
+    });
+    currentParts.push(scanSource.slice(cursor, scanSource.length));
+    bodyParts.push(currentParts.join(''));
   }
 
   const trailingSuffix = trailingMap ? source.slice(trailingMap.end) : '';
@@ -253,7 +296,8 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
     candidateDestructured,
     candidateLiveBindings,
     usesImportMeta,
-    bodyBeforeMap,
+    bodyParts,
+    depRefs,
     trailingSuffix,
     preparedInlineMap,
   };
@@ -265,6 +309,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
 export function assembleModuleRewrite(
   compiled: CompiledModuleBody,
   excludedNames?: ReadonlySet<string>,
+  linkOpts?: AssembleModuleLinkOpts,
 ): ModuleRewriteResult {
   const hasExclusions = excludedNames !== undefined && excludedNames.size > 0;
   const destructured = hasExclusions
@@ -275,13 +320,15 @@ export function assembleModuleRewrite(
     : compiled.candidateLiveBindings;
 
   const needsRuntime = destructured.length > 0 || liveBindings.length > 0 || compiled.usesImportMeta;
+  const runtimeSpecifier =
+    linkOpts?.runtimeSpecifier ?? buildSyntheticSpecifier(compiled.instanceKey, runtimeModuleSubpath);
   let header = '';
   let injectedLines = 0;
   if (needsRuntime) {
     // import bindings are initialized before the module body evaluates, so no TDZ by construction,
     // and no eval is involved, keeping the CSP requirement down to `script-src blob:` (RFC §1)
     header += `import { __qk_view, __qk_resolve, __qk_dynamic_import, __qk_track } from ${JSON.stringify(
-      buildSyntheticSpecifier(compiled.instanceKey, runtimeModuleSubpath),
+      runtimeSpecifier,
     )};\n`;
     injectedLines += 1;
     if (destructured.length > 0) {
@@ -301,8 +348,22 @@ export function assembleModuleRewrite(
     }
   }
 
+  let bodyBeforeMap: string;
+  if (compiled.depRefs.length === 0) {
+    bodyBeforeMap = compiled.bodyParts[0] ?? '';
+  } else {
+    const resolveDep = linkOpts?.resolveDep ?? ((dep: string) => buildSyntheticSpecifier(compiled.instanceKey, dep));
+    const chunks = new Array<string>(compiled.bodyParts.length + compiled.depRefs.length);
+    for (let i = 0; i < compiled.depRefs.length; i += 1) {
+      chunks[i * 2] = compiled.bodyParts[i];
+      chunks[i * 2 + 1] = resolveDep(compiled.depRefs[i]);
+    }
+    chunks[chunks.length - 1] = compiled.bodyParts[compiled.depRefs.length];
+    bodyBeforeMap = chunks.join('');
+  }
+
   const mapComment = compiled.preparedInlineMap ? compiled.preparedInlineMap.render(injectedLines) : '';
-  const code = `${header}${compiled.bodyBeforeMap}${mapComment}${compiled.trailingSuffix}\n//# sourceURL=${compiled.url}\n`;
+  const code = `${header}${bodyBeforeMap}${mapComment}${compiled.trailingSuffix}\n//# sourceURL=${compiled.url}\n`;
 
   return {
     code,

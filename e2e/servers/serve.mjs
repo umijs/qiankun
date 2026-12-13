@@ -71,7 +71,15 @@ const server = createServer(async (req, res) => {
   if (url.searchParams.has('csp-no-inline-script')) {
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline' blob:; connect-src 'self' http://localhost:*; img-src 'self' data: blob:",
+      "default-src 'self'; script-src 'self' blob:; object-src 'none'; style-src 'self' 'unsafe-inline' blob:; connect-src 'self' http://localhost:*; img-src 'self' data: blob:",
+    );
+  }
+
+  const cspNonce = url.searchParams.get('csp-nonce');
+  if (cspNonce && /^[A-Za-z0-9_-]+$/.test(cspNonce)) {
+    res.setHeader(
+      'Content-Security-Policy',
+      `default-src 'self'; script-src 'self' 'nonce-${cspNonce}' blob:; object-src 'none'; style-src 'self' 'unsafe-inline' blob:; connect-src 'self' http://localhost:*; img-src 'self' data: blob:`,
     );
   }
 

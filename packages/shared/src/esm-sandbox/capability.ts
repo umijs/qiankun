@@ -2,14 +2,20 @@ import { QiankunError } from '../reporter/QiankunError';
 
 type ProbeResult = { code: 'esm-unsupported' } | { code: 'esm-capability-check-failed'; cause: unknown } | undefined;
 
-const checks = new WeakMap<Document, Promise<ProbeResult>>();
+const checks = new WeakMap<Document, Map<string, Promise<ProbeResult>>>();
 
 /** Probe in a separate document: a failed check must not consume the host's only import map. */
-export function assertEsmSupport(targetDocument: Document = document): Promise<void> {
-  let check = checks.get(targetDocument);
+export function assertEsmSupport(targetDocument: Document = document, cspNonce?: string): Promise<void> {
+  const nonceKey = cspNonce ?? '';
+  let byNonce = checks.get(targetDocument);
+  if (!byNonce) {
+    byNonce = new Map();
+    checks.set(targetDocument, byNonce);
+  }
+  let check = byNonce.get(nonceKey);
   if (!check) {
-    check = probeEsmSupport(targetDocument);
-    checks.set(targetDocument, check);
+    check = probeEsmSupport(targetDocument, cspNonce);
+    byNonce.set(nonceKey, check);
   }
   // single-spa annotates errors with app context. Share the probe, not an Error across apps.
   return check.then((result) => {
@@ -27,7 +33,7 @@ export function assertEsmSupport(targetDocument: Document = document): Promise<v
   });
 }
 
-function probeEsmSupport(targetDocument: Document): Promise<ProbeResult> {
+function probeEsmSupport(targetDocument: Document, cspNonce?: string): Promise<ProbeResult> {
   return new Promise((resolve) => {
     const frame = targetDocument.createElement('iframe');
     frame.hidden = true;
@@ -83,11 +89,19 @@ function probeEsmSupport(targetDocument: Document): Promise<ProbeResult> {
           const specifier = `qiankun-esm-capability-${step}`;
           const map = checkDocument.createElement('script');
           map.type = 'importmap';
+          if (cspNonce) {
+            map.setAttribute('nonce', cspNonce);
+            map.nonce = cspNonce;
+          }
           map.textContent = JSON.stringify({ imports: { [specifier]: dependencyUrl } });
           probeHead.appendChild(map);
           const script = checkDocument.createElement('script');
           scripts.push(script);
           script.type = 'module';
+          if (cspNonce) {
+            script.setAttribute('nonce', cspNonce);
+            script.nonce = cspNonce;
+          }
           script.src = createUrl(
             `import ${JSON.stringify(specifier)}; globalThis.__qiankunEsmCapabilityStep__ = ${step};`,
           );
