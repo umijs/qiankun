@@ -7,6 +7,7 @@
 import { Deferred, QiankunError, transpileStyleContent, transpileStyleRule } from '@qiankunjs/shared';
 import { nativeDocument, nativeGlobal, qiankunHeadTagName } from '../../consts';
 import { rebindTarget2Fn } from '../../core/utils';
+import { createEventListenerLedger, type EventListenerLedger } from '../eventListenerLedger';
 import { type Free, type IsolationPluginContext } from '../types';
 import {
   getContainerBodyElement,
@@ -124,6 +125,7 @@ const replayedStylesheets = (sharedState.replayedStylesheets ??= {
 });
 // Scripts may retain a document proxy across remounts; its getter must use the active installation.
 const activeHeadPatchers = new WeakMap<PluginCompartment, (headElement: HTMLHeadElement) => void>();
+const documentListenerLedgers = new WeakMap<PluginCompartment, EventListenerLedger>();
 
 const getSandboxConfig = (element: HTMLElement) => elementConfigs.get(element);
 // Only the mount points carry both an owning config and instance-level insertion methods (installed
@@ -168,11 +170,14 @@ const fnApply = Function.prototype.apply;
 const nativeAppendChild = Node.prototype.appendChild;
 const nativeInsertBefore = Node.prototype.insertBefore;
 const nativeRemoveChild = Node.prototype.removeChild;
+const rawDocumentAddEventListener = nativeDocument.addEventListener.bind(nativeDocument);
+const rawDocumentRemoveEventListener = nativeDocument.removeEventListener.bind(nativeDocument);
 
 function createDocumentView(
   compartment: PluginCompartment,
   appName: string,
   getContainer: IsolationPluginContext['getContainer'],
+  listenerLedger: EventListenerLedger,
 ): NonNullable<SandboxConfig['documentView']> {
   const getDocumentHeadElement = () => {
     const currentContainer = getRequiredContainer(getContainer, appName);
@@ -197,6 +202,8 @@ function createDocumentView(
   const modificationFns: {
     createElement?: typeof document.createElement;
     querySelector?: typeof document.querySelector;
+    addEventListener?: typeof document.addEventListener;
+    removeEventListener?: typeof document.removeEventListener;
   } = {};
   let createElementCache: { raw: typeof document.createElement; wrapper: typeof document.createElement } | undefined;
   let querySelectorCache: { raw: typeof document.querySelector; wrapper: typeof document.querySelector } | undefined;
@@ -279,6 +286,22 @@ function createDocumentView(
           }
           break;
         }
+        case 'addEventListener': {
+          if (value == null || value === listenerLedger.addEventListener) {
+            modificationFns.addEventListener = undefined;
+          } else {
+            modificationFns.addEventListener = value as typeof document.addEventListener;
+          }
+          break;
+        }
+        case 'removeEventListener': {
+          if (value == null || value === listenerLedger.removeEventListener) {
+            modificationFns.removeEventListener = undefined;
+          } else {
+            modificationFns.removeEventListener = value as typeof document.removeEventListener;
+          }
+          break;
+        }
         default:
           target[p as keyof Document] = value;
           break;
@@ -317,6 +340,14 @@ function createDocumentView(
           return wrapper;
         }
 
+        case 'addEventListener': {
+          return modificationFns.addEventListener ?? listenerLedger.addEventListener;
+        }
+
+        case 'removeEventListener': {
+          return modificationFns.removeEventListener ?? listenerLedger.removeEventListener;
+        }
+
         case 'head': {
           return getDocumentHeadElement();
         }
@@ -341,6 +372,7 @@ function patchDocument(
   appName: string,
   getContainer: IsolationPluginContext['getContainer'],
   sandboxConfig: SandboxConfig,
+  listenerLedger: EventListenerLedger,
 ): Unpatch {
   const container = getRequiredContainer(getContainer, appName);
   // A bootstrap patch may still own the container on its first mount.
@@ -350,7 +382,7 @@ function patchDocument(
   activeHeadPatchers.set(compartment, ensureHeadPatched);
   // The view resolves its container lazily, so one view spans every warm mount. Keeping a
   // revoker for a newly-created view on each mount would otherwise retain every old view.
-  sandboxConfig.documentView ??= createDocumentView(compartment, appName, getContainer);
+  sandboxConfig.documentView ??= createDocumentView(compartment, appName, getContainer, listenerLedger);
 
   compartment.defineUnshadowableGlobals({
     document: { value: sandboxConfig.documentView.proxy, writable: false, enumerable: true, configurable: true },
@@ -698,7 +730,10 @@ function patchStyleText(): Unpatch {
   };
 }
 
-export function patchStandardSandbox(context: IsolationPluginContext): Free {
+export function patchStandardSandbox(
+  context: IsolationPluginContext,
+  phase: 'bootstrap' | 'mount' = 'bootstrap',
+): Free {
   const { appName, compartment, getContainer, config } = context;
   const { nodeTransformer, fetch, styleIsolation, getAssetBaseURI = () => nativeDocument.baseURI } = config;
   let sandboxConfig = sandboxConfigs.get(compartment);
@@ -720,17 +755,32 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
     };
     sandboxConfigs.set(compartment, sandboxConfig);
   }
+  let listenerLedger = documentListenerLedgers.get(compartment);
+  if (!listenerLedger) {
+    listenerLedger = createEventListenerLedger({
+      addEventListener: rawDocumentAddEventListener,
+      removeEventListener: rawDocumentRemoveEventListener,
+    });
+    documentListenerLedgers.set(compartment, listenerLedger);
+  }
   // all dynamic style sheets are stored in proxy container
   const { dynamicStyleSheetElements } = sandboxConfig;
 
-  const unpatchDocument = patchDocument(compartment, appName, getContainer, sandboxConfig);
+  const unpatchDocument = patchDocument(compartment, appName, getContainer, sandboxConfig, listenerLedger);
   const unpatchDOMPrototype = patchDOMPrototypeFns();
   const unpatchInsertAdjacentElement = patchInsertAdjacentElement();
   const unpatchCSSOM = styleIsolation ? patchCSSOM() : undefined;
   const unpatchStyleText = styleIsolation ? patchStyleText() : undefined;
+  const freeMountListeners = phase === 'mount' ? listenerLedger.enterMount() : undefined;
 
   let released = false;
   return function free() {
+    if (freeMountListeners) {
+      freeMountListeners();
+    } else {
+      listenerLedger.detachBootstrap();
+    }
+
     if (!released) {
       released = true;
       // release the overwritten document
@@ -746,13 +796,17 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
 
     // As now the sub app content all wrapped with a special id container,
     // the dynamic style sheet could be removed automatically while unmounting
-    return (container?: HTMLElement) => {
+    return async (container?: HTMLElement) => {
       if (!container) {
-        return Promise.reject(
-          new QiankunError(`${appName} requires a container while rebuilding DOM side effects`, 'container-required'),
+        throw new QiankunError(
+          `${appName} requires a container while rebuilding DOM side effects`,
+          'container-required',
         );
       }
-      return attachRecordedStylesheets(appName, dynamicStyleSheetElements, container);
+      await attachRecordedStylesheets(appName, dynamicStyleSheetElements, container);
+      if (phase === 'bootstrap') {
+        listenerLedger.reattachBootstrap();
+      }
     };
   };
 }
@@ -766,6 +820,11 @@ const disposedFetch: SandboxConfig['fetch'] = () =>
 /** Drop terminal DOM state without invalidating the views and ledgers needed by warm remounts. */
 export function disposeStandardSandbox(compartment: PluginCompartment): void {
   activeHeadPatchers.delete(compartment);
+  const listenerLedger = documentListenerLedgers.get(compartment);
+  if (listenerLedger) {
+    documentListenerLedgers.delete(compartment);
+    listenerLedger.dispose();
+  }
   const config = sandboxConfigs.get(compartment);
   if (!config) return;
   sandboxConfigs.delete(compartment);

@@ -926,4 +926,148 @@ test.describe('isPropertyFrozen and membrane get fast path', () => {
       docConstructorMatches: true,
     });
   });
+
+  test('tracks document.addEventListener, multi-listener cleanup, once/handleEvent/signal/capture, and rAF cancellation in Chromium', async ({
+    page,
+  }) => {
+    const result = await page.evaluate(async () => {
+      const win = window as unknown as SandboxHarnessWindow;
+      const container = document.createElement('div');
+      container.innerHTML = '<qiankun-head></qiankun-head>';
+      document.body.appendChild(container);
+      const controller = win.__SANDBOX_UNDER_TEST__.createSandbox('browser-side-effects', { container });
+
+      let hostDocCalls = 0;
+      const hostDocListener = () => {
+        hostDocCalls += 1;
+      };
+      document.addEventListener('se-browser-multi', hostDocListener);
+
+      try {
+        const sandboxWin = controller.instance.globalThis;
+        const sandboxDoc = sandboxWin.document;
+
+        // Bootstrap-phase document listener
+        let bootDocCalls = 0;
+        sandboxDoc.addEventListener('se-browser-boot', () => {
+          bootDocCalls += 1;
+        });
+
+        await controller.mount(container);
+
+        // Multiple mount-phase listeners on the same event type (regression for in-place splice bug)
+        let docA = 0;
+        let docB = 0;
+        let docC = 0;
+        sandboxDoc.addEventListener('se-browser-multi', () => {
+          docA += 1;
+        });
+        sandboxDoc.addEventListener('se-browser-multi', () => {
+          docB += 1;
+        });
+        sandboxDoc.addEventListener('se-browser-multi', () => {
+          docC += 1;
+        });
+
+        // handleEvent object + once: true
+        const objHandler = {
+          calls: 0,
+          handleEvent() {
+            this.calls += 1;
+          },
+        };
+        sandboxDoc.addEventListener('se-browser-once-obj', objHandler, { once: true });
+
+        // AbortSignal cancellation & re-registration
+        const ac = new AbortController();
+        let signalCalls = 0;
+        const signalFn = () => {
+          signalCalls += 1;
+        };
+        sandboxDoc.addEventListener('se-browser-signal', signalFn, { signal: ac.signal });
+        document.dispatchEvent(new Event('se-browser-signal'));
+        ac.abort();
+        document.dispatchEvent(new Event('se-browser-signal'));
+        sandboxDoc.addEventListener('se-browser-signal', signalFn);
+        document.dispatchEvent(new Event('se-browser-signal'));
+
+        // Capture normalization: add with {} (capture: false), remove with omitted options
+        let normCalls = 0;
+        const normFn = () => {
+          normCalls += 1;
+        };
+        sandboxDoc.addEventListener('se-browser-norm', normFn, {});
+        document.dispatchEvent(new Event('se-browser-norm'));
+        sandboxDoc.removeEventListener('se-browser-norm', normFn);
+        document.dispatchEvent(new Event('se-browser-norm'));
+
+        // Dispatch before unmount
+        document.dispatchEvent(new Event('se-browser-boot'));
+        document.dispatchEvent(new Event('se-browser-multi'));
+        document.dispatchEvent(new Event('se-browser-once-obj'));
+        document.dispatchEvent(new Event('se-browser-once-obj'));
+
+        // Schedule a leaked rAF right before unmount and verify unmount cancels it before next frame
+        let leakedRafFired = false;
+        sandboxWin.requestAnimationFrame(() => {
+          leakedRafFired = true;
+        });
+
+        // Overwrite sandbox removeEventListener to prove native cleanup is used
+        (sandboxDoc as unknown as Record<string, unknown>).removeEventListener = () => {};
+
+        await controller.unmount();
+
+        // Wait two real animation frames via native rAF to verify cancelled sandbox rAF never fires
+        await new Promise<void>((resolve) =>
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
+        );
+
+        document.dispatchEvent(new Event('se-browser-boot'));
+        document.dispatchEvent(new Event('se-browser-multi'));
+        document.dispatchEvent(new Event('se-browser-signal'));
+
+        const countsWhileUnmounted = { bootDocCalls, docA, docB, docC, signalCalls, hostDocCalls, leakedRafFired };
+
+        // Warm remount restores only the bootstrap document listener
+        await controller.mount(container);
+        document.dispatchEvent(new Event('se-browser-boot'));
+        document.dispatchEvent(new Event('se-browser-multi'));
+
+        return {
+          countsWhileUnmounted,
+          afterRemountBootDocCalls: bootDocCalls,
+          afterRemountDocA: docA,
+          afterRemountDocB: docB,
+          afterRemountDocC: docC,
+          afterRemountHostDocCalls: hostDocCalls,
+          onceObjCalls: objHandler.calls,
+          normCalls,
+        };
+      } finally {
+        document.removeEventListener('se-browser-multi', hostDocListener);
+        await controller.dispose();
+        container.remove();
+      }
+    });
+
+    expect(result).toEqual({
+      countsWhileUnmounted: {
+        bootDocCalls: 1,
+        docA: 1,
+        docB: 1,
+        docC: 1,
+        signalCalls: 2,
+        hostDocCalls: 2,
+        leakedRafFired: false,
+      },
+      afterRemountBootDocCalls: 2,
+      afterRemountDocA: 1,
+      afterRemountDocB: 1,
+      afterRemountDocC: 1,
+      afterRemountHostDocCalls: 3,
+      onceObjCalls: 1,
+      normCalls: 1,
+    });
+  });
 });

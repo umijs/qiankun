@@ -6,18 +6,22 @@
 import { QiankunError } from '@qiankunjs/shared';
 import { disposeStandardSandbox, patchStandardSandbox, reattachDynamicStylesheets } from './dynamicAppend';
 import patchHistoryListener from './historyListener';
-import patchInterval from './interval';
-import type { IsolationPlugin } from './types';
-import patchWindowListener from './windowListener';
+import { bootstrapInterval, disposeInterval, mountInterval } from './interval';
+import { type IsolationPlugin } from './types';
+import { bootstrapWindowListener, disposeWindowListener, mountWindowListener } from './windowListener';
 
 const intervalPlugin: IsolationPlugin = {
   name: 'interval',
-  mount: ({ compartment }) => patchInterval(compartment.globalThis),
+  bootstrap: ({ compartment }) => bootstrapInterval(compartment),
+  mount: ({ compartment }) => mountInterval(compartment),
+  dispose: ({ compartment }) => disposeInterval(compartment),
 };
 
 const windowListenerPlugin: IsolationPlugin = {
   name: 'windowListener',
-  mount: ({ compartment }) => patchWindowListener(compartment.globalThis),
+  bootstrap: ({ compartment }) => bootstrapWindowListener(compartment),
+  mount: ({ compartment }) => mountWindowListener(compartment),
+  dispose: ({ compartment }) => disposeWindowListener(compartment),
 };
 
 const historyListenerPlugin: IsolationPlugin = {
@@ -28,13 +32,13 @@ const historyListenerPlugin: IsolationPlugin = {
 const dynamicAppendPlugin: IsolationPlugin = {
   name: 'dynamicAppend',
   dispose: ({ compartment }) => disposeStandardSandbox(compartment),
-  bootstrap: (context) => patchStandardSandbox(context),
+  bootstrap: (context) => patchStandardSandbox(context, 'bootstrap'),
   mount: async (context) => {
     const container = context.getContainer();
     if (!container) {
       throw new QiankunError(`${context.appName} requires a container for DOM isolation`, 'container-required');
     }
-    const free = patchStandardSandbox(context);
+    const free = patchStandardSandbox(context, 'mount');
     try {
       await reattachDynamicStylesheets(context.compartment, container);
     } catch (error) {
