@@ -63,6 +63,7 @@ qiankun 通过 ESM 沙箱原生加载 Vite 应用——无需任何 legacy/Syste
 
 - dev / preview 服务器返回宽松的 CORS 头，使主应用可以跨域获取入口 HTML 与模块图
 - 构建产物 HTML 中的入口 module script 自动加上 `entry` 属性（与 webpack 插件同一约定），qiankun loader 可确定性地识别入口
+- 在生产构建的入口 chunk 中保留模块脚本的具名导出，供 qiankun 调用 `bootstrap`、`mount` 和 `unmount`
 
 ### 使用
 
