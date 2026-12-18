@@ -48,10 +48,11 @@ export default defineConfig({
 
 :::
 
-The plugin takes no options. It provides the two pieces Vite needs for qiankun:
+The plugin takes no options. It provides the three pieces Vite needs for qiankun:
 
 - Development and preview servers return permissive CORS headers, allowing the host to fetch the HTML entry and module graph.
 - Production builds mark the entry module script with the single `entry` attribute expected by qiankun.
+- Production builds preserve the entry module's lifecycle exports (named and default) on the emitted entry chunk.
 
 Import from `@qiankunjs/bundler-plugin/vite`; the package's bare import is the Webpack plugin.
 
