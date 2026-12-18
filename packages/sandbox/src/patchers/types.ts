@@ -21,6 +21,8 @@ export interface IsolationPluginContext {
   appName: string;
   /** Always resolve the current container lazily so remounts can replace it. */
   getContainer: () => HTMLElement | undefined;
+  /** Aborted when the owning sandbox controller begins terminal disposal. */
+  signal?: AbortSignal;
   config: IsolationPluginConfig;
 }
 

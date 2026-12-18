@@ -267,17 +267,31 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
   );
   const fetch = configuredFetch ?? nativeGlobal.fetch.bind(nativeGlobal);
   const styleIsolation = styleIsolationEnabled ? createStyleIsolationOpts(appName) : undefined;
-  const containerNameCleanups = new Map<HTMLElement, () => void>();
-  const containerHeadCleanups = new Map<HTMLElement, Array<() => void>>();
+  const disposeController = new AbortController();
+  const containerNameCleanups = new WeakMap<HTMLElement, () => void>();
+  const containerHeadCleanups = new WeakMap<HTMLElement, Array<() => void>>();
+  const trackedContainers = new Set<WeakRef<HTMLElement>>();
   let mountedContainer: HTMLElement | undefined;
   const getConfiguredContainer = (): HTMLElement | undefined => {
     if (mountedContainer) return mountedContainer;
     if (typeof containerOption === 'function') return containerOption();
     return containerOption;
   };
+  const trackContainer = (container: HTMLElement): void => {
+    for (const ref of trackedContainers) {
+      const live = ref.deref();
+      if (!live) {
+        trackedContainers.delete(ref);
+      } else if (live === container) {
+        return;
+      }
+    }
+    trackedContainers.add(new WeakRef(container));
+  };
   const prepareContainerName = (container: HTMLElement): void => {
     if (!containerNameCleanups.has(container)) {
       containerNameCleanups.set(container, prepareSandboxContainerName(container, appName));
+      trackContainer(container);
     } else {
       container.dataset.name = appName;
     }
@@ -289,18 +303,28 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
       const cleanups = containerHeadCleanups.get(container) ?? [];
       cleanups.push(cleanup);
       containerHeadCleanups.set(container, cleanups);
+      trackContainer(container);
     }
   };
   const cleanupPreparedContainers = (): void => {
-    containerHeadCleanups.forEach((cleanups) => {
-      cleanups
-        .slice()
-        .reverse()
-        .forEach((cleanup) => cleanup());
+    trackedContainers.forEach((ref) => {
+      const container = ref.deref();
+      if (!container) return;
+      const headCleanups = containerHeadCleanups.get(container);
+      if (headCleanups) {
+        headCleanups
+          .slice()
+          .reverse()
+          .forEach((cleanup) => cleanup());
+        containerHeadCleanups.delete(container);
+      }
+      const nameCleanup = containerNameCleanups.get(container);
+      if (nameCleanup) {
+        nameCleanup();
+        containerNameCleanups.delete(container);
+      }
     });
-    containerHeadCleanups.clear();
-    containerNameCleanups.forEach((cleanup) => cleanup());
-    containerNameCleanups.clear();
+    trackedContainers.clear();
   };
 
   const initialContainer = getConfiguredContainer();
@@ -319,7 +343,13 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     },
   };
 
-  const sandbox = new StandardSandbox(appName, globals, incubatorContext, standardSandboxOptions);
+  let sandbox: StandardSandbox;
+  try {
+    sandbox = new StandardSandbox(appName, globals, incubatorContext, standardSandboxOptions);
+  } catch (error) {
+    cleanupPreparedContainers();
+    throw error;
+  }
 
   const classicScriptTransformer = (source: string, sourceURL?: string) =>
     sandbox.transformClassicScript(source, sourceURL);
@@ -356,6 +386,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
     compartment: sandbox,
     appName,
     getContainer: getConfiguredContainer,
+    signal: disposeController.signal,
     config: {
       fetch,
       nodeTransformer: transformNode,
@@ -402,6 +433,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
   /** Runs once: the public controller forgets this one before calling it. */
   const dispose = async (): Promise<void> => {
     disposed = true;
+    disposeController.abort(sandboxDisposedError(appName));
 
     // A mount hook can install effects before its promise yields the matching Free.
     // Wait for that operation to observe `disposed`, roll back its local frees, and
