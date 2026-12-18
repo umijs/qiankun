@@ -1,6 +1,6 @@
 {
   "name": "@qiankunjs/loader",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Streaming HTML-entry loader for qiankun",
   "repository": {
     "type": "git",

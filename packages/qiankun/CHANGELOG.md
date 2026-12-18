@@ -1,5 +1,23 @@
 # qiankun
 
+## 3.1.0
+
+### Minor Changes
+
+- feat(esm-sandbox): add direct-blob topological linking, cspNonce, and modulepreload streaming (#3252)
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @qiankunjs/shared@1.1.0
+  - @qiankunjs/sandbox@1.1.0
+  - @qiankunjs/loader@1.0.1
+
 ## 3.0.0
 
 ### Minor Changes
