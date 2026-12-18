@@ -19,7 +19,7 @@ vi.mock('@qiankunjs/sandbox', async (importOriginal) => ({
 }));
 
 import { addErrorHandler, removeErrorHandler, triggerAppChange } from '@qiankunjs/single-spa';
-import { registerMicroApps, start } from '../registerMicroApps';
+import { microApps, registerMicroApps, start } from '../registerMicroApps';
 
 describe('registerMicroApps', () => {
   // Regression test for the vendored fork's canonical bootstrap lifecycle (the revert of the
@@ -94,6 +94,47 @@ describe('registerMicroApps', () => {
       );
     } finally {
       removeErrorHandler(handler);
+    }
+  });
+
+  it('warns and skips apps whose names were already registered across or within calls', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const container = document.createElement('div');
+      const countBefore = microApps.length;
+
+      registerMicroApps([
+        {
+          name: 'duplicate-warn-app',
+          entry: '/dup-1.html',
+          container,
+          activeRule: () => false,
+        },
+        {
+          name: 'duplicate-warn-app',
+          entry: '/dup-2.html',
+          container,
+          activeRule: () => false,
+        },
+      ]);
+
+      registerMicroApps([
+        {
+          name: 'duplicate-warn-app',
+          entry: '/dup-3.html',
+          container,
+          activeRule: () => false,
+        },
+      ]);
+
+      expect(microApps.length).toBe(countBefore + 1);
+      expect(microApps.filter((app) => app.name === 'duplicate-warn-app')).toHaveLength(1);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledWith(
+        '[qiankun]: App "duplicate-warn-app" has already been registered; skipping duplicate registration.',
+      );
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });
