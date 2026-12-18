@@ -1,5 +1,11 @@
 # @qiankunjs/webpack-plugin
 
+## 1.0.1
+
+### Patch Changes
+
+- fix(bundler-plugin): preserve lifecycle exports in Vite production builds (#3264)
+
 ## 1.0.0
 
 ### Major Changes
