@@ -18,3 +18,6 @@ packages/sandbox/src/core/globals.ts
 
 # changeset 会修改这个文件，导致 prettier:check 失败
 packages/**/*/package.json
+
+# intentional syntax-error fixture for e2e
+e2e/fixtures/sub-classic/syntax-error.js

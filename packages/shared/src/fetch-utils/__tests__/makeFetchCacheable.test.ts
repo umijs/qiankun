@@ -628,3 +628,43 @@ it('keeps a replacement module generation when a stale module owner invalidates'
 
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it('releases finished, rejected, and bodyless leases upon LRU eviction without waiting for invalidate', async () => {
+  const signals: AbortSignal[] = [];
+  const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.signal) signals.push(init.signal);
+    const url = String(input);
+    if (url.includes('/reject')) throw new Error('boom');
+    if (url.includes('/empty')) return new Response(null, { status: 204 });
+    return new Response('ok');
+  });
+  const app = makeFetchCacheable(transport);
+
+  await expect(app('https://lease-evict.qiankun.org/reject')).rejects.toThrow('boom');
+  // Rejected lease is immediately released once evicted on failure
+  expect(signals[0].aborted).toBe(true);
+
+  await (await app('https://lease-evict.qiankun.org/finished')).text();
+  await app('https://lease-evict.qiankun.org/empty');
+  expect(signals[1].aborted).toBe(false);
+  expect(signals[2].aborted).toBe(false);
+
+  // Evict both entries from the 50-entry assets LRU
+  const filler = makeFetchCacheable(async () => new Response('fill'));
+  for (let i = 0; i < 50; i++) {
+    await (await filler(`https://lease-evict-filler.qiankun.org/${String(i)}`)).text();
+  }
+
+  expect(signals[1].aborted).toBe(true);
+  expect(signals[2].aborted).toBe(true);
+  app.invalidate();
+  filler.invalidate();
+});
+
+it('rejects cleanly when a custom fetch returns an already-consumed Response', async () => {
+  const consumed = new Response('already read');
+  await consumed.text();
+  const app = makeFetchCacheable(async () => consumed);
+  await expect(app('https://consumed-response.qiankun.org/')).rejects.toThrow();
+  app.invalidate();
+});

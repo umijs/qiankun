@@ -76,7 +76,12 @@ type Module = {
   /** Canonical descriptor key (an inline module uses its unique inline key). */
   url: string;
   loadContext: ModuleLoadContext;
-  source: ModuleSource;
+  /** Static dependency specifiers retained after source strings are dropped. */
+  deps: readonly string[];
+  /** Retained only until moduleUrl is finalized. */
+  source?: ModuleSource;
+  /** Ephemeral inline module scripts have no import-map specifier and can revoke their blob URL after execution. */
+  isInline?: boolean;
   /** Typed-dependency mappings (specifier -> native URL) awaiting publication with this module's graph. */
   pendingTypedEntries: Map<string, string>;
   /** Resolved static JS dependency targets populated during graph collection. */
@@ -320,8 +325,6 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private readonly modulePromises = new Map<string, Promise<Module>>();
 
-  private readonly inlineModules: Module[] = [];
-
   private readonly excludedNames = new Map<string, Set<string>>();
 
   private readonly preloadedSources = new Map<string, Promise<string>>();
@@ -391,11 +394,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     };
     this.instanceHandle = registerEsmInstance(instance);
 
-    this.defaultModuleLoadContext = Object.freeze({
-      credentialsKey: 'same-origin',
-      instanceKey: this.instanceKey,
-      runtimeModuleUrl: this.createRuntimeModuleUrl('same-origin'),
-    });
+    try {
+      this.defaultModuleLoadContext = Object.freeze({
+        credentialsKey: 'same-origin',
+        instanceKey: this.instanceKey,
+        runtimeModuleUrl: this.createRuntimeModuleUrl('same-origin'),
+      });
+    } catch (error) {
+      unregisterEsmInstance(this.instanceHandle.token);
+      throw error;
+    }
     this.moduleLoadContexts.set(this.defaultModuleLoadContext.credentialsKey, this.defaultModuleLoadContext);
   }
 
@@ -579,6 +587,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       `ESM sandbox engine of app ${this.appName} has been disposed`,
       'compartment-disposed',
     );
+    const errors: unknown[] = [];
     this.disposeController.abort(disposedError);
     this.preloadedSources.clear();
     this.unsubscribeGlobalSets?.();
@@ -586,9 +595,21 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.liveBindingRefreshers.clear();
     this.namespaceDescriptors.clear();
     unregisterEsmInstance(this.instanceHandle.token);
-    this.createdModuleUrls.forEach((moduleUrl) => this.revokeModuleUrl(moduleUrl));
+    this.createdModuleUrls.forEach((moduleUrl) => {
+      try {
+        this.revokeModuleUrl(moduleUrl);
+      } catch (error) {
+        errors.push(error);
+      }
+    });
     this.createdModuleUrls.clear();
-    this.releaseImportMaps.forEach((release) => release());
+    this.releaseImportMaps.forEach((release) => {
+      try {
+        release();
+      } catch (error) {
+        errors.push(error);
+      }
+    });
     this.releaseImportMaps.clear();
     this.globalsBaseSet.clear();
     this.modules.clear();
@@ -598,7 +619,6 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.excludedNames.clear();
     this.descriptorPromises.clear();
     this.modulePromises.clear();
-    this.inlineModules.length = 0;
     this.moduleScriptTasks.length = 0;
     this.entryDeferred?.reject(disposedError);
     this.entryDeferred = undefined;
@@ -608,6 +628,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.moduleImporter = defaultModuleImporter;
     this.createModuleUrl = defaultCreateModuleUrl;
     this.revokeModuleUrl = defaultRevokeModuleUrl;
+    if (errors.length > 0) throw errors[0];
   }
 
   private track(moduleUrl: string): string {
@@ -793,25 +814,35 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     }
 
     // Explicit descriptors and custom hooks describe one canonical graph and stay
-    // memoized by specifier. Only the default network hook varies by credentials.
-    const descriptorKey =
-      descriptor || this.importHook ? fullSpecifier : this.getModuleCacheKey(fullSpecifier, loadContext);
-    let pending = this.descriptorPromises.get(descriptorKey);
+    // memoized by specifier. For the default network hook, modulePromises already
+    // memoizes by (specifier, credentials) so caching here would only retain dead source strings.
+    const shouldMemoizeDescriptor = Boolean(descriptor || this.importHook);
+    if (!shouldMemoizeDescriptor) {
+      return Promise.resolve()
+        .then(() => {
+          this.assertAlive();
+          return this.defaultImportHook(fullSpecifier, loadContext);
+        })
+        .then((imported) => {
+          this.assertAlive();
+          return assertModuleDescriptor(fullSpecifier, imported);
+        });
+    }
+
+    let pending = this.descriptorPromises.get(fullSpecifier);
     if (!pending) {
       pending = descriptor
         ? Promise.resolve(assertModuleDescriptor(fullSpecifier, descriptor))
         : Promise.resolve()
             .then(() => {
               this.assertAlive();
-              return this.importHook
-                ? this.importHook(fullSpecifier)
-                : this.defaultImportHook(fullSpecifier, loadContext);
+              return this.importHook!(fullSpecifier);
             })
             .then((imported) => {
               this.assertAlive();
               return assertModuleDescriptor(fullSpecifier, imported);
             });
-      this.descriptorPromises.set(descriptorKey, pending);
+      this.descriptorPromises.set(fullSpecifier, pending);
       pending.catch(noop);
     }
     return pending;
@@ -924,6 +955,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     loadContext: ModuleLoadContext,
     compiledBody?: CompiledModuleBody,
     isNamespaceBridge = false,
+    isInline?: boolean,
   ): Module {
     this.assertAlive();
     const needsProbe = !isNamespaceBridge && this.mayCollide(source);
@@ -931,7 +963,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       cacheKey: this.getModuleCacheKey(url, loadContext),
       url,
       loadContext,
+      deps: source.deps,
       source,
+      isInline,
       pendingTypedEntries: new Map(),
       resolvedDeps: new Map(),
       moduleUrl: undefined,
@@ -1021,9 +1055,11 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     if (acc.has(module.cacheKey)) return acc;
     acc.set(module.cacheKey, module);
     await Promise.all(
-      module.source.deps.map(async (dep) => {
+      module.deps.map(async (dep) => {
         const child = await this.ensureModule(dep, [], module.loadContext);
-        module.resolvedDeps.set(dep, child);
+        if (module.moduleUrl === undefined) {
+          module.resolvedDeps.set(dep, child);
+        }
         if (!acc.has(child.cacheKey)) await this.collectGraph(child, acc);
       }),
     );
@@ -1050,13 +1086,24 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     const probeSentinelImport = `import ${JSON.stringify(probeSpecifier)};\n`;
 
     try {
-      while (module.source.destructured.length > 0) {
+      let currentSource = module.source;
+      while (currentSource && currentSource.destructured.length > 0) {
         const baseProbeCode =
-          module.source.code !== ''
-            ? module.source.code.replace(runtimeSpecifier, probeSpecifier)
-            : assembleModuleRewrite(module.compiledBody!, this.excludedNames.get(module.cacheKey), {
-                runtimeSpecifier: probeSpecifier,
-              }).code;
+          currentSource.code !== ''
+            ? currentSource.code.replace(runtimeSpecifier, probeSpecifier)
+            : assembleModuleRewrite(
+                (module.compiledBody ??= compileModuleBody({
+                  source: currentSource.source,
+                  url: currentSource.importMetaUrl,
+                  instanceKey: module.loadContext.instanceKey,
+                  globalsBaseSet: this.globalsBaseSet,
+                  resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
+                })),
+                this.excludedNames.get(module.cacheKey),
+                {
+                  runtimeSpecifier: probeSpecifier,
+                },
+              ).code;
         const probeCode = probeSentinelImport + baseProbeCode;
         this.assertAlive();
         const probeUrl = this.track(this.createModuleUrl(probeCode));
@@ -1067,11 +1114,12 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         } catch (e) {
           this.assertAlive();
           const collided = extractRedeclaredIdentifier(e);
-          if (!collided || !module.source.destructured.includes(collided)) break;
+          if (!collided || !currentSource.destructured.includes(collided)) break;
           const excluded = this.excludedNames.get(module.cacheKey) ?? new Set<string>();
           excluded.add(collided);
           this.excludedNames.set(module.cacheKey, excluded);
           this.rebuildModule(module);
+          currentSource = module.source;
         } finally {
           if (this.createdModuleUrls.delete(probeUrl)) {
             this.revokeModuleUrl(probeUrl);
@@ -1088,9 +1136,11 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private rebuildModule(module: Module): void {
     this.assertAlive();
+    const source = module.source;
+    if (!source) return;
     const compiled = (module.compiledBody ??= compileModuleBody({
-      source: module.source.source,
-      url: module.source.importMetaUrl,
+      source: source.source,
+      url: source.importMetaUrl,
       instanceKey: module.loadContext.instanceKey,
       globalsBaseSet: this.globalsBaseSet,
       resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
@@ -1099,14 +1149,15 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       compiled,
       this.excludedNames.get(module.cacheKey),
     );
+    module.deps = deps;
     module.source = {
       instanceKey: module.loadContext.instanceKey,
-      source: module.source.source,
+      source: source.source,
       code,
       deps,
       typedDeps,
       destructured,
-      importMetaUrl: module.source.importMetaUrl,
+      importMetaUrl: source.importMetaUrl,
     };
   }
 
@@ -1121,8 +1172,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.assertAlive();
     if (module.moduleUrl !== undefined) return;
 
+    const source = module.source;
+    if (!source) {
+      throw new Error(`[qiankun] module ${module.url} lost source before finalizing its module URL`);
+    }
+
     if (module.isNamespaceBridge) {
-      module.moduleUrl = this.track(this.createModuleUrl(module.source.code));
+      module.moduleUrl = this.track(this.createModuleUrl(source.code));
+      module.source = undefined;
+      module.compiledBody = undefined;
+      module.resolvedDeps.clear();
       return;
     }
 
@@ -1144,21 +1203,31 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         runtimeSpecifier: module.loadContext.runtimeModuleUrl,
         resolveDep,
       }).code;
-      module.compiledBody = undefined;
-    } else {
+    } else if (source.code !== '') {
       linkedCode = linkModuleSourceCode(
-        module.source,
+        source,
         module.loadContext.instanceKey,
         module.loadContext.runtimeModuleUrl,
         resolveDep,
       );
+    } else {
+      const compiled = compileModuleBody({
+        source: source.source,
+        url: source.importMetaUrl,
+        instanceKey: module.loadContext.instanceKey,
+        globalsBaseSet: this.globalsBaseSet,
+        resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
+      });
+      linkedCode = assembleModuleRewrite(compiled, this.excludedNames.get(module.cacheKey), {
+        runtimeSpecifier: module.loadContext.runtimeModuleUrl,
+        resolveDep,
+      }).code;
     }
 
-    module.source = {
-      ...module.source,
-      code: linkedCode,
-    };
     module.moduleUrl = this.track(this.createModuleUrl(linkedCode));
+    module.source = undefined;
+    module.compiledBody = undefined;
+    module.resolvedDeps.clear();
   }
 
   private async publishGraph(modules: Iterable<Module>): Promise<void> {
@@ -1225,21 +1294,37 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private async prepareModule(module: Module): Promise<Module> {
-    const graph = await this.collectGraph(module);
-    this.assertAlive();
-    await this.probeModules(graph.values());
-    this.assertAlive();
-    await this.publishGraph(graph.values());
-    this.assertAlive();
-    return module;
+    const graph = new Map<string, Module>();
+    try {
+      await this.collectGraph(module, graph);
+      this.assertAlive();
+      await this.probeModules(graph.values());
+      this.assertAlive();
+      await this.publishGraph(graph.values());
+      this.assertAlive();
+      return module;
+    } catch (error) {
+      // Clear cached compiled bodies on unprobed siblings so failed graph loads don't retain parsed source maps.
+      for (const candidate of graph.values()) {
+        if (!candidate.probePromise) candidate.compiledBody = undefined;
+      }
+      throw error;
+    }
   }
 
   private async executeModule(module: Module): Promise<ModuleNamespace> {
     this.assertAlive();
     if (module.namespace !== undefined) return module.namespace;
-    const namespace = await this.moduleImporter(this.assertModuleUrl(module));
-    this.assertAlive();
-    return namespace;
+    const moduleUrl = this.assertModuleUrl(module);
+    try {
+      const namespace = await this.moduleImporter(moduleUrl);
+      this.assertAlive();
+      return namespace;
+    } finally {
+      if (module.isInline && this.createdModuleUrls.delete(moduleUrl)) {
+        this.revokeModuleUrl(moduleUrl);
+      }
+    }
   }
 
   private createModuleTaskPromise(script: ModuleScriptInput): Promise<Module> {
@@ -1261,10 +1346,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
         const compiledBody = this.compiledBodies.get(source);
         if (compiledBody) this.compiledBodies.delete(source);
-        module = this.createSourceModule(inlineKey, source, loadContext, compiledBody);
-        this.inlineModules.push(module);
+        module = this.createSourceModule(inlineKey, source, loadContext, compiledBody, false, true);
       }
-      return this.prepareModule(module);
+      try {
+        return await this.prepareModule(module);
+      } catch (error) {
+        if (module.isInline && module.moduleUrl && this.createdModuleUrls.delete(module.moduleUrl)) {
+          this.revokeModuleUrl(module.moduleUrl);
+        }
+        throw error;
+      }
     })();
     modulePromise.catch(noop);
     return modulePromise;
@@ -1282,7 +1373,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private async executeModuleScripts(entryDeferred: Deferred<ModuleNamespace | undefined>): Promise<void> {
-    const tasks = [...this.moduleScriptTasks];
+    // Drain document module tasks immediately so onLoad/onError closures do not pin detached <qiankun-head> after sealing.
+    const tasks = this.moduleScriptTasks.splice(0);
     const explicitEntry = tasks.find((task) => task.explicitEntry);
     const executed: ModuleNamespace[] = [];
     let capabilityError: unknown;

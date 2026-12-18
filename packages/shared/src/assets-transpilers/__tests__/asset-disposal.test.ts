@@ -287,4 +287,31 @@ describe('stylesheet ownership', () => {
     expect(link.hasAttribute('href')).toBe(false);
     expect(getStylesheetCacheStats().size).toBe(0);
   });
+
+  it('does not track non-loading link rels or stack cleanups after clearStylesheetCache', async () => {
+    const compartment = createCompartment();
+    const fetch = vi.fn().mockImplementation(async () => new Response('.a { color: red; }'));
+    const scope = getAssetScope(compartment);
+
+    const icon = document.createElement('link');
+    icon.rel = 'icon';
+    icon.href = `${baseURI}favicon.ico`;
+    transpileLink(icon, baseURI, { compartment, fetch });
+    expect(scope.cleanups.size).toBe(0);
+
+    const firstLink = createLink();
+    transpileLink(firstLink, baseURI, { compartment, fetch, styleIsolation });
+    await vi.waitFor(() => expect(firstLink.href).toMatch(/^blob:/));
+    firstLink.dispatchEvent(new Event('load'));
+    const sizeAfterFirst = scope.cleanups.size;
+
+    clearStylesheetCache();
+    const secondLink = createLink();
+    transpileLink(secondLink, baseURI, { compartment, fetch, styleIsolation });
+    await vi.waitFor(() => expect(secondLink.href).toMatch(/^blob:/));
+    secondLink.dispatchEvent(new Event('load'));
+    expect(scope.cleanups.size).toBe(sizeAfterFirst);
+
+    disposeCompartmentAssets(compartment);
+  });
 });
