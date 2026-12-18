@@ -12,7 +12,6 @@ const HTML_ID_RE = /\.html$/;
 
 function hasHtmlInput(input: unknown): boolean {
   if (typeof input === 'string') return HTML_ID_RE.test(input);
-  if (Array.isArray(input)) return input.some((item) => typeof item === 'string' && HTML_ID_RE.test(item));
   if (input && typeof input === 'object') {
     return Object.values(input).some((item) => typeof item === 'string' && HTML_ID_RE.test(item));
   }
@@ -70,22 +69,22 @@ export function qiankun(): Plugin {
       order: 'post',
       filter: { id: HTML_ID_RE },
       async handler(code, id) {
-        if (!appBuild || !id.endsWith('.html')) return null;
+        if (!appBuild || !HTML_ID_RE.test(id)) return null;
 
         // Vite turns module scripts into side-effect imports in the HTML entry.
         // Collect bundled module script specifiers, skipping styles, Vite helpers, and externals.
         const sources: string[] = [];
+        const seenIds = new Set<string>();
         for (const node of this.parse(code).body) {
           if (node.type !== 'ImportDeclaration' || node.specifiers.length) continue;
           const source = node.source.value;
           if (source.startsWith('vite/') || CSS_LANGS_RE.test(source)) continue;
 
           const resolved = await this.resolve(source, id);
-          if (!resolved || resolved.external) continue;
+          if (!resolved || resolved.external || seenIds.has(resolved.id)) continue;
 
-          if (!sources.includes(source)) {
-            sources.push(source);
-          }
+          seenIds.add(resolved.id);
+          sources.push(source);
         }
         if (sources.length === 0) return null;
 
@@ -96,13 +95,12 @@ export function qiankun(): Plugin {
           return binding;
         });
 
-        // Read `default` indirectly via a local key so Rollup 4 does not emit MISSING_EXPORT
-        // warnings when a module script only uses named exports.
-        lines.push('const __qiankun_default_key = "default";');
-
         if (sources.length === 1) {
           lines.push(`export * from ${JSON.stringify(sources[0])};`);
-          lines.push(`export default ${bindings[0]}[__qiankun_default_key];`);
+          // Destructure from the namespace object so Rollup 4 does not emit MISSING_EXPORT
+          // warnings when the entry module only uses named exports.
+          lines.push(`const { default: __qiankun_default } = ${bindings[0]};`);
+          lines.push('export { __qiankun_default as default };');
         } else {
           // Match qiankun's ESM runtime selection (first module in document order whose namespace
           // or default export implements bootstrap/mount/unmount) instead of merging `export *`,
@@ -112,7 +110,7 @@ export function qiankun(): Plugin {
             'const __qiankun_is_lc = (o) => !!o && typeof o.bootstrap === "function" && typeof o.mount === "function" && typeof o.unmount === "function";',
           );
           lines.push(
-            'const __qiankun_pick = (mods) => { for (const m of mods) { if (__qiankun_is_lc(m)) return m; const d = m[__qiankun_default_key]; if (__qiankun_is_lc(d)) return d; } };',
+            'const __qiankun_pick = (mods) => { for (const m of mods) { if (__qiankun_is_lc(m)) return m; if (__qiankun_is_lc(m.default)) return m.default; } };',
           );
           lines.push(`export default __qiankun_pick([${bindings.join(', ')}]);`);
         }

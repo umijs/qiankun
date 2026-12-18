@@ -218,6 +218,58 @@ export function then(resolve) { resolve('hijacked'); }
     expect(await lifecycles.mount()).toBe('m');
   });
 
+  it('picks a valid lifecycle entry that appears after a non-lifecycle helper script and respects document order', async () => {
+    const helperFirst = await buildTempApp(
+      {
+        'index.html': `<!doctype html>
+<html>
+  <body>
+    <script type="module" src="./helper.js"></script>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>`,
+        'helper.js': 'export default function init() { return "init"; } export function mount() { return "helper"; }',
+        'main.js':
+          'export async function bootstrap() {} export async function mount() { return "main"; } export async function unmount() {}',
+      },
+      { modulePreload: false },
+    );
+
+    expect(helperFirst.warnings).toEqual([]);
+    const helperFirstNs = await importChunk(helperFirst.chunk.code);
+    expect(await (helperFirstNs.default as { mount: () => Promise<string> }).mount()).toBe('main');
+
+    const files = {
+      'first.js':
+        'export async function bootstrap() {} export async function mount() { return "first"; } export async function unmount() {}',
+      'second.js': 'export default { async bootstrap() {}, async mount() { return "second"; }, async unmount() {} };',
+    };
+
+    const firstWins = await buildTempApp(
+      {
+        ...files,
+        'index.html':
+          '<!doctype html><html><body><script type="module" src="./first.js"></script><script type="module" src="./second.js"></script></body></html>',
+      },
+      { modulePreload: false },
+    );
+    const secondWins = await buildTempApp(
+      {
+        ...files,
+        'index.html':
+          '<!doctype html><html><body><script type="module" src="./second.js"></script><script type="module" src="./first.js"></script></body></html>',
+      },
+      { modulePreload: false },
+    );
+
+    expect(firstWins.warnings).toEqual([]);
+    expect(secondWins.warnings).toEqual([]);
+    const firstNs = await importChunk(firstWins.chunk.code);
+    const secondNs = await importChunk(secondWins.chunk.code);
+    expect(await (firstNs.default as { mount: () => Promise<string> }).mount()).toBe('first');
+    expect(await (secondNs.default as { mount: () => Promise<string> }).mount()).toBe('second');
+  });
+
   it('does not fabricate a lifecycle object from exports scattered across separate scripts', async () => {
     const { chunk, warnings } = await buildTempApp(
       {
@@ -284,7 +336,10 @@ export function then(resolve) { resolve('hijacked'); }
 
       const output = getBundleOutput(result);
       const entry = output.find((item) => item.type === 'chunk' && item.isEntry);
-      expect(entry?.type === 'chunk' ? entry.exports : []).toEqual([]);
+      if (entry?.type !== 'chunk') {
+        throw new Error('Expected a non-HTML entry chunk');
+      }
+      expect(entry.exports).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
