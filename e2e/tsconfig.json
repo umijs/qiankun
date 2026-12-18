@@ -23,5 +23,5 @@
       "vue": ["../packages/ui-bindings/vue/node_modules/vue/dist/vue.d.ts"]
     }
   },
-  "include": ["tests", "fixtures/main/src", "playwright.config.ts", "ports.ts"]
+  "include": ["tests", "fixtures/main/src", "fixtures/sub-cssinjs/src", "playwright.config.ts", "ports.ts"]
 }

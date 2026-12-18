@@ -38,12 +38,16 @@ describe.sequential('dynamic append patch lifecycle', () => {
     const nativeObserve = MutationObserver.prototype.observe;
     const nativeCompareDocumentPosition = Node.prototype.compareDocumentPosition;
     const nativeInsertRule = CSSStyleSheet.prototype.insertRule;
+    const nativeDeleteRule = CSSStyleSheet.prototype.deleteRule;
+    const nativeCssRulesGetter = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules')?.get;
     const first = createController();
     const second = createController();
 
     expect(MutationObserver.prototype.observe).not.toBe(nativeObserve);
     expect(Node.prototype.compareDocumentPosition).not.toBe(nativeCompareDocumentPosition);
     expect(CSSStyleSheet.prototype.insertRule).not.toBe(nativeInsertRule);
+    expect(CSSStyleSheet.prototype.deleteRule).toBe(nativeDeleteRule);
+    expect(Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules')?.get).toBe(nativeCssRulesGetter);
 
     await first.controller.mount(first.container);
     await second.controller.mount(second.container);
@@ -56,6 +60,25 @@ describe.sequential('dynamic append patch lifecycle', () => {
     await second.controller.unmount();
     expect(MutationObserver.prototype.observe).toBe(nativeObserve);
     expect(Node.prototype.compareDocumentPosition).toBe(nativeCompareDocumentPosition);
+    expect(CSSStyleSheet.prototype.insertRule).toBe(nativeInsertRule);
+  });
+
+  it('leaves CSSStyleSheet.prototype untouched when styleIsolation is disabled', async () => {
+    const nativeInsertRule = CSSStyleSheet.prototype.insertRule;
+    const nativeDeleteRule = CSSStyleSheet.prototype.deleteRule;
+    const nativeCssRulesGetter = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules')?.get;
+    const { container, controller } = createController({ styleIsolation: false });
+
+    expect(CSSStyleSheet.prototype.insertRule).toBe(nativeInsertRule);
+    expect(CSSStyleSheet.prototype.deleteRule).toBe(nativeDeleteRule);
+    expect(Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules')?.get).toBe(nativeCssRulesGetter);
+
+    await controller.mount(container);
+    expect(CSSStyleSheet.prototype.insertRule).toBe(nativeInsertRule);
+    expect(CSSStyleSheet.prototype.deleteRule).toBe(nativeDeleteRule);
+    expect(Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules')?.get).toBe(nativeCssRulesGetter);
+
+    await controller.unmount();
     expect(CSSStyleSheet.prototype.insertRule).toBe(nativeInsertRule);
   });
 

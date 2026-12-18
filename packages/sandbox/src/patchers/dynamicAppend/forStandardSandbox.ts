@@ -17,12 +17,15 @@ import {
   getStaticChildNode,
   isHijackingTag,
   rebuildCSSRules,
+  type RecordedStyleSheets,
   recordStyledComponentsCSSRules,
+  releaseRecordedStyleSheet,
   releaseReplayedStylesheet,
   type ReplayedStylesheets,
   setReplayedStylesheet,
   styleElementRefNodeNo,
   styleElementTargetSymbol,
+  syncRecordedStyleSheet,
 } from './common';
 import { type SandboxConfig } from './types';
 
@@ -91,6 +94,7 @@ interface DynamicAppendSharedState {
   styleTextPatch?: StyleTextPatchState;
   // Absent from the state created by a qiankun copy that predates it, thus set up lazily.
   replayedStylesheets?: ReplayedStylesheets;
+  recordedStyleSheets?: RecordedStyleSheets;
 }
 
 /**
@@ -122,6 +126,7 @@ const replayedStylesheets = (sharedState.replayedStylesheets ??= {
   clones: new WeakMap(),
   recordedElements: new WeakMap(),
 });
+const recordedStyleSheets = (sharedState.recordedStyleSheets ??= new WeakMap());
 // Scripts may retain a document proxy across remounts; its getter must use the active installation.
 const activeHeadPatchers = new WeakMap<PluginCompartment, (headElement: HTMLHeadElement) => void>();
 
@@ -394,6 +399,7 @@ function patchDocumentHeadAndBodyMethods(
       'head',
       setSandboxConfig,
       replayedStylesheets,
+      recordedStyleSheets,
     ),
     insertBefore: getOverwrittenAppendChildOrInsertBefore(
       nativeInsertBefore,
@@ -401,8 +407,9 @@ function patchDocumentHeadAndBodyMethods(
       'head',
       setSandboxConfig,
       replayedStylesheets,
+      recordedStyleSheets,
     ),
-    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig, replayedStylesheets),
+    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig, replayedStylesheets, recordedStyleSheets),
   };
   const patchedHeads = new Set<HTMLHeadElement>();
   let released = false;
@@ -438,6 +445,7 @@ function patchDocumentHeadAndBodyMethods(
       'body',
       setSandboxConfig,
       replayedStylesheets,
+      recordedStyleSheets,
     ),
     insertBefore: getOverwrittenAppendChildOrInsertBefore(
       nativeInsertBefore,
@@ -445,8 +453,9 @@ function patchDocumentHeadAndBodyMethods(
       'body',
       setSandboxConfig,
       replayedStylesheets,
+      recordedStyleSheets,
     ),
-    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig, replayedStylesheets),
+    removeChild: getNewRemoveChild(nativeRemoveChild, getSandboxConfig, replayedStylesheets, recordedStyleSheets),
   };
   Object.assign(containerBodyElement, patchedBodyMethods);
 
@@ -674,6 +683,7 @@ function patchStyleText(): Unpatch {
           } else {
             native.set.call(this, value);
           }
+          syncRecordedStyleSheet(recordedStyleSheets, this);
         },
       };
       Object.defineProperty(HTMLStyleElement.prototype, property, patched);
@@ -742,7 +752,7 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
       unpatchDOMPrototype();
     }
 
-    recordStyledComponentsCSSRules(dynamicStyleSheetElements);
+    recordStyledComponentsCSSRules(dynamicStyleSheetElements, recordedStyleSheets);
 
     // As now the sub app content all wrapped with a special id container,
     // the dynamic style sheet could be removed automatically while unmounting
@@ -771,7 +781,10 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
   sandboxConfigs.delete(compartment);
   config.documentView?.revoke();
   config.documentView = undefined;
-  config.dynamicStyleSheetElements.forEach((element) => releaseReplayedStylesheet(replayedStylesheets, element));
+  config.dynamicStyleSheetElements.forEach((element) => {
+    releaseReplayedStylesheet(replayedStylesheets, element);
+    releaseRecordedStyleSheet(recordedStyleSheets, element);
+  });
   config.dynamicStyleSheetElements.length = 0;
   config.dynamicExternalSyncScriptDeferredList.length = 0;
   // Retained DOM elements may still reference this config through weak ownership metadata.
@@ -801,62 +814,67 @@ async function attachRecordedStylesheets(
   // nodes points to.
   const lastReplayedElements = new Map<Node, Node>();
   await Promise.all(
-    rebuildCSSRules(dynamicStyleSheetElements, async (stylesheetElement) => {
-      const retainedNode = getRetainedNode(stylesheetElement);
-      // a retained stylesheet stays where it is, but the ones replayed after it must follow it
-      if (retainedNode?.parentNode) lastReplayedElements.set(retainedNode.parentNode, retainedNode);
-      if (!retainedNode) {
-        const mountDom =
-          stylesheetElement[styleElementTargetSymbol] === 'head'
-            ? (() => {
-                const containerHeadElement = getContainerHeadElement(container);
-                if (!containerHeadElement) {
-                  throw new QiankunError(
-                    `${appName} container ${qiankunHeadTagName} element not ready while rebuilding!`,
-                    'container-head-missing',
-                  );
-                }
-                return containerHeadElement;
-              })()
-            : container;
+    rebuildCSSRules(
+      dynamicStyleSheetElements,
+      async (stylesheetElement) => {
+        const retainedNode = getRetainedNode(stylesheetElement);
+        // a retained stylesheet stays where it is, but the ones replayed after it must follow it
+        if (retainedNode?.parentNode) lastReplayedElements.set(retainedNode.parentNode, retainedNode);
+        if (!retainedNode) {
+          const mountDom =
+            stylesheetElement[styleElementTargetSymbol] === 'head'
+              ? (() => {
+                  const containerHeadElement = getContainerHeadElement(container);
+                  if (!containerHeadElement) {
+                    throw new QiankunError(
+                      `${appName} container ${qiankunHeadTagName} element not ready while rebuilding!`,
+                      'container-head-missing',
+                    );
+                  }
+                  return containerHeadElement;
+                })()
+              : container;
 
-        let styleElement = stylesheetElement;
+          let styleElement = stylesheetElement;
 
-        const deferred = new Deferred<boolean>();
-        if ('rel' in styleElement && styleElement.rel === 'stylesheet' && styleElement.href) {
-          // micro app rendering should wait unit the rebuilding link element is loaded, otherwise it may cause style blink
-          // As one external link element will just trigger loaded event once, although we append it multiple times, we need to clone it before every appending
-          styleElement = styleElement.cloneNode(true) as HTMLLinkElement;
-          // the clone stands in for the recorded element: it must not pass for a static node, and
-          // removing or moving it settles the recorded entry
-          const ownerConfig = getSandboxConfig(stylesheetElement);
-          if (ownerConfig) setSandboxConfig(styleElement, ownerConfig);
-          setReplayedStylesheet(replayedStylesheets, stylesheetElement, styleElement);
-          styleElement.onload = () => deferred.resolve(true);
-          styleElement.onerror = () => deferred.resolve(false);
-        } else {
-          deferred.resolve(true);
+          const deferred = new Deferred<boolean>();
+          if ('rel' in styleElement && styleElement.rel === 'stylesheet' && styleElement.href) {
+            // micro app rendering should wait unit the rebuilding link element is loaded, otherwise it may cause style blink
+            // As one external link element will just trigger loaded event once, although we append it multiple times, we need to clone it before every appending
+            styleElement = styleElement.cloneNode(true) as HTMLLinkElement;
+            // the clone stands in for the recorded element: it must not pass for a static node, and
+            // removing or moving it settles the recorded entry
+            const ownerConfig = getSandboxConfig(stylesheetElement);
+            if (ownerConfig) setSandboxConfig(styleElement, ownerConfig);
+            setReplayedStylesheet(replayedStylesheets, stylesheetElement, styleElement);
+            styleElement.onload = () => deferred.resolve(true);
+            styleElement.onerror = () => deferred.resolve(false);
+          } else {
+            deferred.resolve(true);
+          }
+
+          const refNo = stylesheetElement[styleElementRefNodeNo];
+          // the static content may have changed since, in that case the element goes to the end of mountDom
+          let refNode = typeof refNo === 'number' ? getStaticChildNode(mountDom, refNo, getSandboxConfig) : null;
+          const lastReplayedElement = lastReplayedElements.get(mountDom);
+          if (
+            refNode &&
+            lastReplayedElement &&
+            lastReplayedElement.compareDocumentPosition(refNode) & Node.DOCUMENT_POSITION_PRECEDING
+          ) {
+            refNode = lastReplayedElement.nextSibling;
+          }
+          nativeInsertBefore.call(mountDom, styleElement, refNode);
+          lastReplayedElements.set(mountDom, styleElement);
+
+          return deferred.promise;
         }
 
-        const refNo = stylesheetElement[styleElementRefNodeNo];
-        // the static content may have changed since, in that case the element goes to the end of mountDom
-        let refNode = typeof refNo === 'number' ? getStaticChildNode(mountDom, refNo, getSandboxConfig) : null;
-        const lastReplayedElement = lastReplayedElements.get(mountDom);
-        if (
-          refNode &&
-          lastReplayedElement &&
-          lastReplayedElement.compareDocumentPosition(refNode) & Node.DOCUMENT_POSITION_PRECEDING
-        ) {
-          refNode = lastReplayedElement.nextSibling;
-        }
-        nativeInsertBefore.call(mountDom, styleElement, refNode);
-        lastReplayedElements.set(mountDom, styleElement);
-
-        return deferred.promise;
-      }
-
-      return false;
-    }),
+        return false;
+      },
+      recordedStyleSheets,
+      sharedState.cssomPatch?.nativeInsertRule ?? CSSStyleSheet.prototype.insertRule,
+    ),
   );
 }
 

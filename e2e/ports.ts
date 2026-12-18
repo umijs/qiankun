@@ -9,6 +9,7 @@ export const PORTS = {
   'standalone-sandbox': 7504,
   'sub-nested': 7505,
   'sub-vite': 7506,
+  'sub-cssinjs': 7507,
 } as const;
 
 export const SUB_APP_ENTRIES = {
@@ -42,6 +43,8 @@ export const SUB_APP_ENTRIES = {
   'sub-misbehaving': `http://localhost:${PORTS['sub-misbehaving']}`,
   // a classic app that is itself a qiankun host: it loads sub-classic-bodyless inside its own DOM
   'sub-nested': `http://localhost:${PORTS['sub-nested']}`,
+  // classic app bundling real styled-components (CSSOMTag) + @emotion/css (speedy CSSOM sheet)
+  'sub-cssinjs': `http://localhost:${PORTS['sub-cssinjs']}`,
   // resolves to a 404 on purpose: the error-handling suite asserts the failure path
   'sub-missing': `http://localhost:${PORTS['sub-misbehaving']}/missing/`,
   // classic sub-app variants exposing update() + action button for React/Vue host binding tests

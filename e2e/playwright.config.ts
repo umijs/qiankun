@@ -56,5 +56,10 @@ export default defineConfig({
       url: `http://localhost:${PORTS['sub-vite']}`,
       reuseExistingServer: !CI,
     },
+    {
+      command: `node servers/serve.mjs fixtures/sub-cssinjs/dist ${PORTS['sub-cssinjs']}`,
+      url: `http://localhost:${PORTS['sub-cssinjs']}`,
+      reuseExistingServer: !CI,
+    },
   ],
 });
