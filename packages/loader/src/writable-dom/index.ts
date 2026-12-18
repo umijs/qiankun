@@ -1,5 +1,5 @@
 /**
- * Forked from https://github.com/marko-js/writable-dom (src/index.ts).
+ * Forked from https://github.com/marko-js/writable-dom (src/index.ts, synced to v1.0.7 / aafd238f).
  *
  * Keep this file in sync with upstream: every qiankun-specific deviation is marked with a
  * `[qiankun]` comment so periodic syncs can re-apply them mechanically. The deviations are:
@@ -77,19 +77,16 @@ function writableDOM(
   const root = (doc.body.firstChild as HTMLTemplateElement).content;
   const walker = doc.createTreeWalker(root);
   const targetNodes = new WeakMap<Node, Node>([[root, target]]);
-  // [qiankun] compare source text, not transformed output, to avoid transforming again on close.
-  const inlineTextSources = new WeakMap<Node, string>();
   const targetFragments = new WeakMap<ParentNode, DocumentFragment>();
-  const isIncomplete = (node: ParentNode) => !(resolve || node.nextSibling || /<\/\w+>$/.test(curChunk));
   let appendedTargets = new Set<ParentNode>();
   let scanNode: Node | null = null;
   let resolve: void | (() => void);
   let isBlocked = false;
-  let curChunk = '';
+  let endsInTag = false;
 
   return {
     write(chunk: string) {
-      curChunk = chunk;
+      endsInTag = chunk.endsWith('>');
       doc.write(chunk);
       walk();
     },
@@ -121,7 +118,8 @@ function writableDOM(
   }
 
   function walk(): void {
-    const startNode = walker.currentNode;
+    // Reused as scratch once the walk is past its start.
+    let startNode = walker.currentNode;
     let node: Node | null;
     if (isBlocked) {
       // If we are blocked, we walk ahead and preload
@@ -142,42 +140,44 @@ function writableDOM(
 
       walker.currentNode = startNode;
     } else {
-      if (startNode.nodeType === NodeType.TEXT_NODE) {
-        if (!isInlineScriptOrStyleTag((node = startNode.parentNode!))) {
-          (targetNodes.get(startNode) as Text).data = (startNode as Text).data;
-        } else if (!isIncomplete(node)) {
-          // A later write can extend an already-copied text node.
-          // Update its clone instead of appending a duplicate or skipping the new text.
-          const clone = targetNodes.get(startNode) as Text | undefined;
-          if (clone && typeof assetTransformer !== 'function') {
-            clone.data = (startNode as Text).data;
-          } else if (!clone || inlineTextSources.get(startNode) !== (startNode as Text).data) {
-            // [qiankun] transform changed source before insertion. Replace transformed text
-            // so pending async work retains its new Text and cannot update the old one.
-            const host = targetNodes.get(node) as Element;
-            const inlineText = transformInlineText(host, owner.importNode(startNode as Text, false));
-            inlineTextSources.set(startNode, (startNode as Text).data);
-            targetNodes.set(startNode, inlineText);
-            if (clone) clone.replaceWith(inlineText);
-            else host.appendChild(inlineText);
-          }
-        }
+      if (
+        startNode.nodeType === NodeType.TEXT_NODE &&
+        // [qiankun] inline script/style text is held until complete and transformed once;
+        // never overwrite transformed text (e.g. @scope / sandbox wrapper) with raw source.
+        !isInlineScriptOrStyleTag(startNode.parentNode!) &&
+        (node = targetNodes.get(startNode) ?? null) &&
+        (node as Text).data !== (startNode as Text).data
+      ) {
+        // Text the last walk ended on may have grown since.
+        (node as Text).data = (startNode as Text).data;
       }
 
       while ((node = walker.nextNode())) {
         const parentNode = node.parentNode!;
-        if (node.nodeType === NodeType.TEXT_NODE && isInlineScriptOrStyleTag(parentNode) && isIncomplete(parentNode)) {
-          break;
+        // An inline script or style's children are held until it is complete:
+        // once the stream closes, the chunk ends in a tag its last text did not
+        // take (eg not `//</div>`), or the parser has added anything after it,
+        // other than the table a foster parented ancestor was moved in front
+        // of. Until then the walker parks on its element, so the next walk
+        // visits them again. In SVG, its children can include comments.
+        if (!resolve && isInlineScriptOrStyleTag(parentNode)) {
+          walker.currentNode = startNode = parentNode.lastChild!;
+          if (
+            !(endsInTag && startNode.nodeType === NodeType.TEXT_NODE && !(startNode as Text).data.endsWith('>')) &&
+            (!walker.nextNode() || (walker.currentNode as Element).tagName === 'TABLE')
+          ) {
+            walker.currentNode = parentNode;
+            break;
+          }
+          walker.currentNode = node;
         }
 
         const cloneParent = targetNodes.get(parentNode) as ParentNode;
         let clone: Node = owner.importNode(node, false);
         let insertParent: ParentNode = cloneParent;
-        // [qiankun] inline text landing in a script/style host is transformed like the
-        // completed-text branch above
+        // [qiankun] inline text landing in a script/style host is transformed once complete
         if (node.nodeType === NodeType.TEXT_NODE && isInlineScriptOrStyleTag(parentNode)) {
           clone = transformInlineText(cloneParent as Element, clone as Text);
-          inlineTextSources.set(node, (node as Text).data);
         }
         targetNodes.set(node, clone);
 
@@ -343,7 +343,7 @@ function getPreloadLink(node: any, owner: Document) {
 
 function isInlineScriptOrStyleTag(node: ParentNode): node is HTMLScriptElement | HTMLStyleElement {
   return (
-    (node as Element).tagName === 'STYLE' ||
-    ((node as Element).tagName === 'SCRIPT' && !(node as HTMLScriptElement).src)
+    (node as Element).localName === 'style' ||
+    ((node as Element).localName === 'script' && !(node as HTMLScriptElement).src)
   );
 }
