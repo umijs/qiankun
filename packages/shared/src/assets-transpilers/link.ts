@@ -10,7 +10,7 @@ import { transpileStyleText } from './style';
 import type { AssetsTranspilerOpts, BaseTranspilerOpts } from './types';
 import { Mode } from './types';
 
-// The @scope-wrapped CSS and the blob url carrying it, per (appName, scopeRoot) cache key
+// The @scope-wrapped CSS and the blob url carrying it, per (appName, scopeRoot, scopeLimit) cache key
 type TranspiledStylesheet = {
   css: string;
   blobUrl: string;
@@ -59,8 +59,8 @@ function getStylesheetScope(owner: object): StylesheetScope {
   return scope;
 }
 
-function getTranspiledStyleCacheKey(appName: string, scopeRoot: string): string {
-  return `${appName}:${scopeRoot}`;
+function getTranspiledStyleCacheKey(appName: string, scopeRoot: string, scopeLimit?: string): string {
+  return scopeLimit ? `${appName}:${scopeRoot}\0${scopeLimit}` : `${appName}:${scopeRoot}`;
 }
 
 /**
@@ -272,8 +272,8 @@ export default function transpileLink(
     link.removeAttribute('href');
     link.dataset.href = resolvedHref;
 
-    const { appName, scopeRoot } = opts.styleIsolation;
-    const cacheKey = getTranspiledStyleCacheKey(appName, scopeRoot);
+    const { appName, scopeRoot, scopeLimit } = opts.styleIsolation;
+    const cacheKey = getTranspiledStyleCacheKey(appName, scopeRoot, scopeLimit);
     const scope = getStylesheetScope(owner);
     const assertActive = () => {
       assetScope.controller.signal.throwIfAborted();
@@ -306,7 +306,13 @@ export default function transpileLink(
       const existing = entry.transpiled.get(cacheKey);
       if (existing) return existing;
 
-      const result = transpileStyleText(cssText, { appName, scopeRoot, fetch: scopedFetch, baseURL: resolvedHref });
+      const result = transpileStyleText(cssText, {
+        appName,
+        scopeRoot,
+        scopeLimit,
+        fetch: scopedFetch,
+        baseURL: resolvedHref,
+      });
       const css = typeof result === 'string' ? result : await result;
       assertActive();
       // An asynchronous @import may have allowed another owner to populate this scope meanwhile.

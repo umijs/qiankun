@@ -38,9 +38,9 @@ test.describe('nested sandboxes (a sub app hosting its own sub app)', () => {
       ),
     );
     expect(preludes).toEqual([
-      '@scope ([data-name="sub-nested"])',
-      '@scope ([data-name="nested-inner"])',
-      '@scope ([data-name="nested-inner"])',
+      '@scope ([data-qk-scope="sub-nested"], [data-qk-portal="sub-nested"]) to ([data-qk-scope]:not([data-qk-scope="sub-nested"]))',
+      '@scope ([data-qk-scope="nested-inner"], [data-qk-portal="nested-inner"]) to ([data-qk-scope]:not([data-qk-scope="nested-inner"]))',
+      '@scope ([data-qk-scope="nested-inner"], [data-qk-portal="nested-inner"]) to ([data-qk-scope]:not([data-qk-scope="nested-inner"]))',
     ]);
 
     // and the scoped rules really apply to the app that owns them
@@ -61,7 +61,9 @@ test.describe('nested sandboxes (a sub app hosting its own sub app)', () => {
     // The creator realm (outer) and the receiving container (inner) disagree here — the container
     // wins, so the rule carries the inner app's scope root and applies inside it.
     const prelude = await crossStyle.evaluate((element) => (element.textContent ?? '').trim().split('{')[0].trim());
-    expect(prelude).toBe('@scope ([data-name="nested-inner"])');
+    expect(prelude).toBe(
+      '@scope ([data-qk-scope="nested-inner"], [data-qk-portal="nested-inner"]) to ([data-qk-scope]:not([data-qk-scope="nested-inner"]))',
+    );
     await expect(page.getByTestId('nested-cross-target')).toHaveCSS('color', CROSS_STYLE);
   });
 

@@ -101,6 +101,7 @@ describe('standalone sandbox public journey', () => {
     const controller = createSandbox('standalone-dom', { container, styleIsolation: true });
 
     expect(container.dataset.name).toBe('standalone-dom');
+    expect(container.getAttribute('data-qk-scope')).toBe('standalone-dom');
     expect(container.querySelector('qiankun-head')).toBeNull();
 
     await controller.mount();
@@ -114,7 +115,9 @@ describe('standalone sandbox public journey', () => {
 
     expect(container.querySelectorAll('qiankun-head')).toHaveLength(1);
     expect(container.querySelector('qiankun-head')?.contains(style)).toBe(true);
-    expect(style.textContent).toContain('@scope ([data-name="standalone-dom"])');
+    expect(style.textContent).toContain(
+      '@scope ([data-qk-scope="standalone-dom"], [data-qk-portal="standalone-dom"]) to ([data-qk-scope]:not([data-qk-scope="standalone-dom"]))',
+    );
     expect(container.contains(script)).toBe(true);
     expect(script.textContent).toContain('window.__compartment_globalThis__');
 
@@ -122,6 +125,7 @@ describe('standalone sandbox public journey', () => {
     await controller.dispose();
     expect(container.querySelector('qiankun-head')).toBeNull();
     expect(container.hasAttribute('data-name')).toBe(false);
+    expect(container.hasAttribute('data-qk-scope')).toBe(false);
   });
 
   it('provisions no head when the embedder pipeline owns the container structure', async () => {
@@ -263,14 +267,17 @@ describe('prepareSandboxContainer', () => {
 
     expect(preparation.styleIsolation).toEqual({
       appName: 'prepared-app',
-      scopeRoot: '[data-name="prepared-app"]',
+      scopeRoot: '[data-qk-scope="prepared-app"], [data-qk-portal="prepared-app"]',
+      scopeLimit: '[data-qk-scope]:not([data-qk-scope="prepared-app"])',
     });
+    expect(container.getAttribute('data-qk-scope')).toBe('prepared-app');
     expect(container.querySelectorAll('qiankun-head')).toHaveLength(1);
     expect(container.querySelector('qiankun-head')).toBe(existingHead);
 
     preparation.cleanup();
     preparation.cleanup();
     expect(container.dataset.name).toBe('host-owned');
+    expect(container.hasAttribute('data-qk-scope')).toBe(false);
     expect(container.querySelector('qiankun-head')).toBe(existingHead);
   });
 
@@ -308,6 +315,7 @@ describe('prepareSandboxContainer', () => {
     cleanup();
 
     expect(container.dataset.name).toBe('host-update');
+    expect(container.hasAttribute('data-qk-scope')).toBe(false);
     expect(container.querySelector('qiankun-head')).toBeNull();
   });
 });

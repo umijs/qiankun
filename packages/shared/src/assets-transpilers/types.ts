@@ -10,6 +10,8 @@ import type { Deferred } from '../utils';
 export type StyleIsolationOpts = {
   appName: string;
   scopeRoot: string;
+  /** Optional lower boundary selector for donut scoping: `@scope (<scopeRoot>) to (<scopeLimit>)`. */
+  scopeLimit?: string;
 };
 
 export type BaseTranspilerOpts = BaseLoaderOpts & {

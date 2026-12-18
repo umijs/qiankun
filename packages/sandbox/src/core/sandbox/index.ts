@@ -18,12 +18,22 @@ import {
 import type { CompartmentGlobals, CompartmentOptions } from '../compartment';
 import { markNodeForNativePassthrough } from '../nativePassthrough';
 import { StandardSandbox } from './StandardSandbox';
-import { createStyleIsolationOpts, ensureSandboxContainerHead, prepareSandboxContainerName } from './container';
+import {
+  createStyleIsolationOpts,
+  ensureSandboxContainerHead,
+  prepareSandboxContainerName,
+  QIANKUN_SCOPE_ATTR,
+} from './container';
 import type { Sandbox } from './types';
 
 export type { Sandbox };
 export { StandardSandbox } from './StandardSandbox';
-export { prepareSandboxContainer, type SandboxContainerPreparation } from './container';
+export {
+  prepareSandboxContainer,
+  QIANKUN_PORTAL_ATTR,
+  QIANKUN_SCOPE_ATTR,
+  type SandboxContainerPreparation,
+} from './container';
 
 export interface CreateSandboxOptions {
   /** Providing a container enables DOM containment and dynamic asset interception. */
@@ -280,6 +290,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
       containerNameCleanups.set(container, prepareSandboxContainerName(container, appName));
     } else {
       container.dataset.name = appName;
+      container.setAttribute(QIANKUN_SCOPE_ATTR, appName);
     }
   };
   const prepareContainerForMount = (container: HTMLElement): void => {

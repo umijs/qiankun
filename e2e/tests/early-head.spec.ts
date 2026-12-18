@@ -54,7 +54,7 @@ test('the first document.head access in a single-chunk entry already isolates an
   const head = container.locator(':scope > qiankun-head');
   const style = head.getByTestId('early-head-style');
   const link = head.getByTestId('early-head-link');
-  const scopePrefix = `@scope ([data-name="${APP_NAME}"])`;
+  const scopePrefix = `@scope ([data-qk-scope="${APP_NAME}"], [data-qk-portal="${APP_NAME}"]) to ([data-qk-scope]:not([data-qk-scope="${APP_NAME}"]))`;
 
   await expect(page.getByTestId('early-head-status')).toHaveText('patched:true,scoped:true,bootstrap:1,mount:1');
   await expect(style).toHaveCount(1);
