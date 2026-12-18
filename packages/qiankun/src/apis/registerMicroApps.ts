@@ -1,4 +1,4 @@
-import { Deferred } from '@qiankunjs/shared';
+import { Deferred, warn } from '@qiankunjs/shared';
 import { noop } from 'lodash';
 import type { StartOpts } from '@qiankunjs/single-spa';
 import { registerApplication, start as startSingleSpa } from '@qiankunjs/single-spa';
@@ -14,7 +14,18 @@ const frameworkStartedDefer = new Deferred<void>();
 
 export function registerMicroApps<T extends ObjectType>(apps: Array<RegistrableApp<T>>, lifeCycles?: LifeCycles<T>) {
   // Each app only needs to be registered once
-  const unregisteredApps = apps.filter((app) => !microApps.some((registeredApp) => registeredApp.name === app.name));
+  const registeredNames = new Set(microApps.map((registeredApp) => registeredApp.name));
+  const unregisteredApps: Array<RegistrableApp<T>> = [];
+
+  apps.forEach((app) => {
+    if (registeredNames.has(app.name)) {
+      warn(`App "${app.name}" has already been registered; skipping duplicate registration.`);
+      return;
+    }
+
+    registeredNames.add(app.name);
+    unregisteredApps.push(app);
+  });
 
   microApps.push(...unregisteredApps);
 
