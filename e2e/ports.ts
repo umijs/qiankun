@@ -8,6 +8,7 @@ export const PORTS = {
   'sub-misbehaving': 7503,
   'standalone-sandbox': 7504,
   'sub-nested': 7505,
+  'sub-vite': 7506,
 } as const;
 
 export const SUB_APP_ENTRIES = {
@@ -35,6 +36,9 @@ export const SUB_APP_ENTRIES = {
   'sub-esm-concurrent-dynamic': `http://localhost:${PORTS['sub-esm']}/concurrent.html`,
   // cyclic ESM module graph requiring minimal dynamic import-map fallback (+ optional cspNonce)
   'sub-esm-cyclic': `http://localhost:${PORTS['sub-esm']}/cyclic.html`,
+  // production-built Vite ESM sub apps (@qiankunjs/bundler-plugin/vite) with no window fallback
+  'sub-vite': `http://localhost:${PORTS['sub-vite']}`,
+  'sub-vite-default': `http://localhost:${PORTS['sub-vite']}/default-export.html`,
   'sub-misbehaving': `http://localhost:${PORTS['sub-misbehaving']}`,
   // a classic app that is itself a qiankun host: it loads sub-classic-bodyless inside its own DOM
   'sub-nested': `http://localhost:${PORTS['sub-nested']}`,

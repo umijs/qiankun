@@ -62,9 +62,6 @@ export async function unmount(props: { container?: Element }) {
   root = undefined;
 }
 
-if (window.__POWERED_BY_QIANKUN__) {
-  // classic-mode fallback: expose the lifecycles on window under the registered app name
-  window['react'] = { bootstrap, mount, update, unmount };
-} else {
+if (!window.__POWERED_BY_QIANKUN__) {
   render();
 }

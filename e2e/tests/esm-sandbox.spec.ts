@@ -759,4 +759,47 @@ test.describe('esm sub app under sandbox', () => {
       mainLeak: undefined,
     });
   });
+
+  test('mounts and remounts a Vite production build with named ESM lifecycles and no window fallback', async ({
+    page,
+  }) => {
+    const status = await loadApp(page, 'sub-vite');
+    expect(status).toBe('MOUNTED');
+
+    const container = page.locator('#container-sub-vite');
+    await expect(container.locator('script[type="module"][entry]')).toHaveCount(1);
+
+    const banner = page.getByTestId('vite-built-status');
+    await expect(banner).toHaveText('vite-named-mounted:1');
+    await expect(banner).toHaveCSS('color', 'rgb(16, 128, 64)');
+    expect(await readMainRealmGlobal(page, '__VITE_BUILT_DECOY__')).toBeUndefined();
+
+    await unmountApp(page, 'sub-vite');
+    await expect(banner).toHaveCount(0);
+
+    const remountStatus = await loadApp(page, 'sub-vite');
+    expect(remountStatus).toBe('MOUNTED');
+    await expect(banner).toHaveText('vite-named-mounted:2');
+    await unmountApp(page, 'sub-vite');
+  });
+
+  test('mounts and remounts a Vite production build with default-exported ESM lifecycles', async ({ page }) => {
+    const status = await loadApp(page, 'sub-vite-default');
+    expect(status).toBe('MOUNTED');
+
+    const container = page.locator('#container-sub-vite-default');
+    await expect(container.locator('script[type="module"][entry]')).toHaveCount(1);
+
+    const banner = page.getByTestId('vite-default-status');
+    await expect(banner).toHaveText('vite-default-mounted:1');
+    expect(await readMainRealmGlobal(page, '__VITE_DEFAULT_DECOY__')).toBeUndefined();
+
+    await unmountApp(page, 'sub-vite-default');
+    await expect(banner).toHaveCount(0);
+
+    const remountStatus = await loadApp(page, 'sub-vite-default');
+    expect(remountStatus).toBe('MOUNTED');
+    await expect(banner).toHaveText('vite-default-mounted:2');
+    await unmountApp(page, 'sub-vite-default');
+  });
 });
