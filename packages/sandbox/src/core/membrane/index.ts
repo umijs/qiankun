@@ -243,6 +243,15 @@ export class Membrane {
           return value;
         }
 
+        const boundTarget = useNativeWindowForBindingsProps.has(p) ? nativeGlobal : incubatorContext;
+        // User-defined functions overriding a native global name on the sandbox target must not be
+        // rebound to the host window (otherwise `this` escapes to the host). Only rebind when the
+        // function actually originates from the host global (direct read, lazy materialization, or
+        // a patcher restoring the original native function onto the sandbox target).
+        if (actualTarget === membraneTarget && value !== boundTarget[p as never]) {
+          return value;
+        }
+
         // frozen value should return directly, see https://github.com/umijs/qiankun/issues/2015
         if (isPropertyFrozen(actualTarget, p)) {
           return value;
@@ -254,7 +263,6 @@ export class Membrane {
            const proxyFetch = fetch.bind(proxy);
            proxyFetch('https://qiankun.com');
       */
-        const boundTarget = useNativeWindowForBindingsProps.has(p) ? nativeGlobal : incubatorContext;
         return rebindTarget2Fn(boundTarget, value, receiver);
       },
 
