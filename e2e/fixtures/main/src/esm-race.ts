@@ -31,6 +31,17 @@ async function waitForProbe(probe: Promise<void>, imports: Promise<unknown>[]): 
 const nativeImport = (moduleUrl: string): Promise<Record<string, unknown>> =>
   import(/* @vite-ignore */ moduleUrl) as Promise<Record<string, unknown>>;
 
+// Not every engine parses `using` declarations yet (WebKit 26.5 throws a SyntaxError),
+// so edge cases exercising that syntax are gated on runtime support.
+function supportsUsingDeclarations(): boolean {
+  try {
+    new Function('using resource = { [Symbol.dispose]() {} };');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function collectDomImportMapKeys(): string[] {
   const keys: string[] = [];
   document.querySelectorAll('script[type="importmap"]').forEach((script) => {
@@ -393,8 +404,10 @@ window.__ESM_RACE__ = {
       // 1. Clean module zero-probe fast path (also publishes runtime into import map)
       const cleanNs = await engine.import('./clean.js');
 
-      // 2. All edge-case colliding modules in real Chromium V8
-      const usingNs = await engine.import('./using.js');
+      // 2. All edge-case colliding modules in a real browser engine. The `using`
+      // sub-case only runs where the engine parses `using` declarations; elsewhere
+      // it reports a sentinel instead of failing the whole verification.
+      const usingResult = supportsUsingDeclarations() ? (await engine.import('./using.js')).value : 'using-unsupported';
       const destrNs = await engine.import('./destructuring.js');
       const commaNs = await engine.import('./multiline-comma.js');
       const reNs = await engine.import('./regex-div.js');
@@ -416,7 +429,7 @@ window.__ESM_RACE__ = {
         cleanProbeCount,
         cleanResult: cleanNs.result,
         cleanMainLeak: host.__E2E_CLEAN_MARKER__,
-        usingResult: usingNs.value,
+        usingResult,
         destructuringResult: destrNs.value,
         multilineCommaResult: commaNs.value,
         regexDivResult: reNs.value,
