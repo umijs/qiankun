@@ -109,7 +109,7 @@ test.describe('writable-dom inline text (real browser)', () => {
     }
   }
 
-  test('updates growing async style text without losing isolation or repeating the transform on close', async ({
+  test('holds incomplete async style text until closing tag without duplicate transforms or losing isolation', async ({
     page,
   }) => {
     await page.evaluate(async () => {
@@ -139,14 +139,16 @@ test.describe('writable-dom inline text (real browser)', () => {
         }),
       );
       sink.write('<style>@import "theme.css";/*</div>');
-      const oldText = target.querySelector('style')!.firstChild as Text;
+      const midHasText = target.querySelector('style')!.firstChild !== null;
+      const midFetches = fetches;
       sink.write('*/.probe{color:red}</style>');
       const text = target.querySelector('style')!.firstChild as Text;
       sink.write('');
       await sink.close();
       Object.assign(window, {
         __asyncGrowth: {
-          oldText,
+          midHasText,
+          midFetches,
           text,
           outsideColor: getComputedStyle(outside).color,
           fetches: () => fetches,
@@ -158,30 +160,36 @@ test.describe('writable-dom inline text (real browser)', () => {
     await page.evaluate(() => (window as unknown as { __asyncGrowth: { release(): void } }).__asyncGrowth.release());
     await expect(page.locator('#async-growth .probe')).toHaveCSS('color', 'rgb(255, 0, 0)');
     const result = await page.evaluate(() => {
-      const { oldText, text, outsideColor, fetches } = (
+      const { midHasText, midFetches, text, outsideColor, fetches } = (
         window as unknown as {
-          __asyncGrowth: { oldText: Text; text: Text; outsideColor: string; fetches(): number };
+          __asyncGrowth: {
+            midHasText: boolean;
+            midFetches: number;
+            text: Text;
+            outsideColor: string;
+            fetches(): number;
+          };
         }
       ).__asyncGrowth;
       const style = document.querySelector('#async-growth style')!;
       return {
+        midHasText,
+        midFetches,
         text: style.textContent,
         children: style.childNodes.length,
         sameText: style.firstChild === text,
-        oldText: oldText.data,
-        oldParent: oldText.parentNode === null,
         fetches: fetches(),
         outside: getComputedStyle(document.querySelector('#outside-growth')!).color,
         outsideColor,
       };
     });
+    expect(result.midHasText).toBe(false);
+    expect(result.midFetches).toBe(0);
     expect(result.text).toContain('@scope (#async-growth)');
     expect(result.text).toContain('.resolved');
     expect(result.children).toBe(1);
     expect(result.sameText).toBe(true);
-    expect(result.oldText).toBe('');
-    expect(result.oldParent).toBe(true);
-    expect(result.fetches).toBe(2);
+    expect(result.fetches).toBe(1);
     expect(result.outside).toBe(result.outsideColor);
   });
 
@@ -272,5 +280,100 @@ test.describe('writable-dom inline text (real browser)', () => {
       return target.querySelector('style')!.textContent;
     });
     expect(text).toBe('');
+  });
+
+  test('waits for an inline script end tag even when a chunk ends with tag-like text', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const writableDOM = (window as unknown as WritableDomWindow).__WRITABLE_DOM_UNDER_TEST__;
+      const target = document.body.appendChild(document.createElement('div'));
+      const values: string[] = [];
+      let transformCount = 0;
+      Object.assign(window, { __inlineScriptValues: values });
+
+      const sink = writableDOM(target, null, (node) => {
+        if (node.nodeName === 'SCRIPT' && node.textContent) {
+          transformCount++;
+          node.textContent = `window.__inlineScriptValues.push("wrapped");\n${node.textContent}`;
+        }
+        return node;
+      });
+
+      sink.write('<script>window.__inlineScriptValues.push("a");//</div>');
+      const afterFirstChunk = [...values];
+      const transformsAfterFirstChunk = transformCount;
+
+      sink.write('\nwindow.__inlineScriptValues.push("b");</script>');
+      const afterSecondChunk = [...values];
+      const transformsAfterSecondChunk = transformCount;
+
+      sink.write('');
+      await sink.close();
+      return {
+        afterFirstChunk,
+        transformsAfterFirstChunk,
+        afterSecondChunk,
+        transformsAfterSecondChunk,
+        finalValues: [...values],
+        finalTransforms: transformCount,
+        finalText: target.querySelector('script')!.textContent,
+      };
+    });
+
+    expect(result.afterFirstChunk).toEqual([]);
+    expect(result.transformsAfterFirstChunk).toBe(0);
+    expect(result.afterSecondChunk).toEqual(['wrapped', 'a', 'b']);
+    expect(result.transformsAfterSecondChunk).toBe(1);
+    expect(result.finalValues).toEqual(['wrapped', 'a', 'b']);
+    expect(result.finalTransforms).toBe(1);
+    expect(result.finalText).toContain('window.__inlineScriptValues.push("wrapped");');
+  });
+
+  test('handles split end tags, parent-closed scripts, foster-parented tables, and SVG scripts with comments', async ({
+    page,
+  }) => {
+    const result = await page.evaluate(async () => {
+      const writableDOM = (window as unknown as WritableDomWindow).__WRITABLE_DOM_UNDER_TEST__;
+      const runCase = async (chunks: string[], checkMid?: () => unknown) => {
+        const target = document.body.appendChild(document.createElement('div'));
+        const values: string[] = [];
+        Object.assign(window, { __caseValues: values });
+        const sink = writableDOM(target);
+        const mid: unknown[] = [];
+        for (const chunk of chunks) {
+          sink.write(chunk);
+          if (checkMid) mid.push(checkMid());
+        }
+        await sink.close();
+        target.remove();
+        return { mid, final: [...values] };
+      };
+
+      const splitEndTag = await runCase(['<script>window.__caseValues.push("a")</scr', 'ipt>'], () => [
+        ...(window as unknown as { __caseValues: string[] }).__caseValues,
+      ]);
+      const closedByParent = await runCase(['<div><script>window.__caseValues.push("a")</script></div>'], () => [
+        ...(window as unknown as { __caseValues: string[] }).__caseValues,
+      ]);
+      const textEndsInGt = await runCase(
+        ['<div><script><!--\nwindow.__caseValues.push("a");\n//--></script></div>', '<p>after</p>'],
+        () => [...(window as unknown as { __caseValues: string[] }).__caseValues],
+      );
+      const fosterParented = await runCase(
+        ['<table><div><script>window.__caseValues.push("a");', 'window.__caseValues.push("b")</script></div></table>'],
+        () => [...(window as unknown as { __caseValues: string[] }).__caseValues],
+      );
+      const svgComment = await runCase(
+        ['<svg><script>window.__caseValues.push("a");<!--c-->', 'window.__caseValues.push(', '"b")</script></svg>'],
+        () => [...(window as unknown as { __caseValues: string[] }).__caseValues],
+      );
+
+      return { splitEndTag, closedByParent, textEndsInGt, fosterParented, svgComment };
+    });
+
+    expect(result.splitEndTag.mid).toEqual([[], ['a']]);
+    expect(result.closedByParent.mid).toEqual([['a']]);
+    expect(result.textEndsInGt.mid).toEqual([[], ['a']]);
+    expect(result.fosterParented.mid).toEqual([[], ['a', 'b']]);
+    expect(result.svgComment.mid).toEqual([[], [], ['a', 'b']]);
   });
 });
