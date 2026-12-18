@@ -7,7 +7,7 @@ import { type IsolationPluginContext } from '../types';
 
 export type SandboxConfig = {
   appName: string;
-  compartment: IsolationPluginContext['compartment'];
+  compartment?: IsolationPluginContext['compartment'];
   dynamicStyleSheetElements: Array<HTMLStyleElement | HTMLLinkElement>;
   dynamicExternalSyncScriptDeferredList: Array<Deferred<void>>;
   documentView?: { proxy: Document; revoke: () => void };

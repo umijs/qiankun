@@ -223,3 +223,183 @@ test.describe('memory & resource retention (shared + loader)', () => {
     );
   });
 });
+
+test.describe('memory & side-effect cleanup (sandbox events, timers, membrane)', () => {
+  test('removes all same-type window listeners on unmount and handles passive, once, handleEvent, and AbortSignal', async ({
+    page,
+  }) => {
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err));
+
+    await page.goto('/');
+    const mountedResult = await page.evaluate(async () => {
+      const probe = {
+        multi: [] as number[],
+        onceRemoved: 0,
+        passiveReadded: 0,
+        objOnce: 0,
+        signalReadded: 0,
+      };
+      (window as unknown as { __LISTENER_PROBE__?: typeof probe }).__LISTENER_PROBE__ = probe;
+      await window.__E2E__.load('sub-classic', undefined, 'listener-probe', { listenerProbe: probe });
+
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-once'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-passive'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-obj-once'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-obj-once'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-signal'));
+
+      return { ...probe, multi: [...probe.multi] };
+    });
+
+    expect(pageErrors).toEqual([]);
+    expect(mountedResult.onceRemoved).toBe(0);
+    expect(mountedResult.passiveReadded).toBe(1);
+    expect(mountedResult.objOnce).toBe(1);
+    expect(mountedResult.signalReadded).toBe(1);
+
+    await unmountApp(page, 'listener-probe');
+
+    const afterUnmountResult = await page.evaluate(() => {
+      const probe = (
+        window as unknown as {
+          __LISTENER_PROBE__: {
+            multi: number[];
+            onceRemoved: number;
+            passiveReadded: number;
+            objOnce: number;
+            signalReadded: number;
+          };
+        }
+      ).__LISTENER_PROBE__;
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-multi'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-passive'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-signal'));
+      return {
+        multi: [...probe.multi],
+        passiveReadded: probe.passiveReadded,
+        signalReadded: probe.signalReadded,
+      };
+    });
+
+    // H1: all 4 same-type listeners must be detached on unmount (not just indices 0 and 2)
+    expect(afterUnmountResult.multi).toEqual([]);
+    expect(afterUnmountResult.passiveReadded).toBe(1);
+    expect(afterUnmountResult.signalReadded).toBe(1);
+  });
+
+  test('reclaims bare ESM addEventListener, setInterval, setTimeout, and rAF across initial mount and warm remount', async ({
+    page,
+  }) => {
+
+    await page.clock.install();
+    await page.goto('/');
+
+    const probeWhileMounted = await page.evaluate(async () => {
+      const probe = {
+        bareEvents: 0,
+        bareIntervals: 0,
+        bareTimeouts: 0,
+        bareRafs: 0,
+        lazyEvents: 0,
+        lazyIntervals: 0,
+      };
+      (window as unknown as { __ESM_PROBE__?: typeof probe }).__ESM_PROBE__ = probe;
+      await window.__E2E__.load('sub-esm', undefined, 'esm-side-effects', { memoryProbe: probe });
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-bare'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-lazy'));
+      return { ...probe };
+    });
+    expect(probeWhileMounted.bareEvents).toBe(1);
+    expect(probeWhileMounted.lazyEvents).toBe(1);
+
+    // Advance fake clock while mounted to confirm timers are genuinely active
+    await page.clock.runFor(120);
+    const activeSnapshot = await page.evaluate(() => ({
+      ...(window as unknown as { __ESM_PROBE__: Record<string, number> }).__ESM_PROBE__,
+    }));
+    expect(activeSnapshot.bareIntervals).toBeGreaterThanOrEqual(2);
+    expect(activeSnapshot.bareTimeouts).toBeGreaterThanOrEqual(2);
+    expect(activeSnapshot.bareRafs).toBeGreaterThanOrEqual(1);
+    expect(activeSnapshot.lazyIntervals).toBeGreaterThanOrEqual(2);
+
+    // First unmount: static + lazy ESM bare listeners and timers must stop completely
+    await unmountApp(page, 'esm-side-effects');
+    const afterFirstUnmountBeforeTick = await page.evaluate(() => ({
+      ...(window as unknown as { __ESM_PROBE__: Record<string, number> }).__ESM_PROBE__,
+    }));
+    await page.clock.runFor(200);
+    const afterFirstUnmount = await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-bare'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-lazy'));
+      return { ...(window as unknown as { __ESM_PROBE__: Record<string, number> }).__ESM_PROBE__ };
+    });
+    expect(afterFirstUnmount).toEqual(afterFirstUnmountBeforeTick);
+
+    // Warm remount (reuses already-evaluated static + lazy ESM modules) -> second unmount
+    await page.evaluate(() => window.__E2E__.remount('esm-side-effects'));
+    await page.clock.runFor(120);
+    const duringRemount = await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-bare'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-lazy'));
+      return { ...(window as unknown as { __ESM_PROBE__: Record<string, number> }).__ESM_PROBE__ };
+    });
+    expect(duringRemount.bareEvents).toBe(afterFirstUnmount.bareEvents + 1);
+    expect(duringRemount.lazyEvents).toBe(afterFirstUnmount.lazyEvents + 1);
+    expect(duringRemount.lazyIntervals).toBeGreaterThan(afterFirstUnmount.lazyIntervals);
+
+    await unmountApp(page, 'esm-side-effects');
+    const afterSecondUnmountBeforeTick = await page.evaluate(() => ({
+      ...(window as unknown as { __ESM_PROBE__: Record<string, number> }).__ESM_PROBE__,
+    }));
+    await page.clock.runFor(200);
+    const afterSecondUnmount = await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-bare'));
+      window.dispatchEvent(new CustomEvent('qiankun:e2e-esm-lazy'));
+      return { ...(window as unknown as { __ESM_PROBE__: Record<string, number> }).__ESM_PROBE__ };
+    });
+    expect(afterSecondUnmount).toEqual(afterSecondUnmountBeforeTick);
+  });
+
+  test('releases sandbox globals even when an ESM module retains window.hasOwnProperty in Browser Module Map', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium CDP HeapProfiler.collectGarbage for deterministic WeakRef GC');
+
+    const cdp = await page.context().newCDPSession(page);
+    await page.goto('/');
+
+    await page.evaluate(async () => {
+      await window.__E2E__.load('sub-esm', undefined, 'has-own-leak', {
+        captureHasOwn: true,
+        onStateCreated: (dunderState: object, plainState: object) => {
+          const host = window as unknown as {
+            __HAS_OWN_DUNDER_REF__?: WeakRef<object>;
+            __HAS_OWN_PLAIN_REF__?: WeakRef<object>;
+          };
+          host.__HAS_OWN_DUNDER_REF__ = new WeakRef(dunderState);
+          host.__HAS_OWN_PLAIN_REF__ = new WeakRef(plainState);
+        },
+      });
+    });
+
+    await page.evaluate(async () => {
+      await window.__E2E__.unload('has-own-leak');
+      window.__E2E__.resetContainer('has-own-leak');
+    });
+
+    await forceDeterministicGC(page, cdp);
+    const retained = await page.evaluate(() => {
+      const host = window as unknown as {
+        __HAS_OWN_DUNDER_REF__?: WeakRef<object>;
+        __HAS_OWN_PLAIN_REF__?: WeakRef<object>;
+      };
+      return {
+        dunder: host.__HAS_OWN_DUNDER_REF__?.deref() !== undefined,
+        plain: host.__HAS_OWN_PLAIN_REF__?.deref() !== undefined,
+      };
+    });
+    expect(retained).toEqual({ dunder: false, plain: false });
+  });
+});

@@ -3,7 +3,7 @@
  * @since 2019-04-11
  */
 
-import { isFunction, noop } from 'lodash';
+import { isFunction, type noop } from 'lodash';
 
 declare global {
   interface Window {
@@ -13,53 +13,80 @@ declare global {
   }
 }
 
-export default function patch() {
-  // FIXME umi unmount feature request
-  let rawHistoryListen = (_: unknown) => noop;
-  const historyListeners: Array<typeof noop> = [];
-  const historyUnListens: Array<typeof noop> = [];
+type HistoryListen = (listener: typeof noop) => () => void;
+type HistoryListenerEntry = {
+  listener: typeof noop;
+  unListen: () => void;
+};
 
-  if (window.g_history && isFunction(window.g_history.listen)) {
-    rawHistoryListen = window.g_history.listen.bind(window.g_history) as typeof rawHistoryListen;
+type SharedHistoryState = {
+  history: NonNullable<Window['g_history']>;
+  rawListen: HistoryListen;
+  wrappedListen: HistoryListen;
+  activeTrackers: Array<Set<HistoryListenerEntry>>;
+};
 
-    window.g_history.listen = (listener: typeof noop) => {
-      historyListeners.push(listener);
+let sharedHistoryState: SharedHistoryState | undefined;
 
-      const unListen = rawHistoryListen(listener);
-      historyUnListens.push(unListen);
+function acquireHistoryTracker(entries: Set<HistoryListenerEntry>): (() => void) | undefined {
+  const history = window.g_history;
+  if (!history || !isFunction(history.listen)) return undefined;
 
+  if (!sharedHistoryState || sharedHistoryState.history !== history) {
+    const rawListen = history.listen;
+    const activeTrackers: Array<Set<HistoryListenerEntry>> = [];
+    const wrappedListen: HistoryListen = (listener: typeof noop) => {
+      const unListen = rawListen.call(history, listener);
+      const currentTracker = activeTrackers.at(-1);
+      if (!currentTracker) return unListen;
+
+      const entry: HistoryListenerEntry = { listener, unListen };
+      currentTracker.add(entry);
+      let removed = false;
       return () => {
+        if (removed) return;
+        removed = true;
+        currentTracker.delete(entry);
         unListen();
-        historyUnListens.splice(historyUnListens.indexOf(unListen), 1);
-        historyListeners.splice(historyListeners.indexOf(listener), 1);
       };
     };
+
+    history.listen = wrappedListen;
+    sharedHistoryState = { history, rawListen, wrappedListen, activeTrackers };
   }
 
+  const state = sharedHistoryState;
+  state.activeTrackers.push(entries);
+
+  return () => {
+    const idx = state.activeTrackers.indexOf(entries);
+    if (idx > -1) {
+      state.activeTrackers.splice(idx, 1);
+    }
+    if (state.activeTrackers.length === 0) {
+      if (state.history.listen === state.wrappedListen) {
+        state.history.listen = state.rawListen;
+      }
+      if (sharedHistoryState === state) {
+        sharedHistoryState = undefined;
+      }
+    }
+  };
+}
+
+export default function patch() {
+  // FIXME umi unmount feature request
+  const entries = new Set<HistoryListenerEntry>();
+  const releaseTracker = acquireHistoryTracker(entries);
+
   return function free() {
-    let rebuild = () => Promise.resolve();
-
-    /*
-     还存在余量 listener 表明未被卸载，存在两种情况
-     1. 应用在 unmount 时未正确卸载 listener
-     2. listener 是应用 mount 之前绑定的，
-     第二种情况下应用在下次 mount 之前需重新绑定该 listener
-     */
-    if (historyListeners.length) {
-      rebuild = async () => {
-        // 必须使用 window.g_history.listen 的方式重新绑定 listener，从而能保证 rebuild 这部分也能被捕获到，否则在应用卸载后无法正确的移除这部分副作用
-        historyListeners.forEach((listener) => window.g_history?.listen(listener));
-      };
+    // Detach any remaining listeners registered during this mount without compounding them across remounts.
+    for (const entry of entries) {
+      entry.unListen();
     }
+    entries.clear();
+    releaseTracker?.();
 
-    // 卸载余下的 listener
-    historyUnListens.forEach((unListen) => unListen());
-
-    // restore
-    if (window.g_history && isFunction(window.g_history.listen)) {
-      window.g_history.listen = rawHistoryListen;
-    }
-
-    return rebuild;
+    return () => Promise.resolve();
   };
 }

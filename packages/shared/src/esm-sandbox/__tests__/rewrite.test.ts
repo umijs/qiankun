@@ -41,7 +41,7 @@ describe('rewriteModule', () => {
     const { code, destructured } = rewrite(`window.__MY_FLAG__ = true;\nif (__MY_FLAG__) console.log(1);`);
     expect(destructured).toContain('__MY_FLAG__');
     expect(code).toContain('let { __MY_FLAG__ } = __qk_view;');
-    expect(code).toContain('__qk_track(() => ({ __MY_FLAG__ } = __qk_view));');
+    expect(code).toContain('__qk_track((v = __qk_view) => ({ __MY_FLAG__ } = v));');
     // dunder names never join the const snapshot group
     expect(code).not.toMatch(/const \{[^}]*__MY_FLAG__[^}]*\} = __qk_view;/);
   });

@@ -337,7 +337,7 @@ export function assembleModuleRewrite(
     }
     if (liveBindings.length > 0) {
       header += `let { ${liveBindings.join(', ')} } = __qk_view;\n`;
-      header += `__qk_track(() => ({ ${liveBindings.join(', ')} } = __qk_view));\n`;
+      header += `__qk_track((v = __qk_view) => ({ ${liveBindings.join(', ')} } = v));\n`;
       injectedLines += 2;
     }
     if (compiled.usesImportMeta) {

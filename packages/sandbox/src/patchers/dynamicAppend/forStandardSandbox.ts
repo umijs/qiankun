@@ -6,7 +6,7 @@
 
 import { Deferred, QiankunError, transpileStyleContent, transpileStyleRule } from '@qiankunjs/shared';
 import { nativeDocument, nativeGlobal, qiankunHeadTagName } from '../../consts';
-import { rebindTarget2Fn } from '../../core/utils';
+import { evictReboundFnCache, rebindTarget2Fn } from '../../core/utils';
 import { type Free, type IsolationPluginContext } from '../types';
 import {
   getContainerBodyElement,
@@ -769,13 +769,17 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
   const config = sandboxConfigs.get(compartment);
   if (!config) return;
   sandboxConfigs.delete(compartment);
-  config.documentView?.revoke();
-  config.documentView = undefined;
+  if (config.documentView) {
+    evictReboundFnCache(nativeDocument, config.documentView.proxy);
+    config.documentView.revoke();
+    config.documentView = undefined;
+  }
   config.dynamicStyleSheetElements.forEach((element) => releaseReplayedStylesheet(replayedStylesheets, element));
   config.dynamicStyleSheetElements.length = 0;
   config.dynamicExternalSyncScriptDeferredList.length = 0;
   // Retained DOM elements may still reference this config through weak ownership metadata.
-  // Leave only inert state there, never the transformer's container/configuration closures.
+  // Leave only inert state there, never the compartment or transformer's container/configuration closures.
+  config.compartment = undefined;
   config.nodeTransformer = disposedNodeTransformer;
   config.fetch = disposedFetch;
   config.styleIsolation = undefined;

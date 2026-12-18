@@ -10,6 +10,8 @@ window.__ESM_POLLUTION__ = 'from-sub-esm';
 
 let mountCount = 0;
 let bootstrapContext;
+// Retained in Browser Module Map if captureHasOwn is exercised (Omitted-M1)
+export let capturedHasOwn;
 
 export async function bootstrap(context) {
   bootstrapContext = context;
@@ -101,6 +103,47 @@ export async function mount(props) {
       frozen: Object.isFrozen(bootstrapContext),
     });
     root.appendChild(probe);
+  }
+  if (props?.captureHasOwn) {
+    capturedHasOwn = window.hasOwnProperty;
+    const dunderState = { kind: 'dunder', payload: new Uint8Array(4096) };
+    const plainState = { kind: 'plain', payload: new Uint8Array(4096) };
+    window.__BIG_STATE__ = dunderState;
+    window.bigSandboxState = plainState;
+    props.onStateCreated?.(dunderState, plainState);
+  }
+  if (props?.memoryProbe) {
+    const probe = props.memoryProbe;
+    // Bare calls inside static ESM module (Omitted-H1 + Omitted-H2)
+    addEventListener('qiankun:e2e-esm-bare', () => {
+      probe.bareEvents += 1;
+    });
+    setInterval(() => {
+      probe.bareIntervals += 1;
+    }, 50);
+    const scheduleTimeout = () => {
+      setTimeout(() => {
+        probe.bareTimeouts += 1;
+        scheduleTimeout();
+      }, 50);
+    };
+    scheduleTimeout();
+    const scheduleRaf = () => {
+      requestAnimationFrame(() => {
+        probe.bareRafs += 1;
+        scheduleRaf();
+      });
+    };
+    scheduleRaf();
+    const lazy = await import('./modules/lazy-probe.js');
+    lazy.registerLazySideEffects(
+      () => {
+        probe.lazyEvents += 1;
+      },
+      () => {
+        probe.lazyIntervals += 1;
+      },
+    );
   }
 }
 
