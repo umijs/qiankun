@@ -20,8 +20,10 @@ e2e/
 │   ├── sub-misbehaving/ # deliberately bad app: mount errors + leaked intervals (via props)
 │   ├── sub-nested/      # vite-built classic app that is itself a qiankun host: it bundles its own
 │   │                    # copy of qiankun and mounts sub-classic-bodyless inside its own DOM
-│   └── sub-vite/        # vite-built ESM sub apps using @qiankunjs/bundler-plugin/vite (named +
-│                        # default lifecycle exports, no window fallback)
+│   ├── sub-vite/        # vite-built ESM sub apps using @qiankunjs/bundler-plugin/vite (named +
+│   │                    # default lifecycle exports, no window fallback)
+│   └── sub-cssinjs/     # vite-built classic React app bundling real styled-components (CSSOMTag)
+│                        # and @emotion/css (speedy CSSOM sheet) for remount & styleIsolation e2e
 └── tests/               # suites organized by framework invariants, not by pages
 ```
 
@@ -79,7 +81,7 @@ pnpm run test:e2e:ui     # playwright UI mode for debugging
 
 First time only: `npx playwright install chromium` (or `--with-deps` on linux).
 
-Sub-app fixtures are served directly from source. `fixtures/main`, `fixtures/sub-nested`, `fixtures/sub-vite`, and `examples/standalone-sandbox` need builds (`pnpm run build:fixtures`, done automatically by the test scripts). Note that `ports.ts` is bundled into the built fixtures, so changing it requires rebuilding them. After changing any `packages/*` source, rebuild the packages and all built fixtures, since they bundle the local workspace code.
+Sub-app fixtures are served directly from source. `fixtures/main`, `fixtures/sub-nested`, `fixtures/sub-vite`, `fixtures/sub-cssinjs`, and `examples/standalone-sandbox` need builds (`pnpm run build:fixtures`, done automatically by the test scripts). Note that `ports.ts` is bundled into the built fixtures, so changing it requires rebuilding them. After changing any `packages/*` source, rebuild the packages and all built fixtures, since they bundle the local workspace code.
 
 ## Rules (anti-flake discipline)
 
