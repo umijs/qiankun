@@ -40,6 +40,7 @@ export function toUnloadPromise(app: LoadedApp): Promise<LoadedApp> {
 
     if (
       app.status !== AppOrParcelStatus.NOT_MOUNTED &&
+      app.status !== AppOrParcelStatus.NOT_BOOTSTRAPPED &&
       app.status !== AppOrParcelStatus.LOAD_ERROR &&
       app.status !== AppOrParcelStatus.SKIP_BECAUSE_BROKEN
     ) {

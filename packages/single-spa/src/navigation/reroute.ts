@@ -127,131 +127,148 @@ export function reroute(
   }
 
   function performAppChanges(): Promise<string[]> {
-    return Promise.resolve().then(() => {
-      // https://github.com/single-spa/single-spa/issues/545
-      fireSingleSpaEvent(
-        appsThatChanged.length === 0 ? 'before-no-app-change' : 'before-app-change',
-        getCustomEventDetail(true),
-      );
-
-      fireSingleSpaEvent('before-routing-event', getCustomEventDetail(true, { cancelNavigation }));
-
-      return Promise.all(cancelPromises).then((cancelValues) => {
-        const navigationIsCanceled: boolean = cancelValues.some((v) => v);
-
-        if (navigationIsCanceled) {
-          // Change url back to old url, without triggering the normal single-spa reroute
-          originalReplaceState.call(window.history, history.state, '', oldUrl.substring(location.origin.length));
-
-          // Single-spa's internal tracking of current url needs to be updated after the url change above
-          currentUrl = location.href;
-
-          // necessary for the reroute function to know that the current reroute is finished
-          appChangeUnderway = false;
-
-          if (__PROFILE__) {
-            addProfileEntry('routing', 'navigationCanceled', profilerKind, startTime, performance.now(), true);
-          }
-
-          // Tell single-spa to reroute again, this time with the url set to the old URL
-          return reroute(pendingPromises, eventArguments, true);
-        }
-
-        const unloadPromises: Promise<InternalApplication>[] = appsToUnload.map(toUnloadPromise);
-
-        const unmountUnloadPromises = (appsToUnmount as LoadedApp[])
-          .map((app) => toUnmountPromise(app))
-          .map((unmountPromise: Promise<LoadedApp>) => unmountPromise.then(toUnloadPromise));
-
-        const allUnmountPromises: Promise<InternalApplication>[] = [...unmountUnloadPromises, ...unloadPromises];
-
-        const unmountAllPromise = Promise.all(allUnmountPromises);
-
-        let unmountFinishedTime: number;
-
-        unmountAllPromise.then(
-          () => {
-            if (__PROFILE__) {
-              unmountFinishedTime = performance.now();
-
-              addProfileEntry('routing', 'unmountAndUnload', profilerKind, startTime, performance.now(), true);
-            }
-            fireSingleSpaEvent('before-mount-routing-event', getCustomEventDetail(true));
-          },
-          (err) => {
-            if (__PROFILE__) {
-              addProfileEntry('routing', 'unmountAndUnload', profilerKind, startTime, performance.now(), true);
-            }
-
-            throw err;
-          },
+    let handedOff = false;
+    return Promise.resolve()
+      .then(() => {
+        // https://github.com/single-spa/single-spa/issues/545
+        fireSingleSpaEvent(
+          appsThatChanged.length === 0 ? 'before-no-app-change' : 'before-app-change',
+          getCustomEventDetail(true),
         );
 
-        /* We load and init apps while other apps are unmounting, but we
-         * wait to mount the app until all apps are finishing unmounting
-         */
-        const loadThenMountPromises: Promise<InternalApplication>[] = appsToLoad.map((app) => {
-          return toLoadPromise(app).then((app) => tryToInitAndMount(app, unmountAllPromise));
-        });
+        fireSingleSpaEvent('before-routing-event', getCustomEventDetail(true, { cancelNavigation }));
 
-        /* These are the apps that are already initialized and just need
-         * to be mounted. They each wait for all unmounting apps to finish up
-         * before they mount.
-         */
-        const mountPromises: Promise<InternalApplication>[] = appsToMount
-          .filter((appToMount) => !appsToLoad.includes(appToMount))
-          .map((appToMount) => {
-            return tryToInitAndMount(appToMount, unmountAllPromise);
+        return Promise.all(cancelPromises).then((cancelValues) => {
+          const navigationIsCanceled: boolean = cancelValues.some((v) => v);
+
+          if (navigationIsCanceled) {
+            // Change url back to old url, without triggering the normal single-spa reroute
+            originalReplaceState.call(window.history, history.state, '', oldUrl.substring(location.origin.length));
+
+            // Single-spa's internal tracking of current url needs to be updated after the url change above
+            currentUrl = location.href;
+
+            // necessary for the reroute function to know that the current reroute is finished
+            handedOff = true;
+            appChangeUnderway = false;
+
+            if (__PROFILE__) {
+              addProfileEntry('routing', 'navigationCanceled', profilerKind, startTime, performance.now(), true);
+            }
+
+            // Tell single-spa to reroute again, this time with the url set to the old URL
+            return reroute(pendingPromises, eventArguments, true);
+          }
+
+          const unloadPromises: Promise<InternalApplication>[] = appsToUnload.map(toUnloadPromise);
+
+          const unmountUnloadPromises = (appsToUnmount as LoadedApp[])
+            .map((app) => toUnmountPromise(app))
+            .map((unmountPromise: Promise<LoadedApp>) => unmountPromise.then(toUnloadPromise));
+
+          const allUnmountPromises: Promise<InternalApplication>[] = [...unmountUnloadPromises, ...unloadPromises];
+
+          const unmountAllPromise = Promise.all(allUnmountPromises);
+
+          let unmountFinishedTime: number;
+
+          unmountAllPromise.then(
+            () => {
+              if (__PROFILE__) {
+                unmountFinishedTime = performance.now();
+
+                addProfileEntry('routing', 'unmountAndUnload', profilerKind, startTime, performance.now(), true);
+              }
+              fireSingleSpaEvent('before-mount-routing-event', getCustomEventDetail(true));
+            },
+            (err) => {
+              if (__PROFILE__) {
+                addProfileEntry('routing', 'unmountAndUnload', profilerKind, startTime, performance.now(), true);
+              }
+
+              throw err;
+            },
+          );
+
+          /* We load and init apps while other apps are unmounting, but we
+           * wait to mount the app until all apps are finishing unmounting
+           */
+          const loadThenMountPromises: Promise<InternalApplication>[] = appsToLoad.map((app) => {
+            return toLoadPromise(app).then((app) => tryToInitAndMount(app, unmountAllPromise));
           });
-        return unmountAllPromise
-          .catch((err) => {
-            callAllEventListeners();
-            throw err;
-          })
-          .then(() => {
-            /* Now that the apps that needed to be unmounted are unmounted, their DOM navigation
-             * events (like hashchange or popstate) should have been cleaned up. So it's safe
-             * to let the remaining captured event listeners to handle about the DOM event.
-             */
-            callAllEventListeners();
 
-            return Promise.all(loadThenMountPromises.concat(mountPromises))
-              .catch((err) => {
-                pendingPromises.forEach((promise) => promise.reject(err));
-                throw err;
-              })
-              .then(
-                () => {
-                  if (__PROFILE__) {
-                    addProfileEntry(
-                      'routing',
-                      'loadAndMount',
-                      profilerKind,
-                      unmountFinishedTime,
-                      performance.now(),
-                      true,
-                    );
-                  }
-                },
-                (err) => {
-                  if (__PROFILE__) {
-                    addProfileEntry(
-                      'routing',
-                      'loadAndMount',
-                      profilerKind,
-                      unmountFinishedTime,
-                      performance.now(),
-                      false,
-                    );
-                  }
+          /* These are the apps that are already initialized and just need
+           * to be mounted. They each wait for all unmounting apps to finish up
+           * before they mount.
+           */
+          const mountPromises: Promise<InternalApplication>[] = appsToMount
+            .filter((appToMount) => !appsToLoad.includes(appToMount))
+            .map((appToMount) => {
+              return tryToInitAndMount(appToMount, unmountAllPromise);
+            });
+          return unmountAllPromise
+            .catch((err) => {
+              callAllEventListeners();
+              throw err;
+            })
+            .then(() => {
+              /* Now that the apps that needed to be unmounted are unmounted, their DOM navigation
+               * events (like hashchange or popstate) should have been cleaned up. So it's safe
+               * to let the remaining captured event listeners to handle about the DOM event.
+               */
+              callAllEventListeners();
 
+              return Promise.all(loadThenMountPromises.concat(mountPromises))
+                .catch((err) => {
+                  pendingPromises.forEach((promise) => promise.reject(err));
                   throw err;
-                },
-              )
-              .then(finishUpAndReturn);
-          });
+                })
+                .then(
+                  () => {
+                    if (__PROFILE__) {
+                      addProfileEntry(
+                        'routing',
+                        'loadAndMount',
+                        profilerKind,
+                        unmountFinishedTime,
+                        performance.now(),
+                        true,
+                      );
+                    }
+                  },
+                  (err) => {
+                    if (__PROFILE__) {
+                      addProfileEntry(
+                        'routing',
+                        'loadAndMount',
+                        profilerKind,
+                        unmountFinishedTime,
+                        performance.now(),
+                        false,
+                      );
+                    }
+
+                    throw err;
+                  },
+                )
+                .then(() => {
+                  handedOff = true;
+                  return finishUpAndReturn();
+                });
+            });
+        });
+      })
+      .catch((err) => {
+        if (!handedOff) {
+          appChangeUnderway = false;
+          if (promisesWaitingOnAppChange.length > 0) {
+            const nextPendingPromises = promisesWaitingOnAppChange;
+            promisesWaitingOnAppChange = [];
+            reroute(nextPendingPromises);
+          }
+        }
+        throw err;
       });
-    });
   }
 
   function finishUpAndReturn(): string[] {

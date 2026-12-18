@@ -118,4 +118,45 @@ test.describe('registerMicroApps + activeRule routing', () => {
     await expect(page.getByTestId('load-marker')).toBeVisible();
     await expect(page.getByTestId('classic-title')).toHaveCount(0);
   });
+
+  test('disposes sandbox and cleans container and prototype patches when a registered app fails bootstrap', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto('/register.html');
+    await page.evaluate(() => {
+      location.hash = '#/bootstrap-fail';
+    });
+
+    // Wait for single-spa to report the deliberate bootstrap failure
+    await expect.poll(() => errors.some((m) => m.includes('deliberate bootstrap failure'))).toBe(true);
+
+    // Sandbox must be disposed (no live compartments, no container appendChild patch, refCount back to 0)
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const api = (
+            window as unknown as {
+              __ROUTE_E2E__: {
+                liveCompartments: () => number;
+                containerHasPatchedAppend: () => boolean;
+                dynamicAppendRefCount: () => number;
+              };
+            }
+          ).__ROUTE_E2E__;
+          return {
+            liveCompartments: api.liveCompartments(),
+            containerHasPatchedAppend: api.containerHasPatchedAppend(),
+            dynamicAppendRefCount: api.dynamicAppendRefCount(),
+          };
+        }),
+      )
+      .toEqual({
+        liveCompartments: 0,
+        containerHasPatchedAppend: false,
+        dynamicAppendRefCount: 0,
+      });
+  });
 });

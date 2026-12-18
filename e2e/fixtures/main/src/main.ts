@@ -315,6 +315,11 @@ const testAPI = {
   liveCompartments(): number {
     return Object.keys(window).filter((key) => key.startsWith('__compartment_globalThis__')).length;
   },
+
+  /** Direct access for lifecycle/GC e2e tests driving custom containers and loaders without retaining handles in `instances`. */
+  loadMicroApp,
+  unloadMicroApp,
+  entries: SUB_APP_ENTRIES,
 };
 
 declare global {
