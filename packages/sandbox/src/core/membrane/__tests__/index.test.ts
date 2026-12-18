@@ -279,4 +279,42 @@ describe('non-configurable global properties', () => {
     proxy.afterUnsubscribe = 3;
     expect(seen).toEqual(['afterSubscribe', 'afterSubscribe']);
   });
+
+  it('does not rebind user functions overriding native global names to the host window', () => {
+    const nativeOpen = function nativeOpen(this: unknown) {
+      return this;
+    };
+    const host: Record<string, unknown> = { open: nativeOpen };
+    const membrane = new Membrane(host as unknown as WindowProxy, {});
+    const proxy = membrane.globalThisView as unknown as Record<string, unknown>;
+
+    // Unoverridden native global function binds to the host window when invoked on the proxy,
+    // while still honoring an explicit custom `this`.
+    expect((proxy.open as () => unknown)()).toBe(host);
+    const customHost = { tag: 'custom-host' };
+    expect((proxy.open as () => unknown).call(customHost)).toBe(customHost);
+
+    // Overriding a native global name with a user function keeps `this` on the sandbox proxy
+    // (no leak onto the host window) and preserves referential equality + explicit `this`.
+    const appOpen = function appOpen(this: Record<string, unknown>, value: string) {
+      this.openedValue = value;
+      return this;
+    };
+    proxy.open = appOpen;
+    expect(proxy.open).toBe(appOpen);
+
+    const invokedThis = (proxy.open as (v: string) => unknown)('from-proxy');
+    expect(invokedThis).toBe(proxy);
+    expect(proxy.openedValue).toBe('from-proxy');
+    expect(host.openedValue).toBeUndefined();
+
+    const customObj: Record<string, unknown> = {};
+    expect((proxy.open as (v: string) => unknown).call(customObj, 'from-call')).toBe(customObj);
+    expect(customObj.openedValue).toBe('from-call');
+
+    // Restoring the original host native function onto the sandbox target (e.g. patcher free())
+    // must still rebind it to the host window to avoid Illegal invocation.
+    proxy.open = nativeOpen;
+    expect((proxy.open as () => unknown)()).toBe(host);
+  });
 });

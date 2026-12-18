@@ -213,4 +213,23 @@ describe('rebindTarget2Fn', () => {
     const afterDelete = rebindTarget2Fn(target, maybeCtor, receiver);
     expect(afterDelete).toBe(first);
   });
+
+  it('binds nullish and receiver `this` to target while honoring explicit custom `this`', () => {
+    const target = { tag: 'target' };
+    const receiver = { tag: 'receiver' };
+    const customThis = { tag: 'custom' };
+    const inspect = function inspect(this: unknown, ...args: unknown[]) {
+      return { self: this, args };
+    };
+
+    const bound = rebindTarget2Fn(target, inspect, receiver);
+
+    expect(bound()).toEqual({ self: target, args: [] });
+    expect(bound.call(null, 'a')).toEqual({ self: target, args: ['a'] });
+    expect(bound.call(receiver, receiver)).toEqual({ self: target, args: [target] });
+    expect(bound.call(customThis)).toEqual({ self: customThis, args: [] });
+    expect(bound.call(customThis, 'x')).toEqual({ self: customThis, args: ['x'] });
+    expect(bound.apply(customThis, ['x', receiver])).toEqual({ self: customThis, args: ['x', target] });
+    expect(bound.apply(customThis, ['a', 'b', receiver])).toEqual({ self: customThis, args: ['a', 'b', target] });
+  });
 });
