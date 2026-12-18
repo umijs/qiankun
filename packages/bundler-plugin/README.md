@@ -63,6 +63,7 @@ qiankun loads Vite apps natively through its ESM sandbox — no legacy/SystemJS 
 
 - Responds with permissive CORS headers from the dev and preview servers, so the main app can fetch the entry HTML and module graph cross-origin
 - Marks the entry module script with the `entry` attribute in the built HTML (same contract as the webpack plugin), so the qiankun loader picks the entry deterministically
+- Preserves the entry module's lifecycle exports (both named and default exports) in the production entry chunk so qiankun can call `bootstrap`, `mount`, and `unmount`
 
 ### Usage
 

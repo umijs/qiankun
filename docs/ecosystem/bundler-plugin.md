@@ -34,10 +34,11 @@ export default defineConfig({
 });
 ```
 
-It has two observable effects:
+It has three observable effects:
 
 - configures cross-origin response headers for the Vite dev and preview servers;
-- marks the entry module script in built HTML.
+- marks the entry module script in built HTML;
+- preserves the entry module's lifecycle exports (both named and default exports) in the production entry chunk.
 
 The plugin takes no options and does not change micro-app lifecycle code. The entry module still exports `bootstrap`, `mount`, and `unmount`.
 

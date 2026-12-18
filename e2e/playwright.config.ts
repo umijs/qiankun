@@ -51,5 +51,10 @@ export default defineConfig({
       url: `http://localhost:${PORTS['standalone-sandbox']}`,
       reuseExistingServer: !CI,
     },
+    {
+      command: `node servers/serve.mjs fixtures/sub-vite/dist ${PORTS['sub-vite']}`,
+      url: `http://localhost:${PORTS['sub-vite']}`,
+      reuseExistingServer: !CI,
+    },
   ],
 });

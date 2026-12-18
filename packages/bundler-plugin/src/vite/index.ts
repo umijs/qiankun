@@ -5,6 +5,19 @@
 import { load } from 'cheerio';
 import type { IndexHtmlTransformContext, Plugin, UserConfig } from 'vite';
 
+// Mirrors Vite's internal `isCSSRequest` (`CSS_LANGS_RE`) so the CJS output avoids a runtime
+// `require('vite')` call (which triggers Vite 5/6's deprecated CJS Node API warning).
+const CSS_LANGS_RE = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/;
+const HTML_ID_RE = /\.html$/;
+
+function hasHtmlInput(input: unknown): boolean {
+  if (typeof input === 'string') return HTML_ID_RE.test(input);
+  if (input && typeof input === 'object') {
+    return Object.values(input).some((item) => typeof item === 'string' && HTML_ID_RE.test(item));
+  }
+  return false;
+}
+
 /**
  * Vite plugin that makes a Vite app loadable as a qiankun micro app:
  *
@@ -12,13 +25,16 @@ import type { IndexHtmlTransformContext, Plugin, UserConfig } from 'vite';
  *    fetch the entry html and module graph cross-origin;
  * 2. the built index.html gets its entry module script marked with the `entry`
  *    attribute (same contract as QiankunWebpackPlugin), so the loader picks the
- *    entry deterministically instead of falling back to the last module script.
+ *    entry deterministically instead of falling back to the last module script;
+ * 3. the production entry chunk preserves the micro-app's lifecycle exports (both
+ *    named and default exports) so qiankun can import them without window globals.
  *
  * No legacy/SystemJS transformation is involved: qiankun loads Vite apps natively
  * through its ESM sandbox, both in dev and in production builds.
  */
 export function qiankun(): Plugin {
   const corsHeaders = { 'Access-Control-Allow-Origin': '*' };
+  let appBuild = false;
 
   return {
     name: 'qiankun',
@@ -34,6 +50,73 @@ export function qiankun(): Plugin {
           headers: corsHeaders,
         },
       };
+    },
+
+    configResolved({ command, build }) {
+      appBuild = command === 'build' && !build.lib && !build.ssr;
+    },
+
+    options(options) {
+      // Vite defaults to false for apps, which lets the bundler drop entry exports.
+      // Scope to HTML-entry builds so Worker IIFE or non-HTML environments stay untouched.
+      if (appBuild && options.preserveEntrySignatures === false && hasHtmlInput(options.input)) {
+        return Object.assign({}, options, { preserveEntrySignatures: 'exports-only' as const });
+      }
+      return null;
+    },
+
+    transform: {
+      order: 'post',
+      filter: { id: HTML_ID_RE },
+      async handler(code, id) {
+        if (!appBuild || !HTML_ID_RE.test(id)) return null;
+
+        // Vite turns module scripts into side-effect imports in the HTML entry.
+        // Collect bundled module script specifiers, skipping styles, Vite helpers, and externals.
+        const sources: string[] = [];
+        const seenIds = new Set<string>();
+        for (const node of this.parse(code).body) {
+          if (node.type !== 'ImportDeclaration' || node.specifiers.length) continue;
+          const source = node.source.value;
+          if (source.startsWith('vite/') || CSS_LANGS_RE.test(source)) continue;
+
+          const resolved = await this.resolve(source, id);
+          if (!resolved || resolved.external || seenIds.has(resolved.id)) continue;
+
+          seenIds.add(resolved.id);
+          sources.push(source);
+        }
+        if (sources.length === 0) return null;
+
+        const lines: string[] = [];
+        const bindings = sources.map((source, index) => {
+          const binding = `__qiankun_m${index}`;
+          lines.push(`import * as ${binding} from ${JSON.stringify(source)};`);
+          return binding;
+        });
+
+        if (sources.length === 1) {
+          lines.push(`export * from ${JSON.stringify(sources[0])};`);
+          // Destructure from the namespace object so Rollup 4 does not emit MISSING_EXPORT
+          // warnings when the entry module only uses named exports.
+          lines.push(`const { default: __qiankun_default } = ${bindings[0]};`);
+          lines.push('export { __qiankun_default as default };');
+        } else {
+          // Match qiankun's ESM runtime selection (first module in document order whose namespace
+          // or default export implements bootstrap/mount/unmount) instead of merging `export *`,
+          // which would drop conflicting named exports, let later helper defaults shadow the entry,
+          // or expose auxiliary `then` exports as a thenable on the entry chunk.
+          lines.push(
+            'const __qiankun_is_lc = (o) => !!o && typeof o.bootstrap === "function" && typeof o.mount === "function" && typeof o.unmount === "function";',
+          );
+          lines.push(
+            'const __qiankun_pick = (mods) => { for (const m of mods) { if (__qiankun_is_lc(m)) return m; if (__qiankun_is_lc(m.default)) return m.default; } };',
+          );
+          lines.push(`export default __qiankun_pick([${bindings.join(', ')}]);`);
+        }
+
+        return { code: `${code}\n${lines.join('\n')}`, map: null };
+      },
     },
 
     transformIndexHtml: {

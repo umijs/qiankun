@@ -48,10 +48,11 @@ export default defineConfig({
 
 :::
 
-该插件不接收参数，为 Vite 提供接入 qiankun 所需的两项能力：
+该插件不接收参数，为 Vite 提供接入 qiankun 所需的三项能力：
 
 - 为开发服务器和预览服务器配置 CORS 响应头，使主应用能够获取 HTML Entry 和模块依赖；
-- 在生产构建中为唯一的入口模块脚本添加 qiankun 所需的 `entry` 属性。
+- 在生产构建中为唯一的入口模块脚本添加 qiankun 所需的 `entry` 属性；
+- 在生产构建的入口 chunk 中保留入口模块的生命周期导出（具名导出与默认导出）。
 
 Vite 插件必须从 `@qiankunjs/bundler-plugin/vite` 导入；包根路径导出的是 Webpack 插件。
 

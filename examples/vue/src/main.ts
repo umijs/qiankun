@@ -49,9 +49,6 @@ export async function unmount(props: { container?: Element }) {
   app = undefined;
 }
 
-if (window.__POWERED_BY_QIANKUN__) {
-  // classic-mode fallback: expose the lifecycles on window under the registered app name
-  window['vue'] = { bootstrap, mount, update, unmount };
-} else {
+if (!window.__POWERED_BY_QIANKUN__) {
   render();
 }
