@@ -40,7 +40,7 @@ v3 不再提供 `initGlobalState`、`setGlobalState` 等内置状态管理 API�
 
 ## 支持哪些浏览器？
 
-完整的「能力 × 浏览器要求」矩阵见[浏览器支持](/zh-CN/guide/browser-support)。简单来说：[`isRuntimeCompatible()`](/zh-CN/api/is-runtime-compatible) 仅检查基础运行时所需的 `Proxy`、`TransformStream` 和 `URL.createObjectURL`；原生 ESM 还依赖动态 import map，样式隔离则依赖 CSS `@scope`，需按项目实际启用的能力分别评估。
+完整的「能力 × 浏览器要求」矩阵见[浏览器支持](/zh-CN/guide/browser-support)。简单来说：[`isRuntimeCompatible()`](/zh-CN/api/is-runtime-compatible) 仅检查基础运行时所需的 `Proxy`、`TransformStream` 和 `URL.createObjectURL`；原生 ESM 在无环模块图下不依赖动态 import map，遇到静态循环依赖或带类型静态导入时才会按需依赖动态多 import map；样式隔离则依赖 CSS `@scope`，需按项目实际启用的能力分别评估。
 
 ## 为什么重新挂载时不会再次执行入口代码？
 

@@ -85,7 +85,7 @@ const moduleFetch = makeFetchCacheable(resourceFetch, { scope: 'modules', signal
 **ESM 脚本**（`<script type="module">`）由 `EsmSandboxEngine`（`packages/shared/src/esm-sandbox`）处理。引擎通过增强后的 `fetch` 获取模块，再通过 `es-module-lexer/js` 解析模块语法并改写源码，使全局变量访问经过隔离膜；随后通过动态注入的 `<script type="importmap">` 解析合成模块说明符，并按文档顺序求值。模块实例化和求值仍由浏览器原生 ESM 加载器负责，因此能够保留顶层 `await`、循环依赖和实时绑定等语义。Vite 开发服务器提供的未打包模块图也可通过此方式在沙箱内运行。详见 [ESM 沙箱实现](/zh-CN/internals/esm-sandbox)。
 
 ::: info Firefox 与动态 import map
-ESM 沙箱依赖动态注入的 import map，而 Firefox 默认未启用所需能力；完整的浏览器版本要求见[浏览器支持](/zh-CN/guide/browser-support)。ESM 沙箱的 e2e 测试在 Firefox 上标记为预期失败（expected failure），而非跳过（skip）。
+无环 ESM 模块图通过 `blob:` URL 拓扑直连，可在 Firefox 中直接运行；仅当模块图包含静态循环依赖或带类型静态导入时才会回退到动态注入的 import map，而 Firefox 默认未启用该能力。完整的浏览器版本要求见[浏览器支持](/zh-CN/guide/browser-support)。在 Firefox 上，仅依赖动态 import map 的循环依赖 ESM e2e 用例标记为预期失败（expected failure），而非跳过（skip）。
 :::
 
 ## 内部包依赖关系

@@ -50,8 +50,8 @@ npm run dev
 
 skill 的安装方式、能力范围和生成内容的完整说明见 [Agent skill](/zh-CN/ecosystem/agent-skill)。
 
-::: warning Firefox 与 ESM 应用
-ESM 沙箱依赖动态注入 import map，而 Firefox 目前还不支持这项能力。请使用基于 Chromium 的浏览器（Chrome、Edge 等）或 Safari 完成本指南。Classic 模式的微应用不受影响。
+::: info Firefox 与 ESM 应用
+无环的 ESM 微应用可在 Firefox 中直接运行；如果微应用或其懒加载分包包含静态循环依赖或带类型静态导入，则仍依赖动态多 import map，Firefox 默认不支持。详见[浏览器支持](/zh-CN/guide/browser-support)，Classic 模式的微应用不受影响。
 :::
 
 ## 主应用如何管理微应用

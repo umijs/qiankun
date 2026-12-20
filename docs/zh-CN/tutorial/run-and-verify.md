@@ -63,7 +63,7 @@ npm run build
 | 应用首次出现，但无法正常重新挂载 | 确认微应用在 `unmount` 中销毁了 React 根节点，并且主应用调用了句柄的 `unmount()`。 |
 | Vite 在其他端口启动 | 添加 `strictPort: true`，释放 `7099` 和 `7101` 端口后重新启动。 |
 
-ESM 微应用请使用基于 Chromium 的浏览器（Chrome、Edge 等）或 Safari；Firefox 目前还不支持 ESM 沙箱所需的动态注入 import map。
+无环的 ESM 微应用可在 Chrome、Edge、Safari 和 Firefox 中运行；如果模块图包含静态循环依赖或带类型静态导入，则需使用支持动态多 import map 的浏览器，详见[浏览器支持](/zh-CN/guide/browser-support)。
 
 ## 下一步
 

@@ -405,7 +405,7 @@ if (isRuntimeCompatible()) {
 仅当环境同时支持 `Proxy`、`TransformStream` 和 `URL.createObjectURL` 时，`isRuntimeCompatible()` 才返回 `true`。
 
 ::: info Firefox 与 ESM 应用
-`isRuntimeCompatible()` 只检测基础运行时，不检测 ESM 沙箱或 CSS `@scope`。qiankun 会在首次加载沙箱 ESM 前检测动态多 import map：不支持时以 `esm-unsupported` 拒绝，检测被 CSP 拦截或超时等情况以 `esm-capability-check-failed` 拒绝。Firefox 默认不支持该 ESM 路径；需要支持 Firefox 时应提供 Classic 构建入口。详见[浏览器支持](/zh-CN/guide/browser-support)。
+`isRuntimeCompatible()` 只检测基础运行时，不检测 ESM 沙箱或 CSS `@scope`。无环的 ESM 模块图通过 `blob:` URL 拓扑直连，可在 Firefox 中直接运行；仅当模块图包含静态循环依赖或带类型静态导入时，qiankun 才会按需检测动态多 import map（不支持时以 `esm-unsupported` 拒绝，检测被 CSP 拦截或超时时以 `esm-capability-check-failed` 拒绝）。Firefox 默认不支持动态多 import map；若业务需要稳定兼容 Firefox 且无法保证所有分包无循环依赖，应提供 Classic 构建入口。详见[浏览器支持](/zh-CN/guide/browser-support)。
 
 :::
 

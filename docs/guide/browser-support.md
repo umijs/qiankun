@@ -7,7 +7,7 @@ qiankun 3 targets modern browsers and does not support IE. The exact requirement
 | Capability | Browser features it relies on | Browser requirement |
 | --- | --- | --- |
 | Base runtime (loading, classic script execution, JS sandbox) | `Proxy`, `TransformStream`, `URL.createObjectURL` | Any recent mainstream Chrome, Edge, Safari, or Firefox |
-| Native ESM micro-apps ([Native ESM support](/concepts/esm-sandbox)) | Dynamically injected import maps | Chrome/Edge 133+, Safari 18.4+; **not supported in Firefox by default** |
+| Native ESM micro-apps ([Native ESM support](/concepts/esm-sandbox)) | Native ES modules and `blob:` URLs; dynamically injected multiple import maps on demand when static circular dependencies or typed static imports are present | Acyclic module graphs: any recent mainstream Chrome, Edge, Safari, or Firefox; graphs with static circular dependencies or typed static imports: Chrome/Edge 133+, Safari 18.4+ (**not supported in Firefox by default**) |
 | Style isolation ([Style isolation](/concepts/style-isolation)) | Native CSS `@scope`, with no polyfill or fallback | Chrome/Edge 118+, Safari 17.4+, Firefox 146+ |
 
 The rows stack: if you only ship classic micro-apps without style isolation, the first row is all that matters; each additional capability tightens the browser matrix by its own row.
@@ -24,11 +24,13 @@ if (isRuntimeCompatible()) {
 }
 ```
 
-Note that [`isRuntimeCompatible()`](/api/is-runtime-compatible) only covers the three base-runtime features — it does **not** check dynamic import maps or CSS `@scope`. Evaluate style isolation separately against the table above. qiankun automatically checks dynamic multiple-import-map support before loading the first sandboxed ESM module; no additional detection API call is needed.
+Note that [`isRuntimeCompatible()`](/api/is-runtime-compatible) only covers the three base-runtime features — it does **not** check dynamic multiple import maps or CSS `@scope`. Evaluate style isolation separately against the table above. qiankun automatically checks dynamic multiple-import-map support only when an ESM module graph actually needs dynamic import maps (due to static circular dependencies or typed static imports); no additional detection API call is needed.
 
 ## ESM loading capability check
 
-In a separate same-origin `about:blank` iframe, qiankun injects an import map and executes a module, then adds a second map and executes another module. This avoids changing the host document's mappings. The probe uses local blobs without fetching external resources. Its result is reused within the host document; Classic scripts do not trigger the check. The synchronous behavior of `isRuntimeCompatible()` stays the same.
+For acyclic ESM module graphs, qiankun links child `blob:` URLs directly into their dependents in dependency order without injecting `<script type="importmap">` or running this capability check.
+
+Only when a module graph contains **static circular dependencies** or **typed static imports** (`with { type: 'json' | 'css' }`) does qiankun fall back to dynamic import maps. Before injecting them, qiankun tests in a separate same-origin `about:blank` iframe whether injecting a first import map and executing a module, then adding a second map and executing another module, succeeds. This avoids changing the host document's mappings. The probe uses local blobs without fetching external resources. Its result is reused within the host document; Classic scripts and acyclic ESM graphs do not trigger the check. The synchronous behavior of `isRuntimeCompatible()` stays the same.
 
 Handle check failures through `mountPromise`:
 
@@ -49,9 +51,11 @@ void app.mountPromise.catch((error: unknown) => {
 
 ## Firefox and native ESM
 
-The ESM sandbox relies on injecting multiple import maps dynamically, which Firefox does not yet enable by default. qiankun 3.0 provides no ESM sandbox fallback, so ESM micro-apps require a browser with native support for dynamically injected multiple import maps.
+Acyclic ESM module graphs link directly through `blob:` URLs without dynamic import maps and run natively in Firefox.
 
-To support Firefox, deliver micro-apps as classic scripts instead (for example a Webpack build); the base runtime and style isolation are unaffected on Firefox.
+The ESM sandbox falls back to dynamically injecting multiple import maps only when a module graph contains **static circular dependencies** or **typed static imports** (`with { type: 'json' | 'css' }`). Because Firefox does not yet enable dynamic multiple import maps by default, loading such a graph fails with `esm-unsupported` — even if the initial graph is acyclic, a lazily loaded dynamic `import()` subgraph that introduces a circular dependency will fail when that subgraph loads.
+
+Circular dependencies are difficult to guarantee away across real-world application code, third-party packages, and split chunks, and qiankun 3.0 provides no shim fallback for dynamic import maps. If your application must reliably support Firefox and cannot guarantee that all module graphs (including lazy chunks) stay free of circular dependencies and typed static imports, deliver micro-apps as classic scripts instead (for example a Webpack build); the base runtime and style isolation are unaffected on Firefox.
 
 ## Keep reading
 

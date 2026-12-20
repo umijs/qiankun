@@ -405,7 +405,7 @@ if (isRuntimeCompatible()) {
 `isRuntimeCompatible()` returns `true` only when all three of `Proxy`, `TransformStream`, and `URL.createObjectURL` are present.
 
 ::: info Firefox and ESM apps
-`isRuntimeCompatible()` checks only the base runtime, not the ESM sandbox or CSS `@scope`. Before the first sandboxed ESM load, qiankun probes dynamic multiple import maps: unsupported behavior rejects with `esm-unsupported`; a CSP-blocked or timed-out probe rejects with `esm-capability-check-failed`. Firefox does not enable this ESM path by default; provide a Classic build entry when Firefox support is required. See [Browser support](/guide/browser-support).
+`isRuntimeCompatible()` checks only the base runtime, not the ESM sandbox or CSS `@scope`. Acyclic ESM module graphs link directly through `blob:` URLs and run in Firefox; only graphs with static circular dependencies or typed static imports trigger the dynamic multiple-import-map probe on demand (rejecting with `esm-unsupported` when unsupported, or `esm-capability-check-failed` when blocked by CSP or timed out). Firefox does not enable dynamic multiple import maps by default; provide a Classic build entry when reliable Firefox support is required and acyclic chunks cannot be guaranteed. See [Browser support](/guide/browser-support).
 
 :::
 

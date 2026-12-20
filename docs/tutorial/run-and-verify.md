@@ -63,7 +63,7 @@ The micro-app's bundler plugin prepares its production HTML entry as part of thi
 | The app appears once but does not remount cleanly | Confirm the React root is destroyed in the micro-app's `unmount`, and that the main app calls the handle's `unmount()`. |
 | Vite starts on another port | Add `strictPort: true` and free ports `7099` and `7101` before starting again. |
 
-For ESM micro-apps, use a Chromium-based browser or Safari; Firefox does not currently support the dynamically injected import maps required by the ESM sandbox.
+Acyclic ESM micro-apps work in Chrome, Edge, Safari, and Firefox; if the module graph contains static circular dependencies or typed static imports, use a browser that supports dynamic multiple import maps (see [Browser support](/guide/browser-support)).
 
 ## Where to go next
 
