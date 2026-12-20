@@ -1,6 +1,6 @@
 {
   "name": "@qiankunjs/bundler-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Bundler plugins for qiankun micro-frontend framework",
   "repository": {
     "type": "git",

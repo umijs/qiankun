@@ -1,5 +1,12 @@
 # @qiankunjs/loader
 
+## 1.0.1
+
+### Patch Changes
+
+- fix(loader): sync vendored writable-dom with upstream v1.0.7 (#3268)
+- Updated dependencies: @qiankunjs/sandbox@1.1.0, @qiankunjs/shared@1.1.0
+
 ## 1.0.0
 
 ### Major Changes
