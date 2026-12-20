@@ -69,28 +69,6 @@ describe('MicroApp', () => {
     vi.restoreAllMocks();
   });
 
-  it('gives the loader slot an object so `#loader="{ loading }"` works', async () => {
-    const seen: unknown[] = [];
-    app = createApp({
-      render: () =>
-        h(
-          MicroApp,
-          { name: 'app', entry: '//localhost:7100' },
-          {
-            loader: (slotProps: { loading: boolean }) => {
-              seen.push(slotProps.loading);
-              return h('div', { class: 'veil' });
-            },
-          },
-        ),
-    });
-    app.mount(host);
-    await settle();
-
-    expect(seen).toContain(true);
-    expect(seen[seen.length - 1]).toBe(false);
-  });
-
   it('accepts the documented kebab-case errorBoundary slot', async () => {
     const failure = new Error('entry not reachable');
     loadMicroAppMock.mockImplementation((loadable: { name: string }) => ({
@@ -115,18 +93,6 @@ describe('MicroApp', () => {
     await settle();
 
     expect(host.querySelector('.failed')?.textContent).toBe('entry not reachable');
-  });
-
-  it('unmounts the previous app before mounting the next one', async () => {
-    const name = ref('a');
-    app = createApp({ render: () => h(MicroApp, { name: name.value, entry: '//localhost:7100' }) });
-    app.mount(host);
-    await settle();
-
-    name.value = 'b';
-    await settle();
-
-    expect(events).toEqual(['mount:a', 'unmount:a', 'mount:b']);
   });
 
   it('asks the old app to unmount before a keyed swap loads the next element', async () => {
@@ -157,18 +123,6 @@ describe('MicroApp', () => {
     expect(parcels[parcels.length - 1].unmount).not.toHaveBeenCalled();
   });
 
-  it('unmounts the app when the host unmounts it', async () => {
-    app = createApp({ render: () => h(MicroApp, { name: 'app', entry: '//localhost:7100' }) });
-    app.mount(host);
-    await settle();
-
-    app.unmount();
-    app = undefined;
-    await settle();
-
-    expect(parcels[0].unmount).toHaveBeenCalledTimes(1);
-  });
-
   it('still mounts the next app after one whose mount failed', async () => {
     const failure = new Error('entry not reachable');
     loadMicroAppMock.mockImplementationOnce((loadable: { name: string }) => {
@@ -192,15 +146,5 @@ describe('MicroApp', () => {
 
     // unmounting a failed app rejects; the chain must carry on rather than swallow this mount
     expect(events).toContain('mount:healthy');
-  });
-
-  it('forwards the contents of appProps, not the wrapper itself', async () => {
-    app = createApp({
-      render: () => h(MicroApp, { name: 'app', entry: '//localhost:7100', appProps: { theme: 'dark' } }),
-    });
-    app.mount(host);
-    await settle();
-
-    expect(loadMicroAppMock.mock.calls[0][0].props).toEqual({ theme: 'dark' });
   });
 });

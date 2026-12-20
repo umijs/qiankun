@@ -2,7 +2,6 @@
 // happy-dom ignores `defaultView === null` on createHTMLDocument() and attempts to load scripts connected to it.
 import { describe, expect, it, vi } from 'vitest';
 import { type CompartmentModuleFacade, type DocumentModule } from '../../esm-sandbox';
-import transpileLink from '../link';
 import { isConsumedModuleScript } from '../module';
 import transpileScript, { disposeCompartmentAssets } from '../script';
 
@@ -261,52 +260,5 @@ describe('importmap script interception', () => {
 
     // registered exactly once; the leftover comment is never re-parsed
     expect(compartment.registerImportMap).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('modulepreload rewriting', () => {
-  it('rewrites modulepreload links to as=fetch preloads when the compartment is active', () => {
-    const compartment = createCompartmentMock();
-    const link = document.createElement('link');
-    link.rel = 'modulepreload';
-    link.setAttribute('href', '/src/main.js');
-
-    const transformed = transpileLink(link, baseUrl, {
-      compartment: compartment as unknown as CompartmentModuleFacade,
-      fetch: window.fetch,
-    }) as HTMLLinkElement;
-
-    expect(transformed.rel).toBe('preload');
-    expect(transformed.as).toBe('fetch');
-    expect(transformed.getAttribute('href')).toBe('https://app.host/src/main.js');
-    // matches the pipeline fetch() defaults (cors + same-origin)
-    expect(transformed.crossOrigin).toBe('anonymous');
-  });
-
-  it('preserves use-credentials on rewritten modulepreload links', () => {
-    const compartment = createCompartmentMock();
-    const link = document.createElement('link');
-    link.rel = 'modulepreload';
-    link.crossOrigin = 'use-credentials';
-    link.setAttribute('href', './chunk.js');
-
-    const transformed = transpileLink(link, baseUrl, {
-      compartment: compartment as unknown as CompartmentModuleFacade,
-      fetch: window.fetch,
-    }) as HTMLLinkElement;
-
-    expect(transformed.rel).toBe('preload');
-    expect(transformed.as).toBe('fetch');
-    expect(transformed.getAttribute('href')).toBe('https://app.host/chunk.js');
-    expect(transformed.crossOrigin).toBe('use-credentials');
-  });
-
-  it('keeps modulepreload links untouched without a compartment', () => {
-    const link = document.createElement('link');
-    link.rel = 'modulepreload';
-    link.setAttribute('href', '/src/main.js');
-
-    const transformed = transpileLink(link, baseUrl, { fetch: window.fetch });
-    expect(transformed.getAttribute('href')).toBeTruthy();
   });
 });

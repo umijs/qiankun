@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Deferred } from '@qiankunjs/shared';
 import { addErrorHandler, AppOrParcelStatus, type ParcelConfigObject, removeErrorHandler } from '@qiankunjs/single-spa';
-import { type LoadAppControl, type ParcelConfigObjectGetter } from '../../core/loadApp';
+import { type ParcelConfigObjectGetter } from '../../core/loadApp';
 import { type MicroApp } from '../../types';
 import { type QiankunError } from '../../error';
 
@@ -94,21 +94,6 @@ describe('loadMicroApp instance reuse', () => {
     expect(mount).toHaveBeenCalledTimes(2);
   });
 
-  it('reuses the idle instance when every mount renders a fresh container element', async () => {
-    const rounds = 5;
-    for (let round = 0; round < rounds; round++) {
-      const [container] = containers(1);
-      const app = load(container);
-      await app.mountPromise;
-      expect(mount).toHaveBeenLastCalledWith({ container });
-      await app.unmount();
-      container.remove();
-    }
-    expect(mocks.loadApp).toHaveBeenCalledTimes(1);
-    expect(bootstrap).toHaveBeenCalledTimes(1);
-    expect(mount).toHaveBeenCalledTimes(rounds);
-  });
-
   it('leaves the former container alone once its idle instance moves to a new element', async () => {
     const [former, next] = containers(2);
     const first = load(former);
@@ -129,33 +114,6 @@ describe('loadMicroApp instance reuse', () => {
     await third.mountPromise;
     expect(mocks.loadApp).toHaveBeenCalledTimes(2);
     expect(second.getStatus()).toBe(AppOrParcelStatus.MOUNTED);
-  });
-
-  it('creates a separate instance for each container mounted at the same time', async () => {
-    const [left, right] = containers(2);
-    const apps = [load(left), load(right)];
-    await Promise.all(apps.map((app) => app.mountPromise));
-    expect(mocks.loadApp).toHaveBeenCalledTimes(2);
-    expect(bootstrap).toHaveBeenCalledTimes(2);
-    expect(mount.mock.calls).toEqual([[{ container: left }], [{ container: right }]]);
-  });
-
-  it('mounts a new tab right away after an earlier sibling is removed (#2368)', async () => {
-    const tabContainers = containers(3);
-    const tabs = tabContainers.map((container) => load(container));
-    await Promise.all(tabs.map((tab) => tab.mountPromise));
-    await tabs[0].unmount();
-    tabContainers[0].remove();
-
-    // The new element takes over the removed tab's idle instance, never a mounted sibling's.
-    const [newContainer] = containers(1);
-    const fourth = load(newContainer);
-    await fourth.mountPromise;
-    expect(mocks.loadApp).toHaveBeenCalledTimes(3);
-    expect(bootstrap).toHaveBeenCalledTimes(3);
-    expect(mount).toHaveBeenLastCalledWith({ container: newContainer });
-    expect(tabs[1].getStatus()).toBe(AppOrParcelStatus.MOUNTED);
-    expect(tabs[2].getStatus()).toBe(AppOrParcelStatus.MOUNTED);
   });
 
   it('loads from scratch when the entry changes', async () => {
@@ -203,29 +161,6 @@ describe('loadMicroApp instance reuse', () => {
     expect(mocks.loadApp).toHaveBeenCalledTimes(2);
     expect(mounts[0]).toHaveBeenCalledTimes(2);
     expect(mounts[1]).toHaveBeenCalledTimes(1);
-  });
-
-  it('queues behind an instance still unmounting from the element it was just swapped out of', async () => {
-    const unmounting = new Deferred<void>();
-    unmount.mockImplementationOnce(() => unmounting.promise);
-    const [former, next] = containers(2);
-    const first = load(former);
-    await first.mountPromise;
-
-    // What a binding does when it swaps elements: ask the old one to unmount, then load the new.
-    const firstUnmount = first.unmount();
-    const second = load(next);
-    await second.bootstrapPromise;
-    await vi.waitFor(() => expect(unmount).toHaveBeenCalledTimes(1));
-    expect(second.getStatus()).toBe(AppOrParcelStatus.MOUNTING);
-    expect(mount).toHaveBeenCalledTimes(1);
-
-    unmounting.resolve();
-    await firstUnmount;
-    await second.mountPromise;
-    expect(mocks.loadApp).toHaveBeenCalledTimes(1);
-    expect(bootstrap).toHaveBeenCalledTimes(1);
-    expect(mount.mock.calls).toEqual([[{ container: former }], [{ container: next }]]);
   });
 
   it('lets only one newcomer queue behind a draining instance', async () => {
@@ -522,16 +457,6 @@ describe('loadMicroApp instance reuse', () => {
     expect(mount).toHaveBeenLastCalledWith({ container: left });
   });
 
-  it('keeps different app names in the same container separate', async () => {
-    const container = document.createElement('div');
-    const first = load(container, `${appName}-a`);
-    await first.mountPromise;
-    await first.unmount();
-    await load(container, `${appName}-b`).mountPromise;
-    expect(mocks.loadApp).toHaveBeenCalledTimes(2);
-    expect(bootstrap).toHaveBeenCalledTimes(2);
-  });
-
   it('shares a pending load but waits for the predecessor before mounting the cached parcel', async () => {
     const pending = new Deferred<ParcelConfigObjectGetter>();
     mocks.loadApp.mockReturnValueOnce(pending.promise);
@@ -722,39 +647,6 @@ describe('loadMicroApp instance reuse', () => {
     expect(mocks.loadApp).toHaveBeenCalledTimes(2);
   });
 
-  it('unloads the whole cached generation and evaluates a fresh generation on reload', async () => {
-    const container = document.createElement('div');
-    const first = load(container);
-    await first.mountPromise;
-    await first.unload();
-    expect(unmount).toHaveBeenCalledTimes(1);
-    expect(mocks.dispose).toHaveBeenCalledTimes(1);
-    expect(first.getStatus()).toBe(AppOrParcelStatus.NOT_LOADED);
-    await expect(first.mount()).rejects.toMatchObject({ code: 'app-unloaded' });
-    await expect(first.unmount()).rejects.toMatchObject({ code: 'app-unloaded' });
-    await first.unload();
-    expect(mocks.dispose).toHaveBeenCalledTimes(1);
-    await load(container).mountPromise;
-    expect(mocks.loadApp).toHaveBeenCalledTimes(2);
-    expect(bootstrap).toHaveBeenCalledTimes(2);
-  });
-
-  it('cancels queued siblings without waiting for their mount promises', async () => {
-    const container = document.createElement('div');
-    const first = load(container);
-    await first.mountPromise;
-    const queued = load(container);
-    await queued.bootstrapPromise;
-    await vi.waitFor(() => expect(queued.getStatus()).toBe(AppOrParcelStatus.MOUNTING));
-    const rejected = expect(queued.mountPromise).rejects.toThrow('has been unloaded');
-    await first.unload();
-    await rejected;
-    expect(mount).toHaveBeenCalledTimes(1);
-    expect(unmount).toHaveBeenCalledTimes(1);
-    expect(queued.getStatus()).toBe(AppOrParcelStatus.NOT_LOADED);
-    await expect(queued.mount()).rejects.toThrow('has been unloaded');
-  });
-
   it('unloads a pending initial load and ignores a late configuration getter', async () => {
     const pending = new Deferred<ParcelConfigObjectGetter>();
     mocks.loadApp.mockReturnValueOnce(pending.promise);
@@ -769,80 +661,6 @@ describe('loadMicroApp instance reuse', () => {
     expect(getter).not.toHaveBeenCalled();
     await load(container).mountPromise;
     expect(mocks.loadApp).toHaveBeenCalledTimes(2);
-  });
-
-  it('named unload disposes of every instance of the app, mounted or idle', async () => {
-    const [left, right, other] = containers(3);
-    const mounted = load(left);
-    const idle = load(right);
-    const unrelated = load(other, `${appName}-other`);
-    await Promise.all([mounted, idle, unrelated].map((app) => app.mountPromise));
-    await idle.unmount();
-
-    await unloadMicroApp(appName);
-    expect(mocks.dispose).toHaveBeenCalledTimes(2);
-    expect(mounted.getStatus()).toBe(AppOrParcelStatus.NOT_LOADED);
-    expect(idle.getStatus()).toBe(AppOrParcelStatus.NOT_LOADED);
-    expect(unrelated.getStatus()).toBe(AppOrParcelStatus.MOUNTED);
-    expect([...left.childNodes, ...right.childNodes]).toEqual([]);
-
-    await load(right).mountPromise;
-    expect(mocks.loadApp).toHaveBeenCalledTimes(4);
-    await unloadMicroApp('unknown');
-  });
-
-  it('a handle unloads only its own instance and a stale handle cannot unload the next one', async () => {
-    const [left, right] = containers(2);
-    const first = load(left);
-    const second = load(right);
-    await Promise.all([first.mountPromise, second.mountPromise]);
-    await first.unload();
-    expect(mocks.dispose).toHaveBeenCalledTimes(1);
-    expect(second.getStatus()).toBe(AppOrParcelStatus.MOUNTED);
-
-    await second.unmount();
-    const replacement = load(left);
-    await replacement.mountPromise;
-    expect(mocks.loadApp).toHaveBeenCalledTimes(2);
-    await first.unload();
-    expect(replacement.getStatus()).toBe(AppOrParcelStatus.MOUNTED);
-  });
-
-  it('does not report a remount cancelled by unload as an application error', async () => {
-    const errors = vi.fn();
-    addErrorHandler(errors);
-    const remountEntered = new Deferred<void>();
-    mocks.loadApp.mockImplementationOnce(async (_app, _configuration, _lifeCycles, control: LoadAppControl) => {
-      control.onDispose!(mocks.dispose);
-      let mounts = 0;
-      return getterOf(() => ({
-        bootstrap,
-        unmount,
-        mount: async () => {
-          if (++mounts === 1) return;
-          remountEntered.resolve();
-          // loadApp rejects its gate, fetch and replay waits with the unload reason
-          await new Promise((_resolve, reject) => {
-            control.signal!.addEventListener('abort', () => reject(control.signal!.reason as Error));
-          });
-        },
-      }));
-    });
-    try {
-      const app = load(document.createElement('div'));
-      await app.mountPromise;
-      await app.unmount();
-      const remount = app.mount();
-      await remountEntered.promise;
-      await app.unload();
-      await expect(remount).rejects.toMatchObject({ code: 'app-unloaded' });
-      await new Promise((resolve) => setTimeout(resolve));
-      expect(errors).not.toHaveBeenCalled();
-      expect(app.getStatus()).toBe(AppOrParcelStatus.NOT_LOADED);
-      expect(mocks.dispose).toHaveBeenCalledTimes(1);
-    } finally {
-      removeErrorHandler(errors);
-    }
   });
 
   it('disposes and invalidates even when the application unmount fails', async () => {

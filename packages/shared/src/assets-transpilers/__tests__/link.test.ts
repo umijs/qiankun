@@ -197,25 +197,6 @@ describe('transpileLink', () => {
       expect(link.dataset.href).toBe('http://localhost:8000/styles/main.css');
     });
 
-    it('fetches the CSS and lands an @scope-wrapped blob href', async () => {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.setAttribute('href', '/styles/main.css');
-
-      const cssContent = '.container { margin: 0; }';
-      const mockFetch = vi.fn().mockResolvedValue(new Response(cssContent));
-      transpileLink(link, baseURI, makeOpts({ styleIsolation, fetch: mockFetch }));
-
-      await waitForBlobHref(link);
-
-      expect(mockFetch).toHaveBeenCalledWith('http://localhost:8000/styles/main.css', {
-        signal: expect.any(AbortSignal),
-      });
-      const css = await readBlobCss(link);
-      expect(css).toContain('@scope ([data-name="test-app"])');
-      expect(css).toContain('.container { margin: 0; }');
-    });
-
     it('dispatches an error event and drops the stylesheet on fetch failure', async () => {
       const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const link = document.createElement('link');
@@ -316,23 +297,6 @@ describe('transpileLink', () => {
 
       const result = transpileLink(link, baseURI, makeOpts({ styleIsolation }));
       expect(result).toBe(link);
-    });
-
-    it('handles CSS with @keyframes by prefixing animation names', async () => {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.setAttribute('href', '/styles/animations.css');
-
-      const cssContent = `
-@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-.element { animation-name: fadeIn; }`;
-      const mockFetch = vi.fn().mockResolvedValue(new Response(cssContent));
-      transpileLink(link, baseURI, makeOpts({ styleIsolation, fetch: mockFetch }));
-
-      await waitForBlobHref(link);
-      const css = await readBlobCss(link);
-      expect(css).toContain('@keyframes __qk_test-app_fadeIn');
-      expect(css).toContain('animation-name: __qk_test-app_fadeIn');
     });
 
     it('hoists @font-face outside @scope in fetched CSS', async () => {

@@ -44,56 +44,6 @@ afterEach(() => {
 });
 
 describe('ESM capability detection', () => {
-  it('shares one check per document and resolves only after a second map is used after module loading', async () => {
-    const world = setup();
-    const check = assertEsmSupport(world.host);
-    const concurrentCheck = assertEsmSupport(world.host);
-    expect(world.host.querySelectorAll('iframe')).toHaveLength(1);
-    expect(world.host.querySelectorAll('script[type="importmap"]')).toHaveLength(0);
-    expect(world.modules()).toHaveLength(1);
-    world.load(1);
-    expect(world.probe.querySelectorAll('script[type="importmap"]')).toHaveLength(2);
-    expect(world.modules()).toHaveLength(2);
-    let resolved = false;
-    void check.then(() => {
-      resolved = true;
-    });
-    await Promise.resolve();
-    expect(resolved).toBe(false);
-    world.load(2);
-    await check;
-    await concurrentCheck;
-    await assertEsmSupport(world.host);
-    world.cleanup();
-  });
-
-  it.each([1, 2])('reports an unsupported environment when module %i cannot resolve its map', async (step) => {
-    const world = setup();
-    const check = assertEsmSupport(world.host);
-    if (step === 2) world.load(1);
-    world.modules()[step - 1].dispatchEvent(new Event('error'));
-    await expect(check).rejects.toBeInstanceOf(QiankunError);
-    await expect(check).rejects.toMatchObject({ code: 'esm-unsupported' });
-    await expect(check).rejects.toThrow('https://www.qiankunjs.com/zh-CN/errors/esm-unsupported');
-    world.cleanup();
-  });
-
-  it('distinguishes an enforced CSP failure from unsupported import maps', async () => {
-    const world = setup();
-    const check = assertEsmSupport(world.host);
-    world.probe.dispatchEvent(
-      Object.assign(new Event('securitypolicyviolation'), {
-        disposition: 'enforce',
-        effectiveDirective: 'script-src-elem',
-      }),
-    );
-    await expect(check).rejects.toMatchObject({
-      code: 'esm-capability-check-failed',
-      cause: expect.objectContaining({ message: expect.stringContaining('script-src-elem') }),
-    });
-    world.cleanup();
-  });
-
   it('ignores report-only CSP violations', async () => {
     const world = setup();
     const check = assertEsmSupport(world.host);

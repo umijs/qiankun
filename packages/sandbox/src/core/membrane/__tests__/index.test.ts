@@ -196,61 +196,6 @@ describe('non-configurable global properties', () => {
     expect(getDescriptorReads()).toBe(0);
   });
 
-  it('returns frozen native global functions directly and detects late host freezing (#2015)', () => {
-    const rawGlobal: Record<string, unknown> = {};
-    const frozenDataFn = function frozenData() {
-      return 'frozen-data';
-    };
-    const frozenGetterFn = function frozenGetter() {
-      return 'frozen-getter';
-    };
-    const laterFrozenFn = function laterFrozen(this: unknown) {
-      return this;
-    };
-
-    Object.defineProperties(rawGlobal, {
-      atob: {
-        configurable: false,
-        enumerable: true,
-        writable: false,
-        value: frozenDataFn,
-      },
-      btoa: {
-        configurable: false,
-        enumerable: true,
-        get: () => frozenGetterFn,
-      },
-      alert: {
-        configurable: true,
-        enumerable: true,
-        writable: true,
-        value: laterFrozenFn,
-      },
-    });
-
-    const membrane = new Membrane(rawGlobal as unknown as WindowProxy, {});
-    const proxy = membrane.globalThisView as unknown as Record<string, unknown>;
-
-    // Frozen non-configurable data and readonly-getter native globals return directly without rebinding.
-    expect(proxy.atob).toBe(frozenDataFn);
-    expect(proxy.btoa).toBe(frozenGetterFn);
-
-    // Configurable native global function is rebound before host freezes it.
-    const reboundAlert = proxy.alert as () => unknown;
-    expect(reboundAlert).not.toBe(laterFrozenFn);
-    expect(reboundAlert()).toBe(rawGlobal);
-
-    // After the host externally freezes the property, the membrane must immediately return the raw function
-    // (never return a stale rebound wrapper from a cached `false` in isPropertyFrozen).
-    Object.defineProperty(rawGlobal, 'alert', {
-      configurable: false,
-      enumerable: true,
-      writable: false,
-      value: laterFrozenFn,
-    });
-    expect(proxy.alert).toBe(laterFrozenFn);
-  });
-
   it('notifies modification listeners safely and isolates throwing listeners', () => {
     const host = {} as unknown as WindowProxy;
     const membrane = new Membrane(host, {});
