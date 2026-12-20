@@ -161,6 +161,28 @@ test('preserves changes without a subsection heading', () => {
   );
 });
 
+test('removes single-line dependency updates from custom changelog generator', () => {
+  const entry = extractLatestEntry(`## 3.1.0
+
+### Minor Changes
+
+- feat(esm-sandbox): add direct-blob topological linking (#3252)
+
+### Patch Changes
+
+- Updated dependencies: @qiankunjs/loader@1.0.1, @qiankunjs/sandbox@1.1.0, @qiankunjs/shared@1.1.0
+`);
+
+  assert.equal(
+    entry.join('\n').trim(),
+    `## 3.1.0
+
+### Minor Changes
+
+- feat(esm-sandbox): add direct-blob topological linking (#3252)`,
+  );
+});
+
 test('returns null when no version entry exists', () => {
   assert.equal(extractLatestEntry('# qiankun\n\nNo releases yet.\n'), null);
 });

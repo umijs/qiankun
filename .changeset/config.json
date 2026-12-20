@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/@changesets/config@2.29.5/schema.json",
-  "changelog": "@changesets/cli/changelog",
+  "changelog": "../scripts/changeset-changelog.cjs",
   "commit": true,
   "fixed": [],
   "linked": [],

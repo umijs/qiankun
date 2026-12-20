@@ -8,15 +8,7 @@
 
 ### Patch Changes
 
-- Updated dependencies
-- Updated dependencies
-- Updated dependencies
-- Updated dependencies
-- Updated dependencies
-- Updated dependencies
-  - @qiankunjs/shared@1.1.0
-  - @qiankunjs/sandbox@1.1.0
-  - @qiankunjs/loader@1.0.1
+- Updated dependencies: @qiankunjs/loader@1.0.1, @qiankunjs/sandbox@1.1.0, @qiankunjs/shared@1.1.0
 
 ## 3.0.0
 

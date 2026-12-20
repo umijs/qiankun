@@ -22,6 +22,9 @@ Commits that touch no package (docs, `e2e/`, `examples/`, root config, CI) produ
 
 Each sub-package keeps its **own `CHANGELOG.md`** (the changeset default), so npm shows a per-package
 changelog. There is **no root changelog** — the single aggregated log lives only on the GitHub Release.
+`config.json` points `changelog` at [`scripts/changeset-changelog.cjs`](../scripts/changeset-changelog.cjs)
+so internal dependency bumps collapse into one `- Updated dependencies: ...` line instead of repeating
+once per uncommitted auto-generated changeset.
 
 Private workspace packages (`examples/*`, `benchmark/`, `e2e/`) are excluded from versioning entirely via
 `"privatePackages": false` in `config.json` — without it changesets bumps them and writes them a
