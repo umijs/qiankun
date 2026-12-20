@@ -80,9 +80,6 @@ jobs:
 
   unit-test:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
 
     strategy:
       matrix:
@@ -102,29 +99,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Run unit test with coverage
-        if: matrix.node-version == 'lts/*'
-        run: pnpm run test:release-scripts && pnpm --filter @qiankunjs/bundler-plugin run prepare:test && pnpm exec vitest run --project packages --coverage
-
-      - name: Upload coverage to Codecov
-        if: matrix.node-version == 'lts/*'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          name: packages
-          files: ./coverage/lcov.info
-          disable_search: true
-          use_oidc: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
-          fail_ci_if_error: false
-
       - name: Run unit test
-        if: matrix.node-version != 'lts/*'
         run: pnpm run test:release-scripts && pnpm --filter @qiankunjs/bundler-plugin run prepare:test && pnpm exec vitest run --project packages
 
   unit-test-single-spa:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -140,21 +119,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Run single-spa unit tests with coverage
-        run: pnpm exec vitest run --project single-spa --coverage
-
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          name: single-spa
-          files: ./coverage/lcov.info
-          disable_search: true
-          use_oidc: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
-          fail_ci_if_error: false
+      - name: Run single-spa unit tests
+        run: pnpm exec vitest run --project single-spa
 
   e2e-test:
     # Keep the PR suite on the same OS as the full browser matrix.
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -164,8 +137,17 @@ jobs:
         with:
           browsers: chromium
 
-      - name: Run e2e tests
-        run: pnpm --filter @qiankunjs/e2e run test:e2e
+      - name: Run e2e tests with coverage
+        run: pnpm --filter @qiankunjs/e2e run test:e2e:coverage
+
+      - name: Upload E2E coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          name: e2e
+          files: ./coverage/e2e/lcov.info
+          disable_search: true
+          use_oidc: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          fail_ci_if_error: false
 
       - name: Upload Playwright report
         if: failure()

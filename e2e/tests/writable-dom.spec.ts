@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 
 type WritableDomWindow = {
   __WRITABLE_DOM_UNDER_TEST__: (

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { loadApp } from './helpers';
 import type { E2EWindow } from './helpers';
 

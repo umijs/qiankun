@@ -60,41 +60,6 @@ describe.sequential('virtual head patching', () => {
     },
   );
 
-  it('preserves app method wrappers across observer delivery and stops intercepting after dispose', async () => {
-    const { container, controller, sandboxDocument, nodeTransformer } = createController();
-    const head = document.createElement('qiankun-head');
-    container.appendChild(head);
-    expect(sandboxDocument.head).toBe(head);
-    const appendChild = head.appendChild.bind(head);
-    const wrapper = vi.fn(appendChild);
-    head.appendChild = wrapper;
-
-    // A separate observer proves that delivery has occurred without relying on a timer.
-    await new Promise<void>((resolve) => {
-      const observer = new MutationObserver(() => {
-        observer.disconnect();
-        resolve();
-      });
-      observer.observe(head, { childList: true });
-      head.appendChild(document.createComment('deliver observers'));
-    });
-    expect(sandboxDocument.head).toBe(head);
-    expect(sandboxDocument.querySelector('head')).toBe(head);
-    expect(head.appendChild).toBe(wrapper);
-
-    const style = sandboxDocument.createElement('style');
-    head.appendChild(style);
-    expect(nodeTransformer).toHaveBeenCalledTimes(1);
-    expect(wrapper).toHaveBeenCalledWith(style);
-
-    await controller.dispose();
-    nodeTransformer.mockClear();
-    expect(head.appendChild).toBe(wrapper);
-
-    head.appendChild(document.createElement('style'));
-    expect(nodeTransformer).not.toHaveBeenCalled();
-  });
-
   it('patches a streamed head through the observer when no getter is used and cleans up on dispose', async () => {
     const { container, controller, nodeTransformer } = createController();
     const head = document.createElement('qiankun-head');

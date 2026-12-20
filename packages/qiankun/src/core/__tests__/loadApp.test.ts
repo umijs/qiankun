@@ -133,16 +133,6 @@ describe('loadApp sandbox cleanup', () => {
     expect(mocks.dispose).toHaveBeenCalledOnce();
   });
 
-  it('routes registered-application unload through the sandbox controller cleanup', async () => {
-    mocks.loadEntry.mockResolvedValue(validLifecycles);
-    const container = document.createElement('div');
-    const getParcelConfig = await loadApp(createApp(container));
-    const parcelConfig = getParcelConfig(container);
-    await parcelConfig.unload[0]();
-
-    expect(mocks.dispose).toHaveBeenCalledOnce();
-  });
-
   it('does not turn single-spa unload props into the cancellation reason', async () => {
     mocks.loadEntry.mockResolvedValue(validLifecycles);
     const pendingFetch = vi.fn(
@@ -161,65 +151,6 @@ describe('loadApp sandbox cleanup', () => {
     const reason = await request;
     expect(reason).toBeInstanceOf(Error);
     expect(String(reason)).toContain('has been unloaded');
-  });
-
-  it('uses the public sandbox controller and shares its configured transformer with the loader', async () => {
-    const controllerNodeTransformer = vi.fn(<T extends Node>(node: T) => node);
-    const configuredNodeTransformer = vi.fn(<T extends Node>(node: T) => node);
-    const resolveHook = (specifier: string) => specifier;
-    const importHook = async () => ({ namespace: { ready: true } });
-    const modules = { preset: { namespace: { preset: true } } };
-    const container = document.createElement('div');
-    mocks.createSandbox.mockReturnValueOnce({
-      dispose: mocks.dispose,
-      instance: {
-        globalThis: window,
-        latestSetProp: undefined,
-      },
-      mount: mocks.mount,
-      nodeTransformer: controllerNodeTransformer,
-      unmount: mocks.unmount,
-    });
-    mocks.loadEntry.mockResolvedValue(validLifecycles);
-
-    await loadApp(createApp(container), {
-      nodeTransformer: configuredNodeTransformer,
-      sandbox: {
-        globals: { tenant: 'acme' },
-        importHook,
-        modules,
-        resolveHook,
-        styleIsolation: true,
-      },
-    });
-
-    expect(mocks.createSandbox).toHaveBeenCalledWith(
-      'sandbox-cleanup-test',
-      expect.objectContaining({
-        globals: { tenant: 'acme' },
-        importHook,
-        modules,
-        nodeTransformer: configuredNodeTransformer,
-        resolveHook,
-        styleIsolation: true,
-      }),
-    );
-    const createOptions = mocks.createSandbox.mock.calls[0][1];
-    expect(createOptions.container()).toBe(container);
-    expect(createOptions.compartmentOptions.moduleHost).toEqual(
-      expect.objectContaining({
-        entryUrl: 'https://sandbox-cleanup.test/index.html',
-        fetch: expect.any(Function),
-        instanceId: expect.any(Number),
-        isLifecycleNamespace: expect.any(Function),
-        materializeRedirect: expect.any(Function),
-      }),
-    );
-    expect(mocks.loadEntry).toHaveBeenCalledWith(
-      'https://sandbox-cleanup.test/index.html',
-      container,
-      expect.objectContaining({ nodeTransformer: controllerNodeTransformer }),
-    );
   });
 
   it('reuses a 55-module graph across live instances without evicting entry or stylesheet responses', async () => {

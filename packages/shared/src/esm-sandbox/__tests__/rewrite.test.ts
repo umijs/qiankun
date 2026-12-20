@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { prepareEsmLexer } from '../lexer';
 import { assembleModuleRewrite, compileModuleBody, rewriteModule } from '../rewrite';

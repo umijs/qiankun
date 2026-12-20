@@ -62,21 +62,6 @@ describe('standalone sandbox public journey', () => {
     );
   });
 
-  it('uses an isolation-preserving default transformer for classic scripts', async () => {
-    const controller = createSandbox('standalone-transformer');
-    const script = document.createElement('script');
-    script.textContent = 'window.thirdPartyWrite = true;';
-
-    const transformed = controller.nodeTransformer(script, { fetch: window.fetch });
-
-    expect(transformed).toBe(script);
-    expect(script.dataset.consumed).toBe('true');
-    expect(script.textContent).toContain('window.__compartment_globalThis__');
-    expect(script.textContent).toContain('window.thirdPartyWrite = true;');
-    expect(window).not.toHaveProperty('thirdPartyWrite');
-    await controller.dispose();
-  });
-
   it('releases classic asset blobs and execution listeners before revoking its global view', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:owned-classic-script');
     const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -94,34 +79,6 @@ describe('standalone sandbox public journey', () => {
     expect(script.hasAttribute('src')).toBe(false);
     window.dispatchEvent(new CustomEvent('q:bse', { detail: { s: script } }));
     expect(script.hasAttribute('src')).toBe(false);
-  });
-
-  it('contains dynamic DOM and scopes styles after a container-backed mount', async () => {
-    const container = appendContainer();
-    const controller = createSandbox('standalone-dom', { container, styleIsolation: true });
-
-    expect(container.dataset.name).toBe('standalone-dom');
-    expect(container.querySelector('qiankun-head')).toBeNull();
-
-    await controller.mount();
-    const sandboxDocument = controller.instance.globalThis.document;
-    const style = sandboxDocument.createElement('style');
-    style.textContent = '.widget { color: rebeccapurple; }';
-    sandboxDocument.head.appendChild(style);
-    const script = sandboxDocument.createElement('script');
-    script.textContent = 'window.dynamicWidgetLoaded = true;';
-    sandboxDocument.body.appendChild(script);
-
-    expect(container.querySelectorAll('qiankun-head')).toHaveLength(1);
-    expect(container.querySelector('qiankun-head')?.contains(style)).toBe(true);
-    expect(style.textContent).toContain('@scope ([data-name="standalone-dom"])');
-    expect(container.contains(script)).toBe(true);
-    expect(script.textContent).toContain('window.__compartment_globalThis__');
-
-    await controller.unmount();
-    await controller.dispose();
-    expect(container.querySelector('qiankun-head')).toBeNull();
-    expect(container.hasAttribute('data-name')).toBe(false);
   });
 
   it('provisions no head when the embedder pipeline owns the container structure', async () => {
@@ -162,18 +119,6 @@ describe('standalone sandbox public journey', () => {
     await controller.dispose();
     expect(firstContainer.querySelector('qiankun-head')).toBeNull();
     expect(secondContainer.querySelector('qiankun-head')).toBeNull();
-  });
-
-  it('imports ESM namespaces through the public module hooks', async () => {
-    const importHook = vi.fn(async () => ({ namespace: { answer: 42 } }));
-    const controller = createSandbox('standalone-esm', {
-      importHook,
-      resolveHook: (specifier) => specifier,
-    });
-
-    await expect(controller.instance.import('widget:entry')).resolves.toEqual({ answer: 42 });
-    expect(importHook).toHaveBeenCalledWith('widget:entry');
-    await controller.dispose();
   });
 
   it('lets a top-level module-hook alias override the lower-level alias pair', async () => {

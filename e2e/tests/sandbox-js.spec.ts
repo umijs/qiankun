@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { loadApp, loadAppWithStoragePlugin, readMainRealmGlobal, unmountApp } from './helpers';
 
 test.describe('js sandbox isolation', () => {

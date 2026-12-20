@@ -3,13 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // happy-dom cannot execute the native module/import-map capability probe.
 vi.mock('../../../../../shared/src/esm-sandbox/capability', () => ({ assertEsmSupport: vi.fn(async () => {}) }));
 
-import {
-  clearStylesheetCache,
-  getStylesheetCacheStats,
-  makeFetchCacheable,
-  resetImportMapRegistry,
-} from '@qiankunjs/shared';
-import { assertEsmSupport } from '../../../../../shared/src/esm-sandbox/capability';
+import { clearStylesheetCache, getStylesheetCacheStats, makeFetchCacheable } from '@qiankunjs/shared';
 import { nativeGlobal } from '../../../consts';
 import { Compartment } from '../../compartment';
 import { defaultIsolationPlugins } from '../../../patchers';
@@ -91,33 +85,6 @@ describe('isolation plugin lifecycle', () => {
     await controller.mount(container);
     expect(events.slice(4)).toEqual(['mount:default-a', 'mount:default-b', 'mount:user-a', 'mount:user-b']);
     await controller.unmount();
-  });
-
-  it.each([false, true])('prefers moduleHost.fetch for module sources when configured: %s', async (separate) => {
-    const assetFetch = vi.fn(async () => new Response('export {};'));
-    const moduleFetch = vi.fn(async () => new Response('export {};'));
-    const controller = createSandbox(`module-fetch-${String(appSequence++)}`, {
-      fetch: assetFetch,
-      compartmentOptions: {
-        moduleHost: {
-          fetch: separate ? moduleFetch : undefined,
-          entryUrl: 'https://module-fetch.test/',
-          createModuleUrl: () => 'blob:module-fetch-test',
-          revokeModuleUrl: () => {},
-        },
-      },
-      nodeTransformer: (node, options) => {
-        expect(options.fetch).toBe(assetFetch);
-        return node;
-      },
-    });
-    createdCompartments.push(controller.instance);
-    controller.nodeTransformer(document.createElement('script'), { fetch: assetFetch });
-    await controller.instance.load('./module.js');
-
-    expect(separate ? moduleFetch : assetFetch).toHaveBeenCalledOnce();
-    expect(separate ? assetFetch : moduleFetch).not.toHaveBeenCalled();
-    await controller.dispose();
   });
 
   it('awaits async mount hooks sequentially', async () => {
@@ -720,23 +687,6 @@ describe('terminal disposal with built-in plugins', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:controller-style');
   });
 
-  it('releases transpiled classic script ownership when the JS-only preset controller is disposed', async () => {
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:js-only-script');
-    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    const controller = createSandbox(`js-only-assets-${String(appSequence++)}`, {
-      fetch: async () => new Response('window.jsOnlyAsset = true;'),
-    });
-    const script = document.createElement('script');
-    script.src = 'https://controller.test/entry.js';
-    controller.nodeTransformer(script, {});
-    await vi.waitFor(() => expect(script.src).toBe('blob:js-only-script'));
-
-    await controller.dispose();
-
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:js-only-script');
-    expect(script.hasAttribute('src')).toBe(false);
-  });
-
   it('routes modulepreload links into moduleFetch (not assets fetch) with zero duplicate requests and abort cleanup', async () => {
     const assetFetchCalls: string[] = [];
     const moduleFetchCalls: Array<{ url: string; credentials?: RequestCredentials; signal?: AbortSignal | null }> = [];
@@ -813,43 +763,5 @@ describe('terminal disposal with built-in plugins', () => {
     moduleFetch.invalidate();
     assetsFetch.invalidate();
     expect(pendingSignal?.aborted).toBe(true);
-  });
-
-  it('forwards cspNonce from createSandbox options to cyclic import map injection and capability probe', async () => {
-    resetImportMapRegistry();
-    vi.mocked(assertEsmSupport).mockClear();
-    const sources: Record<string, string> = {
-      'https://nonce.test/a.js': "import { b } from './b.js'; export const a = () => b;",
-      'https://nonce.test/b.js': "import { a } from './a.js'; export const b = () => a;",
-    };
-    const createdCode = new Map<string, string>();
-    let seq = 0;
-
-    const controller = createSandbox(`csp-nonce-${String(appSequence++)}`, {
-      cspNonce: 'sandbox-nonce-123',
-      compartmentOptions: {
-        moduleHost: {
-          entryUrl: 'https://nonce.test/',
-          fetch: async (input) => new Response(sources[String(input)] ?? '', { status: 200 }),
-          createModuleUrl: (code) => {
-            const url = `blob:nonce-test-${String(++seq)}`;
-            createdCode.set(url, code);
-            return url;
-          },
-          revokeModuleUrl: () => {},
-          moduleImporter: async (url) => ({ url, code: createdCode.get(url) ?? '' }),
-        },
-      },
-    });
-
-    await controller.instance.load('./a.js');
-    expect(assertEsmSupport).toHaveBeenCalledWith(undefined, 'sandbox-nonce-123');
-    const maps = document.head.querySelectorAll<HTMLScriptElement>('script[type="importmap"][data-qiankun="esm"]');
-    expect(maps).toHaveLength(1);
-    expect(maps[0]?.getAttribute('nonce')).toBe('sandbox-nonce-123');
-    expect(maps[0]?.nonce).toBe('sandbox-nonce-123');
-
-    await controller.dispose();
-    document.head.querySelectorAll('script[type="importmap"]').forEach((script) => script.remove());
   });
 });

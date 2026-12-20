@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { loadApp, unmountApp } from './helpers';
 
 test.beforeEach(async ({ page }) => {

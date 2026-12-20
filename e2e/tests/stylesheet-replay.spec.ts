@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from './test';
 
 const ANCHOR_COLOR = 'rgb(10, 20, 30)';
 const INSERTED_COLOR = 'rgb(40, 50, 60)';
