@@ -2,8 +2,10 @@
 
 Two identical shells hosting the same five independent micro apps, every one running with the JS
 sandbox and runtime style isolation (`@scope`) explicitly enabled. Both mount them with `<MicroApp />` from our own
-UI bindings — dogfooded rather than bypassed: `main` is the React shell (`@qiankunjs/react`) and
-`vue-host` is the Vue one (`@qiankunjs/vue`). See [DESIGN.md](./DESIGN.md) for the shared design language.
+UI bindings, dogfooded rather than bypassed: `main` is the React shell (`@qiankunjs/react`) and
+`vue-host` is the Vue one (`@qiankunjs/vue`). A third shell, `angular-host`, hosts the same apps
+from an Angular main application through the core `loadMicroApp` API, because no Angular binding
+is published; it is the reference wiring for an Angular host. See [DESIGN.md](./DESIGN.md) for the shared design language.
 
 They are deployed from `next` to **https://examples.qiankunjs.com** — see [Deployment](#deployment).
 
@@ -11,6 +13,7 @@ They are deployed from `next` to **https://examples.qiankunjs.com** — see [Dep
 | ------------------ | ---- | --------------------------------------------- | -------------------------------- |
 | main               | 7099 | React 19 + Vite 8 + Tailwind 4                | host (`@qiankunjs/react`)        |
 | vue-host           | 7105 | Vue 3.5 + Vite 8                              | host (`@qiankunjs/vue`)          |
+| angular-host       | 7107 | Angular 22 + Vite 8                           | host (core APIs)                 |
 | react              | 7100 | React 19 + Vite 8 (`bundler-plugin/vite`)     | ESM sandbox                      |
 | vue                | 7101 | Vue 3.5 + Vite 8 (`bundler-plugin/vite`)      | ESM sandbox                      |
 | webpack            | 7102 | React 19 + webpack 5 (`QiankunWebpackPlugin`) | classic (window library)         |
@@ -28,8 +31,8 @@ pnpm start:example
 ```
 
 This builds the workspace packages and starts every app's dev server in parallel. Open
-http://localhost:7099 for the React host, http://localhost:7105 for the Vue host, or
-http://localhost:7103 for the standalone sandbox lab. The examples consume `qiankun`,
+http://localhost:7099 for the React host, http://localhost:7105 for the Vue host,
+http://localhost:7107 for the Angular host, or http://localhost:7103 for the standalone sandbox lab. The examples consume `qiankun`,
 `@qiankunjs/react`, `@qiankunjs/vue` and `@qiankunjs/bundler-plugin` via `workspace:*`, so they always
 demo the in-repo code — rebuild packages (`pnpm build:packages`) after changing them.
 
@@ -63,7 +66,7 @@ render at once; reload the page to watch the cold stream again.
 
 ## Language switching, and what it demonstrates
 
-Either shell switches between English and 简体中文 from the toolbar in its top-right corner, and the
+Every shell switches between English and 简体中文 from the toolbar in its top-right corner, and the
 choice reaches the micro apps: **the shell's locale is just a prop**. Every micro app implements the
 `update` lifecycle, so switching language re-renders them in place — leave the counter at 3, switch
 language, and it is still 3. That is the visible difference between `update` and a remount.
@@ -75,6 +78,8 @@ worth knowing because getting it wrong is silent:
   `locale={locale}` straight to `<MicroApp />`.
 - **Vue** (`examples/vue-host`) collects them in one wrapper, so the shell passes
   `:app-props="{ theme, locale }"`.
+- **Angular** (`examples/angular-host`) has no binding, so its stage component passes the props
+  to `loadMicroApp` at mount and forwards later changes through the returned handle's `update`.
 
 Each app owns its own translations — micro apps are independent deployables and none of them import
 the shell's table. The no-build app has no framework to diff with, so its `update` repaints wholesale
@@ -117,6 +122,7 @@ Where dev gives each app its own origin, the deployed site is one origin laid ou
 | ---------------------- | ------------------------------------------------------ |
 | `/`                    | the React shell                                        |
 | `/vue-host/`           | the Vue shell                                          |
+| `/angular-host/`       | the Angular shell                                      |
 | `/apps/<name>/`        | the micro apps, served with `Access-Control-Allow-Origin: *` |
 | `/standalone-sandbox/` | the sandbox-only lab                                   |
 

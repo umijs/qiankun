@@ -18,7 +18,7 @@ qiankun/
 │   └── bundler-plugin/  # Webpack(4/5) + Vite plugins
 ├── skills/              # Agent skills (`npx skills add umijs/qiankun`) — content only, no build/publish
 ├── e2e/                 # Playwright against BUILT dist      → e2e/README.md
-├── examples/            # Hosts (main = react, vue-host = vue) + sub-apps
+├── examples/            # Hosts (main = react, vue-host = vue, angular-host = angular) + sub-apps
 └── docs/                # VitePress site + README rules      → docs/AGENTS.md
 ```
 

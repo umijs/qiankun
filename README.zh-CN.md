@@ -124,7 +124,7 @@ export async function unmount() {
 
 ## 💿 示例
 
-所有示例都已部署在 **[examples.qiankunjs.com](https://examples.qiankunjs.com)**，可直接在线体验：两个主应用外壳（React 与 Vue）加载同一组四个微应用，全部开启 JS 沙箱和样式隔离，另有一个[独立沙箱实验室](https://examples.qiankunjs.com/standalone-sandbox/)。每个微应用都带有「隔离实验室」，直观演示沙箱到底隔离了什么：全局变量、泄漏的定时器、注入的样式。外壳支持中英文切换，语言选择会作为 prop 传递给微应用——它们通过 `update` 生命周期重新渲染，而不是重新挂载。
+所有示例都已部署在 **[examples.qiankunjs.com](https://examples.qiankunjs.com)**，可直接在线体验：三个主应用外壳（React、Vue 与 Angular）加载同一组五个微应用，全部开启 JS 沙箱和样式隔离，另有一个[独立沙箱实验室](https://examples.qiankunjs.com/standalone-sandbox/)。每个微应用都带有「隔离实验室」，直观演示沙箱到底隔离了什么：全局变量、泄漏的定时器、注入的样式。外壳支持中英文切换，语言选择会作为 prop 传递给微应用——它们通过 `update` 生命周期重新渲染，而不是重新挂载。
 
 本地运行：
 
@@ -135,7 +135,7 @@ pnpm install
 pnpm start:example
 ```
 
-该命令会构建 workspace 内的所有包并并行启动全部示例应用——React 外壳在 http://localhost:7099，Vue 外壳在 http://localhost:7105。各应用分别演示什么见 [examples/README.md](./examples/README.md)。
+该命令会构建 workspace 内的所有包并并行启动全部示例应用——React 外壳在 http://localhost:7099，Vue 外壳在 http://localhost:7105，Angular 外壳在 http://localhost:7107。各应用分别演示什么见 [examples/README.md](./examples/README.md)。
 
 ![](./examples/example.zh-CN.gif)
 

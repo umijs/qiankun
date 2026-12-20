@@ -7,6 +7,7 @@
  *
  *   /                     the React shell (examples/main)
  *   /vue-host/            the Vue shell
+ *   /angular-host/        the Angular shell
  *   /apps/<name>/         the micro apps the shells mount
  *   /standalone-sandbox/  the sandbox-only lab
  *
@@ -33,6 +34,7 @@ const siteDir = join(repoRoot, 'dist-examples');
 const SHELLS = [
   { dir: 'main', base: '/', mount: '.', label: 'React shell' },
   { dir: 'vue-host', base: '/vue-host/', mount: 'vue-host', label: 'Vue shell' },
+  { dir: 'angular-host', base: '/angular-host/', mount: 'angular-host', label: 'Angular shell' },
 ];
 
 /** Micro apps, in the order the shells list them. `dir` is under examples/, `name` is the path segment. */

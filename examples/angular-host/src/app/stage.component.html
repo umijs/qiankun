@@ -1,0 +1,60 @@
+<section class="stage" aria-label="micro app stage">
+  <header class="stage-head">
+    <div>
+      <h1>{{ app().label }}</h1>
+      <p class="mono">{{ app().stack[locale()] }} · {{ app().loadingPath }} · {{ messages().entry }} {{ app().entry }}</p>
+    </div>
+    <app-trigram
+      [sandbox]="info().sandbox && status() === 'mounted'"
+      [styles]="info().styleIsolation && status() === 'mounted'"
+      [mounted]="status() === 'mounted'"
+    />
+  </header>
+
+  <div class="props-bar">
+    <button type="button" class="mono" (click)="toggleTheme()">appProps.theme = "{{ theme() }}"</button>
+    <p class="mono">{{ messages().propsChannelNote }}</p>
+  </div>
+
+  <div class="frame">
+    <span class="tick tl"></span><span class="tick tr"></span><span class="tick bl"></span><span class="tick br"></span>
+
+    <div class="frame-head mono">
+      <span>
+        @if (info().name) {
+          {{ 'data-name="' + info().name + '" · qiankun v' + (info().version ?? '…') }}
+        } @else {
+          {{ messages().containerIdle }}
+        }
+        @if (info().mountTimes) {
+          {{ '· ' + messages().mount + ' #' + info().mountTimes }}
+        }
+      </span>
+      <span class="status" [class.ok]="status() === 'mounted'" [class.bad]="status() === 'failed'" [class.pending]="status() === 'mounting'">
+        <span class="status-dot" aria-hidden="true"></span>
+        {{ statusLabel() }}
+      </span>
+    </div>
+
+    <div class="stage-body">
+      <div #container class="stage-container"></div>
+
+      @if (loading()) {
+        @if (app().loadingPath === 'streamed') {
+          <!-- the streamed app paints while it is still mounting, a covering veil would hide
+               exactly what it demonstrates, so it gets a corner tag instead -->
+          <div class="corner-tag">{{ messages().streamingIn }}</div>
+        } @else {
+          <div class="veil">{{ messages().crossingBoundary }}</div>
+        }
+      }
+
+      @if (errorMessage() !== null) {
+        <div class="failure">
+          <p class="label">{{ messages().mountFailed }}</p>
+          <p class="message">{{ errorMessage() }}</p>
+        </div>
+      }
+    </div>
+  </div>
+</section>

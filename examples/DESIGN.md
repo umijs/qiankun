@@ -90,6 +90,7 @@ none of them import the shell's table. The locale itself travels as a prop (see 
 | -------- | ---- | ---------------------------------------- | ----------------------- |
 | main     | 7099 | React 19 + Vite 8 + Tailwind 4           | host (`@qiankunjs/react`) |
 | vue-host | 7105 | Vue 3.5 + Vite 8                         | host (`@qiankunjs/vue`)   |
+| angular-host | 7107 | Angular 22 + Vite 8                      | host (core APIs)          |
 | react    | 7100 | React 19 + Vite 8 (`bundler-plugin/vite`) | ESM sandbox             |
 | vue      | 7101 | Vue 3.5 + Vite 8 (`bundler-plugin/vite`)  | ESM sandbox             |
 | webpack  | 7102 | React 19 + webpack 5 (`QiankunWebpackPlugin`) | classic (window library) |
@@ -99,9 +100,10 @@ All examples are pnpm workspace members and consume `qiankun` / `@qiankunjs/reac
 `@qiankunjs/bundler-plugin` via `workspace:*`, so they always demo the in-repo code. Sandbox is
 explicitly enabled (`sandbox: true`) and style isolation on (`styleIsolation: true`) for every app.
 
-Both shells mount micro apps with `<MicroApp />` from the bindings we ship — `main` through
+Both binding shells mount micro apps with `<MicroApp />` from the bindings we ship — `main` through
 `@qiankunjs/react`, `vue-host` through `@qiankunjs/vue` — one instance inside the stage frame, named by
-the active route. Loading and failure states are the component's `loader` / `errorBoundary` slots, so the
+the active route. `angular-host` mounts through the core `loadMicroApp` API instead (no Angular
+binding is published) and carries the same stage frame and tokens. Loading and failure states are the component's `loader` / `errorBoundary` slots, so the
 stage veil and the mount-failed panel are dressed slots rather than shell-owned state.
 
 `main` is the full shell and owns the signature elements below. `vue-host` is deliberately slim: it carries
