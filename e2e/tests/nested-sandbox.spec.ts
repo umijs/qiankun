@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { loadApp, readMainRealmGlobal, unmountApp } from './helpers';
 
 const OUTER_STYLE = 'rgb(41, 42, 43)';

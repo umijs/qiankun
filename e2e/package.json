@@ -6,12 +6,20 @@
   "scripts": {
     "build:fixtures": "node scripts/build-fixtures.mjs",
     "test:e2e": "pnpm run build:fixtures && playwright test --project=chromium",
+    "test:e2e:coverage": "node scripts/run-e2e-coverage.mjs",
     "test:e2e:all": "pnpm run build:fixtures && playwright test",
     "test:e2e:ui": "pnpm run build:fixtures && playwright test --ui"
   },
   "devDependencies": {
+    "@bcoe/v8-coverage": "^1.0.2",
+    "@jridgewell/remapping": "^2.3.5",
     "@playwright/test": "^1.61.1",
     "@typescript/native": "npm:typescript@~7.0.2",
+    "acorn": "^8.17.0",
+    "ast-v8-to-istanbul": "^1.1.1",
+    "istanbul-lib-coverage": "^3.2.2",
+    "istanbul-lib-report": "^3.0.1",
+    "istanbul-reports": "^3.2.0",
     "qiankun": "workspace:*",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "^8.1.5"

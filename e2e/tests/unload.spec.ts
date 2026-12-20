@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { SUB_APP_ENTRIES } from '../ports';
 import { countLiveCompartments, type E2EWindow, FIREFOX_ESM_LIMITATION, loadApp, readMainRealmGlobal } from './helpers';
 

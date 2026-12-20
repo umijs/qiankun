@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { SUB_APP_ENTRIES } from '../ports';
 import { type E2EWindow, loadApp, readMainRealmGlobal } from './helpers';
 

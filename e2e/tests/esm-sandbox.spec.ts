@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { PORTS } from '../ports';
 import {
   FIREFOX_ESM_LIMITATION,

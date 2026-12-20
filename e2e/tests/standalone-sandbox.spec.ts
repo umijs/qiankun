@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './test';
 import { PORTS } from '../ports';
 
 const STANDALONE_ORIGIN = `http://localhost:${PORTS['standalone-sandbox']}`;
