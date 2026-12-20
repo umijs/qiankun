@@ -1,5 +1,17 @@
 # @qiankunjs/shared
 
+## 1.1.0
+
+### Minor Changes
+
+- feat(esm-sandbox): add direct-blob topological linking, cspNonce, and modulepreload streaming (#3252)
+
+### Patch Changes
+
+- perf(shared): optimize ESM source maps, rewrite reuse, lazy global subscription, and probe safety (#3246)
+- perf(shared): optimize CSS animation namespacing, scope check, and @import prefetch (#3245)
+- perf(shared): prune unnecessary ESM redeclaration probes with sound static scanner (#3247)
+
 ## 1.0.0
 
 ### Major Changes
