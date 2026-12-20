@@ -1,0 +1,47 @@
+<div class="dashboard">
+  <!-- the sleeve watermark -->
+  <span class="watermark" aria-hidden="true">乾坤</span>
+
+  <header class="hero">
+    <p class="eyebrow mono">{{ messages().introEyebrow }}</p>
+    <h1>{{ messages().introTitle }}</h1>
+    <p class="lede">{{ messages().introLede }}</p>
+  </header>
+
+  <section class="registry" aria-label="registered micro apps">
+    <div class="registry-head">
+      <h2>{{ messages().appRegistry }}</h2>
+      <span class="mono">loadMicroApp · sandbox: on · style isolation: on</span>
+    </div>
+    <ul>
+      @for (app of apps; track app.name) {
+        <li>
+          <a [href]="app.path" (click)="navigate($event, app.path)">
+            <span class="dot" [style.backgroundColor]="app.accent"></span>
+            <span class="identity">
+              <span class="label">{{ app.label }}</span>
+              <span class="name mono">{{ app.name }}</span>
+            </span>
+            <span class="stack">{{ app.stack[locale()] }}</span>
+            <span class="entry mono">{{ app.entry }}</span>
+            <span class="pill mono" [class.esm]="app.loadingPath === 'esm sandbox'">{{ app.loadingPath }}</span>
+            <span class="arrow">→</span>
+          </a>
+        </li>
+      }
+    </ul>
+  </section>
+
+  <section class="realm" aria-label="host realm check">
+    <div>
+      <h2>{{ messages().hostRealmCheck }}</h2>
+      <p>
+        {{ realmBody()[0] }}<code class="mono">window.__SANDBOX_PROBE__</code>{{ realmBody()[1] }}
+      </p>
+    </div>
+    <div class="realm-value">
+      <code class="mono" [class.ok]="clean()" [class.bad]="!clean()">{{ probe() }}</code>
+      <p class="mono">{{ clean() ? messages().membraneHolds : messages().sandboxBreached }}</p>
+    </div>
+  </section>
+</div>

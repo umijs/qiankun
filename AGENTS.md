@@ -20,7 +20,7 @@ qiankun/
 │   └── bundler-plugin/  # Webpack(4/5) + Vite plugins: mark entry script, fix output library
 ├── skills/              # Agent skills (installed by users via `npx skills add umijs/qiankun`) — content, not code: no build/publish
 ├── e2e/                 # Playwright, runs against BUILT dist → e2e/README.md
-├── examples/            # Runnable demos: two hosts (main = @qiankunjs/react, vue-host = @qiankunjs/vue) + react/vue/purehtml/webpack
+├── examples/            # Runnable demos: three hosts (main = @qiankunjs/react, vue-host = @qiankunjs/vue, angular-host = core APIs) + react/vue/purehtml/webpack
 └── docs/                # VitePress site
 ```
 
