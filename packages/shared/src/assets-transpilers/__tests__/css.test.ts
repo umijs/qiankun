@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { isScopedStyleText, namespaceAnimations } from '../css';
 import { transpileStyleRule, transpileStyleText } from '../style';

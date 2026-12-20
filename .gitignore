@@ -18,6 +18,7 @@ es
 lib
 package-lock.json
 .eslintcache
+.prettiercache
 .history
 .worktrees
 .now

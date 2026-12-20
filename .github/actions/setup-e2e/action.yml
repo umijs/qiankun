@@ -23,11 +23,13 @@ runs:
         node-version: lts/*
         cache: "pnpm"
 
-    - run: pnpm install
+    - run: pnpm install --frozen-lockfile
+      env:
+        HUSKY: "0"
       shell: bash
 
     - name: Build packages
-      run: pnpm run build
+      run: pnpm run build:packages
       shell: bash
 
     - name: Get Playwright environment
@@ -37,16 +39,38 @@ runs:
         echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
         . /etc/os-release
         echo "platform=${ID}-${VERSION_ID}" >> "$GITHUB_OUTPUT"
+        if [[ "${{ inputs.browsers }}" == "chromium" ]]; then
+          echo "variant=shell" >> "$GITHUB_OUTPUT"
+        else
+          echo "variant=full" >> "$GITHUB_OUTPUT"
+        fi
       shell: bash
 
     - name: Cache Playwright browsers
+      id: playwright-cache
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/.cache/ms-playwright
         # WebKit uses the same revision directory for different Ubuntu binaries.
-        key: ${{ inputs.cache-key-prefix }}-${{ steps.playwright-version.outputs.platform }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
+        key: ${{ inputs.cache-key-prefix }}-${{ steps.playwright-version.outputs.variant }}-${{ steps.playwright-version.outputs.platform }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
 
     - name: Install Playwright browsers
       working-directory: e2e
-      run: npx playwright install --with-deps ${{ inputs.browsers }}
+      run: |
+        if [[ "${{ inputs.browsers }}" != "chromium" ]]; then
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
+            npx playwright install ${{ inputs.browsers }}
+          fi
+          npx playwright install-deps ${{ inputs.browsers }}
+        else
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
+            npx playwright install --only-shell chromium
+          fi
+          # ubuntu-24.04 runners preinstall Chromium's system libraries; skip the ~17s apt-get
+          # round-trip unless the cached headless shell is missing or has unresolved shared libs.
+          headless_bin=$(find "$HOME/.cache/ms-playwright" -maxdepth 4 -type f \( -name "headless_shell" -o -name "chrome-headless-shell" \) 2>/dev/null | head -n 1)
+          if [[ -z "$headless_bin" || ! -x "$headless_bin" ]] || ldd "$headless_bin" 2>&1 | grep -q "not found"; then
+            npx playwright install-deps chromium
+          fi
+        fi
       shell: bash

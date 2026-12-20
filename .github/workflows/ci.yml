@@ -10,6 +10,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HUSKY: "0"
+
 jobs:
   build-check-and-lint:
     runs-on: ubuntu-latest
@@ -30,22 +37,52 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: "pnpm"
 
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
 
       - name: TS Build Check
         run: pnpm run build
 
-      - name: Run eslint
-        run: pnpm run eslint
+      - name: Cache lint and format metadata
+        if: matrix.node-version == 'lts/*'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .eslintcache
+            .prettiercache
+          key: lint-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', '.prettierrc', '.prettierignore') }}-${{ github.sha }}
+          restore-keys: |
+            lint-cache-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'eslint.config.mjs', '.prettierrc', '.prettierignore') }}-
 
-      - name: Run prettier
-        run: pnpm run prettier:check
+      - name: Lint and format check
+        if: matrix.node-version == 'lts/*'
+        run: >
+          node scripts/run-parallel.mjs "ESLint=pnpm exec eslint --cache packages/" "Prettier=pnpm exec prettier --cache --cache-location .prettiercache -c ."
+
+  docs-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Use Node.js lts/*
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: "pnpm"
+
+      - run: pnpm install --frozen-lockfile
 
       - name: Doc Build check
         run: pnpm run docs:build
 
   unit-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
 
     strategy:
       matrix:
@@ -63,10 +100,57 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: "pnpm"
 
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
+
+      - name: Run unit test with coverage
+        if: matrix.node-version == 'lts/*'
+        run: pnpm run test:release-scripts && pnpm --filter @qiankunjs/bundler-plugin run prepare:test && pnpm exec vitest run --project packages --coverage
+
+      - name: Upload coverage to Codecov
+        if: matrix.node-version == 'lts/*'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          name: packages
+          files: ./coverage/lcov.info
+          disable_search: true
+          use_oidc: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          fail_ci_if_error: false
 
       - name: Run unit test
-        run: pnpm run test
+        if: matrix.node-version != 'lts/*'
+        run: pnpm run test:release-scripts && pnpm --filter @qiankunjs/bundler-plugin run prepare:test && pnpm exec vitest run --project packages
+
+  unit-test-single-spa:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+
+      - name: Use Node.js lts/*
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: lts/*
+          cache: "pnpm"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Run single-spa unit tests with coverage
+        run: pnpm exec vitest run --project single-spa --coverage
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          name: single-spa
+          files: ./coverage/lcov.info
+          disable_search: true
+          use_oidc: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          fail_ci_if_error: false
 
   e2e-test:
     # Keep the PR suite on the same OS as the full browser matrix.
