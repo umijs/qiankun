@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { IndexHtmlTransformContext, UserConfig } from 'vite';
 import { qiankun } from '../src/vite';

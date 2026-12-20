@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * @author Kuitos
  * @since 2024-03-05

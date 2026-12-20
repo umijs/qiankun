@@ -44,6 +44,12 @@ export default defineConfig({
     onUnhandledError(error) {
       return typeof error === 'object' && 'appOrParcelName' in error ? false : undefined;
     },
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'lcov'],
+      include: ['packages/**/src/**/*.{ts,tsx}'],
+      exclude: ['**/__tests__/**', '**/*.{test,spec}.{ts,tsx}', '**/*.d.ts', '**/writable-dom/**', '**/dist/**'],
+    },
     // Vitest 4 replaces vitest.workspace.ts with projects. Package scripts also discover this root
     // config, so only enable workspace project discovery when Vitest itself starts at the repo root.
     ...(isWorkspaceRoot

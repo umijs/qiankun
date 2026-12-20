@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { rebindTarget2Fn } from '../core/utils';
 import { isConstructable, isPropertyFrozen } from '../utils';

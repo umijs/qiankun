@@ -1,6 +1,8 @@
 packages:
   - "packages/*"
   - "packages/ui-bindings/*"
+  - "packages/bundler-plugin/tests/webpack4"
+  - "packages/bundler-plugin/tests/webpack5"
   - "benchmark"
   - "e2e"
   - "examples/*"
@@ -16,6 +18,7 @@ allowBuilds:
   core-js: true
   core-js-pure: true
   esbuild: true
+  fsevents: false
   less: true
   vue-demi: true
 minimumReleaseAgeExclude:
