@@ -1,0 +1,61 @@
+<div class="shell">
+  <aside>
+    <a class="brand" [href]="home" (click)="navigate($event, home)">
+      <span class="seal" aria-hidden="true">乾坤</span>
+      <span>
+        <strong>qiankun</strong>
+        <small class="mono">{{ messages().shellSubtitle }}</small>
+      </span>
+    </a>
+
+    <nav>
+      <a [href]="home" (click)="navigate($event, home)" [class.active]="router.path() === home" [attr.aria-current]="router.path() === home ? 'page' : null">
+        <span>
+          <span class="label">{{ messages().dashboard }}</span>
+          <span class="sub">{{ messages().dashboardSub }}</span>
+        </span>
+      </a>
+
+      <p class="nav-group mono">{{ messages().microApps }}</p>
+
+      @for (app of apps; track app.name) {
+        <a
+          [href]="app.path"
+          (click)="navigate($event, app.path)"
+          [class.active]="router.path().startsWith(app.path)"
+          [attr.aria-current]="router.path().startsWith(app.path) ? 'page' : null"
+        >
+          <span class="dot" [style.backgroundColor]="app.accent"></span>
+          <span>
+            <span class="label">{{ app.label }}</span>
+            <span class="sub">{{ app.stack[locale()] }}</span>
+          </span>
+          <span class="tag mono">{{ loadingTag[app.loadingPath] }}</span>
+        </a>
+      }
+    </nav>
+
+    <footer class="mono">
+      @for (shell of siblingShells; track shell.href) {
+        <a [href]="shell.href">{{ shell.label }} · {{ shell.sub }} ↗</a>
+      }
+      <a href="https://github.com/umijs/qiankun" target="_blank" rel="noreferrer">umijs/qiankun ↗</a>
+    </footer>
+  </aside>
+
+  <main>
+    <div class="toolbar">
+      <button type="button" class="locale mono" [attr.aria-label]="messages().localeSwitchLabel" (click)="toggleLocale()">
+        {{ messages().localeName }}
+      </button>
+    </div>
+
+    <!-- deliberately not keyed: keeping one stage alive lets it handle the app switch itself,
+         which is the path worth exercising -->
+    @if (activeApp(); as app) {
+      <app-stage [app]="app" />
+    } @else {
+      <app-dashboard />
+    }
+  </main>
+</div>

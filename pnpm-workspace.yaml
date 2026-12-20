@@ -12,11 +12,14 @@ peerDependencyRules:
 overrides:
   lodash: 4.18.1
 allowBuilds:
+  "@parcel/watcher": true
   "@swc/core": true
   core-js: true
   core-js-pure: true
   esbuild: true
   less: true
+  lmdb: true
+  msgpackr-extract: true
   vue-demi: true
 minimumReleaseAgeExclude:
   - "@eslint-react/ast@5.17.1"
