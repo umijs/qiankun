@@ -87,7 +87,7 @@
     "packages/**/{src,types}/**/*.{ts,tsx}": ["eslint --cache --fix"],
     "packages/**/*.d.ts": ["eslint --ext .ts"]
   },
-  "packageManager": "pnpm@11.13.1+sha512.b2fc7683b8a6525414e7d13e1ba28caaddde96bf66ec540bfaeb7e702b81f3e0be4d1f295edf7f9fe0396740a8dce4509c582ddf79891f4543fea32d37645f25",
+  "packageManager": "pnpm@11.29.1+sha512.c13adfdbf6ba9addb9714ca4dc9538819d49c16ed3f142ff1d509c259df825378f6884aa6c673b0c67ded5d08e7ca5e052393a4d638f72ef3981472989836c73",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/"
   }
