@@ -50,8 +50,8 @@ Open **http://localhost:7099**. The page now contains the independently served m
 
 For the skill's installation details, coverage, and what it generates, see [Agent skill](/ecosystem/agent-skill).
 
-::: warning Firefox and ESM applications
-The ESM sandbox depends on dynamically injected import maps, which Firefox does not currently support. Use a Chromium-based browser or Safari for this guide. Classic micro-apps are unaffected.
+::: info Firefox and ESM applications
+Acyclic ESM micro-apps run directly in Firefox. If a micro-app or any of its lazy chunks contains static circular dependencies or typed static imports, it still requires dynamic multiple import maps, which Firefox does not enable by default. See [Browser support](/guide/browser-support); Classic micro-apps are unaffected.
 :::
 
 ## How the main app controls the micro-app

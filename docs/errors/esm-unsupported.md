@@ -4,9 +4,9 @@
 
 ## Cause
 
-The browser failed the ESM sandbox's dynamic multiple-import-map check. In a separate same-origin iframe, qiankun injects an import map and executes a module, then adds a second map and executes another module. A module loading failure in either step produces this error.
+The browser failed the ESM sandbox's dynamic multiple-import-map check. When a micro-app's module graph contains static circular dependencies or typed static imports (`with { type: 'json' | 'css' }`), the ESM sandbox falls back to dynamic import maps. In a separate same-origin iframe, qiankun injects an import map and executes a module, then adds a second map and executes another module. A module loading failure in either step produces this error.
 
-The check runs before fetching, rewriting, or executing the micro-app's ESM modules. Its result is reused within the host document. Classic scripts do not trigger the check.
+The check runs lazily only when a module graph requires dynamic import maps, and its result is reused within the host document. Classic scripts and acyclic ESM module graphs do not trigger the check.
 
 ## Troubleshooting
 
@@ -16,7 +16,7 @@ The check runs before fetching, rewriting, or executing the micro-app's ESM modu
 
 ## Solution
 
-Use a supported browser, or provide a Classic build entry for the host to select. qiankun 3.0 provides no ESM sandbox fallback. Disabling the sandbox does not preserve isolation as a compatibility fallback. Do not require users to change experimental browser preferences.
+Use a browser that supports dynamic multiple import maps, remove static circular dependencies and typed static imports from the micro-app (including lazy chunks), or provide a Classic build entry for the host to select. qiankun 3.0 provides no dynamic import-map shim fallback. Disabling the sandbox does not preserve isolation as a compatibility fallback. Do not require users to change experimental browser preferences.
 
 If the check cannot finish, qiankun reports [esm-capability-check-failed: ESM capability check could not complete](/errors/esm-capability-check-failed).
 

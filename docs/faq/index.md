@@ -40,7 +40,7 @@ Follow [Enable style isolation](/cookbook/enable-style-isolation) for the steps 
 
 ## Which browsers are supported?
 
-See [Browser support](/guide/browser-support) for the full capability-to-browser matrix. In short: [`isRuntimeCompatible()`](/api/is-runtime-compatible) checks only the base runtime requirements — `Proxy`, `TransformStream`, and `URL.createObjectURL` — while native ESM additionally needs dynamic import maps and style isolation needs CSS `@scope`, so evaluate each capability you enable separately.
+See [Browser support](/guide/browser-support) for the full capability-to-browser matrix. In short: [`isRuntimeCompatible()`](/api/is-runtime-compatible) checks only the base runtime requirements — `Proxy`, `TransformStream`, and `URL.createObjectURL` — while native ESM requires dynamic multiple import maps only when static circular dependencies or typed static imports are present, and style isolation needs CSS `@scope`, so evaluate each capability you enable separately.
 
 ## Why does entry code not run again on remount?
 

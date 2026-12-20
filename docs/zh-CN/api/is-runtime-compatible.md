@@ -57,9 +57,9 @@ if (!isRuntimeCompatible()) {
 - 可选[样式隔离](/zh-CN/concepts/style-isolation)所需的 CSS `@scope`；
 - Content Security Policy、CORS 响应头、入口地址或资源是否可用。
 
-原生 ESM 执行路径需要动态注入多个 import map。即使 `isRuntimeCompatible()` 返回 `true`，Firefox 默认也不支持该能力。需要支持 Firefox 时，应改用 Classic 脚本方式交付（例如 Webpack 构建产物）。
+原生 ESM 路径在模块图无环时通过 `blob:` URL 直连，可在包括 Firefox 在内的现代浏览器中运行；但一旦模块图包含静态循环依赖或带类型静态导入，就会回退到动态注入多个 import map。即使 `isRuntimeCompatible()` 返回 `true`，Firefox 默认也不支持该回退路径。需要稳定支持 Firefox 且无法保证无环时，应改用 Classic 脚本方式交付（例如 Webpack 构建产物）。
 
-ESM 沙箱会在首次加载模块前单独执行异步能力检测，通过 `mountPromise` 报告失败；该检测不改变本函数的返回值。检测方式见[浏览器支持](/zh-CN/guide/browser-support#esm-加载前检测)。
+当模块图需要动态 import map 时，ESM 沙箱会在注入前单独执行异步能力检测，并通过 `mountPromise` 报告失败；该检测不改变本函数的返回值。检测方式与兼容边界见[浏览器支持](/zh-CN/guide/browser-support#esm-加载前检测)。
 
 ## 相关内容
 

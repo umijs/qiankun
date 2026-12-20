@@ -78,6 +78,6 @@ So qiankun mounts a micro-app into the main page instead. The applications share
 
 qiankun 3 keeps the HTML-entry and lifecycle model while adding a rewritten runtime with native ESM support. If you are upgrading from 2.x, read [Migrate from qiankun 2.x](/cookbook/migrate-from-2x) for the changed defaults and types.
 
-The runtime requires a modern browser. ESM-sandbox applications currently need a browser that supports dynamically injected import maps; see [Browser support](/guide/browser-support) before choosing browser targets.
+The runtime requires a modern browser. With the ESM sandbox, acyclic module graphs run in mainstream modern browsers, while graphs with static circular dependencies or typed static imports also require dynamic multiple import maps; see [Browser support](/guide/browser-support) before choosing browser targets.
 
 Ready to try it? Follow [Getting started](/guide/getting-started), or use the [manual tutorial](/tutorial/) to build both applications yourself.
