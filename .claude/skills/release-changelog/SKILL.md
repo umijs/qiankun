@@ -1,13 +1,13 @@
 ---
 name: release-changelog
-description: Polish a published qiankun GitHub Release's aggregated notes into a bilingual (English then Chinese) write-up with an agent. Use after a release goes out — turning the mechanically-aggregated, per-package release notes into a clean, human-readable, English + Chinese write-up (highlights, de-duped cross-package lines, clearer wording) via `gh release edit`. Triggers include "polish the release notes", "clean up the GitHub release", "improve the changelog for the latest release".
+description: Polish a published qiankun GitHub Release's aggregated notes into a bilingual (Chinese then English) write-up with an agent. Use after a release goes out — turning the mechanically-aggregated, per-package release notes into a clean, human-readable, Chinese + English write-up (highlights, de-duped cross-package lines, clearer wording) via `gh release edit`. Triggers include "polish the release notes", "clean up the GitHub release", "improve the changelog for the latest release".
 ---
 
 # Release changelog
 
 Qiankun releases are commit-driven: CI auto-derives changesets from Conventional Commits, changesets writes each sub-package's own `CHANGELOG.md` (so npm shows a per-package changelog), and on publish `scripts/generate-release-notes.mjs` aggregates those into **one GitHub Release** per version.
 
-That aggregated Release is **mechanical** (raw per-package changelog lines). This skill polishes it into a human-readable, **bilingual** write-up — an English version on top, a Chinese version below — after the fact, directly on the GitHub Release, without touching any committed changelog. Read `.changeset/README.md` for the surrounding flow.
+That aggregated Release is **mechanical** (raw per-package changelog lines). This skill polishes it into a human-readable, **bilingual** write-up — a Chinese version on top, an English version below — after the fact, directly on the GitHub Release, without touching any committed changelog. Read `.changeset/README.md` for the surrounding flow.
 
 ## When to run
 
@@ -28,16 +28,17 @@ After a release has been published (the "Version Packages" PR was merged and CI 
 
 3. **Polish** the notes, keeping the per-package structure so consumers still see each sub-package and its version. Polishing means:
    - Lead with a short **Highlights** list (2–5 bullets) when the release has notable user-facing changes; skip it for small patch releases.
+   - Prefix each bullet with a matching change-type emoji for quick scanning (e.g. `✨` feature, `🐛` bug fix, `⚡` performance, `💥` breaking change).
    - Rewrite terse lines into clear, user-facing wording; keep the `(#PR)` reference at the end of each line.
    - De-duplicate: a change that touched many packages is often better stated once under the facade `qiankun` section than repeated under every package.
    - Drop noise (pure "Updated dependencies" internal bumps).
 
-4. **Produce a bilingual document** — the full **English** version first, then the full **简体中文** version, separated by a `---` rule. Keep the identical per-package structure and `(#PR)` references in both halves; translate the prose (highlights, descriptions), never the package names, versions, or PR numbers. Template:
+4. **Produce a bilingual document** — the full **简体中文** version first, then the full **English** version, separated by a `---` rule. Keep the identical per-package structure and `(#PR)` references in both halves; translate the prose (highlights, descriptions), never the package names, versions, or PR numbers. Template:
 
    ```markdown
-   <!-- English -->
+   <!-- 简体中文 -->
 
-   ## Highlights
+   ## 更新亮点
 
    - ...
 
@@ -47,9 +48,9 @@ After a release has been published (the "Version Packages" PR was merged and CI 
 
    ---
 
-   <!-- 简体中文 -->
+   <!-- English -->
 
-   ## 更新亮点
+   ## Highlights
 
    - ...
 
