@@ -322,7 +322,7 @@ export default withMermaid(
     lastUpdated: true,
     metaChunk: true,
     // Local design drafts are gitignored and must stay out of the built site and search.
-    srcExclude: ['rfcs/**'],
+    srcExclude: ['rfcs/**', 'AGENTS.md'],
 
     transformPageData(pageData, { siteConfig }) {
       const isZh = pageData.relativePath.startsWith('zh-CN/')
