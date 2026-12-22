@@ -11,7 +11,7 @@ export type MicroAppLinkProps = Omit<React.AnchorHTMLAttributes<HTMLAnchorElemen
 export const MicroAppLink = forwardRef<HTMLAnchorElement, MicroAppLinkProps>(
   ({ to, replace = false, className, activeClassName, onClick, ...anchorProps }, ref) => {
     const [locationHref, setLocationHref] = useState(() => {
-      /* v8 ignore next */
+      /* v8 ignore next -- SSR fallback unreachable in Chromium */
       return typeof window === 'undefined' ? undefined : window.location.href;
     });
 

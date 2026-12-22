@@ -42,7 +42,10 @@ function probeEsmSupport(targetDocument: Document, cspNonce?: string): Promise<P
     const urls: string[] = [];
     const scripts: HTMLScriptElement[] = [];
     let probeDocument: Document | null = null;
+    let settled = false;
     const finish = (result?: ProbeResult) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       probeDocument?.removeEventListener('securitypolicyviolation', onPolicyViolation);
       scripts.forEach((script) => {
@@ -104,6 +107,7 @@ function probeEsmSupport(targetDocument: Document, cspNonce?: string): Promise<P
           );
           script.onerror = unsupported;
           script.onload = () => {
+            if (settled) return;
             // A module's load event alone does not prove that its graph evaluated successfully.
             if (Reflect.get(probeWindow, '__qiankunEsmCapabilityStep__') !== step) {
               unsupported();

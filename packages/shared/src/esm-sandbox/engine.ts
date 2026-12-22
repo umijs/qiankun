@@ -1011,12 +1011,13 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private async collectGraph(module: Module, acc = new Map<string, Module>()): Promise<Map<string, Module>> {
+    if (acc.has(module.cacheKey)) return acc;
     acc.set(module.cacheKey, module);
     await Promise.all(
       module.source.deps.map(async (dep) => {
         const child = await this.ensureModule(dep, [], module.loadContext);
         module.resolvedDeps.set(dep, child);
-        if (!acc.has(child.cacheKey)) await this.collectGraph(child, acc);
+        await this.collectGraph(child, acc);
       }),
     );
     return acc;
@@ -1187,6 +1188,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         module.pendingTypedEntries.clear();
       }
       pendingCycleMappings.forEach((child, specifier) => {
+        // non-null: SCC post-order linking finalizes every child's moduleUrl before import-map assembly
         importMapEntries[specifier] = child.moduleUrl!;
       });
     }
@@ -1224,6 +1226,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   private async executeModule(module: Module): Promise<ModuleNamespace> {
     this.assertAlive();
     if (module.namespace !== undefined) return module.namespace;
+    // non-null: prepareModule always finalizes moduleUrl before executeModule is called
     const namespace = await this.moduleImporter(module.moduleUrl!);
     this.assertAlive();
     return namespace;

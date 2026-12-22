@@ -38,13 +38,16 @@ const holdings = new WeakMap<HTMLElement, ContainerHolding>();
  */
 const WAITING_DIAGNOSIS_DELAY = 3_000;
 
+function toAbortError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason));
+}
+
 export function acquireContainer(
   container: HTMLElement,
   appName: string,
   signal?: AbortSignal,
 ): Promise<ContainerHold> {
-  if (signal?.aborted)
-    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
+  if (signal?.aborted) return Promise.reject(toAbortError(signal.reason));
   let holding = holdings.get(container);
   if (!holding) {
     holding = { held: false, holderName: undefined, queue: [] };
@@ -74,7 +77,8 @@ export function acquireContainer(
       holding.queue.splice(holding.queue.indexOf(waiter), 1);
       /* v8 ignore if -- dev-only timer cleanup */
       if (waitingDiagnosisTimer !== undefined) clearTimeout(waitingDiagnosisTimer);
-      reject(signal!.reason as Error);
+      // non-null: cancel is only attached when signal is provided
+      reject(toAbortError(signal!.reason));
     };
     const waiter = {
       appName,

@@ -19,7 +19,10 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
   },
   emits: ['click'],
   setup(props, { attrs, emit, slots }) {
-    const locationHref = ref(/* v8 ignore next */ typeof window === 'undefined' ? undefined : window.location.href);
+    const locationHref = ref(
+      /* v8 ignore next -- SSR fallback unreachable in Chromium */
+      typeof window === 'undefined' ? undefined : window.location.href,
+    );
     const active = computed(() => isMicroAppLinkActive(props.to, locationHref.value));
     let unsubscribe: (() => void) | undefined;
 
@@ -31,6 +34,7 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
       unsubscribe = subscribeToMicroAppLinkLocation(updateLocation);
     });
     onBeforeUnmount(() => {
+      // non-null: onMounted always registers unsubscribe before onBeforeUnmount
       unsubscribe!();
     });
 

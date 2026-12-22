@@ -218,4 +218,12 @@ describe('existing scope boundaries', () => {
     expect(isScopedStyleText(localScopeRule, root)).toBe(false);
     expect(transpileStyleRule(localScopeRule, opts)).toBe(`@scope (${root}) { ${localScopeRule} }`);
   });
+
+  it('terminates cleanly on CSS with an unclosed block comment', async () => {
+    const opts = { appName: 'app', scopeRoot: root, fetch: globalThis.fetch };
+    const css = '@keyframes spin { from { opacity: 0; } to { opacity: 1; } } .a { animation: spin 1s /* unclosed';
+    const result = await transpileStyleText(css, opts);
+    expect(result).toContain('__qk_app_spin');
+    expect(result).toContain('/* unclosed');
+  });
 });

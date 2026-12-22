@@ -79,7 +79,10 @@ export function prepareSandboxContainerName(container: HTMLElement, appName: str
   state.owners.push({ appName, token });
   container.dataset.name = appName;
 
+  let cleaned = false;
   return () => {
+    if (cleaned) return;
+    cleaned = true;
     const ownerIndex = state.owners.findIndex((owner) => owner.token === token);
     const wasCurrentOwner = ownerIndex === state.owners.length - 1;
     state.owners.splice(ownerIndex, 1);
@@ -111,13 +114,10 @@ export function prepareSandboxContainerName(container: HTMLElement, appName: str
 export function prepareSandboxContainer(container: HTMLElement, appName: string): SandboxContainerPreparation {
   const cleanupName = prepareSandboxContainerName(container, appName);
   const { cleanup: cleanupHead } = ensureSandboxContainerHead(container);
-  let cleaned = false;
 
   return {
     styleIsolation: createStyleIsolationOpts(appName),
     cleanup: () => {
-      if (cleaned) return;
-      cleaned = true;
       cleanupHead();
       cleanupName();
     },

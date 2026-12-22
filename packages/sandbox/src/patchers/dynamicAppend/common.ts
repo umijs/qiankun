@@ -477,12 +477,14 @@ export function rebuildCSSRules(
       check the spec https://www.w3.org/TR/cssom-1/#associated-css-style-sheet
        */
       if (styleSheetElement instanceof HTMLStyleElement && isStyledComponentsLike(styleSheetElement)) {
-        const cssRules = getStyledElementCSSRules(styleSheetElement)!;
-        // eslint-disable-next-line no-plusplus
-        for (let i = 0; i < cssRules.length; i++) {
-          const cssRule = cssRules[i];
-          const cssStyleSheetElement = styleSheetElement.sheet as CSSStyleSheet;
-          cssStyleSheetElement.insertRule(cssRule.cssText, cssStyleSheetElement.cssRules.length);
+        const cssRules = getStyledElementCSSRules(styleSheetElement);
+        if (cssRules) {
+          // eslint-disable-next-line no-plusplus
+          for (let i = 0; i < cssRules.length; i++) {
+            const cssRule = cssRules[i];
+            const cssStyleSheetElement = styleSheetElement.sheet as CSSStyleSheet;
+            cssStyleSheetElement.insertRule(cssRule.cssText, cssStyleSheetElement.cssRules.length);
+          }
         }
       }
     }

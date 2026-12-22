@@ -139,8 +139,8 @@ export function updateMicroApp({
 
   // 确保 microApp.update 调用是跟组件状态变更顺序一致的，且后一个微应用更新必须等待前一个更新完成
   microApp._updatingPromise = microApp._updatingPromise.then(() => {
-    const canUpdate = (app: MicroAppType) =>
-      app.update && app.getStatus() === AppOrParcelStatus.MOUNTED && !app._unmounting;
+    const canUpdate = (app: MicroAppType): app is MicroAppType & { update: NonNullable<MicroAppType['update']> } =>
+      !!app.update && app.getStatus() === AppOrParcelStatus.MOUNTED && !app._unmounting;
     if (canUpdate(microApp)) {
       const props = {
         ...microAppProps,
@@ -162,7 +162,7 @@ export function updateMicroApp({
       }
 
       // 返回 microApp.update 形成链式调用
-      return microApp.update!(props);
+      return microApp.update(props);
     }
 
     return void 0;

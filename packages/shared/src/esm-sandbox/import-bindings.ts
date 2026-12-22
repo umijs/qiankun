@@ -17,6 +17,7 @@ export function parseImportBindings(statement: string): string[] {
   // mistaken for a binding and wrongly excluded from the destructuring set (that would be an escape).
   // Strings come before the `//` comment alt so a `//` inside a specifier URL is not read as a comment.
   const tokens = statement
+    // non-null: es-module-lexer static import/export spans always start with a keyword token
     .match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*|[A-Za-z_$][\w$]*|[{}*,]/g)!
     .filter((token) => !token.startsWith('/*') && !token.startsWith('//'));
   if (tokens[0] !== 'import') {

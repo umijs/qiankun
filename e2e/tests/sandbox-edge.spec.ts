@@ -1226,6 +1226,59 @@ test.describe('sandbox edge cases (real browser)', () => {
       const preservedExternalName = cMut.dataset.name === 'external-owner';
       cMut.remove();
 
+      // Double cleanup on prepareSandboxContainer must be idempotent and not evict co-owners (container.ts L84)
+      const cDupOwner = document.createElement('div');
+      document.body.appendChild(cDupOwner);
+      const prepA = h.sandbox.prepareSandboxContainer(cDupOwner, 'dup-owner-a');
+      const prepB = h.sandbox.prepareSandboxContainer(cDupOwner, 'dup-owner-b');
+      prepA.cleanup();
+      prepA.cleanup();
+      const ownerBPreservedAfterDoubleCleanup = cDupOwner.dataset.name === 'dup-owner-b';
+      prepB.cleanup();
+      const ownerClearedAfterB = !cDupOwner.hasAttribute('data-name');
+      cDupOwner.remove();
+
+      // Unrecorded live CSSOM <style> re-attached during mount (common.ts L481 if (cssRules) false branch)
+      const cLiveCssom = document.createElement('div');
+      document.body.appendChild(cLiveCssom);
+      const prepLiveCssom = h.sandbox.prepareSandboxContainer(cLiveCssom, 'live-cssom-app');
+      const sbLiveCssom = h.sandbox.createSandbox('live-cssom-app', { container: cLiveCssom });
+      const liveDoc = sbLiveCssom.instance.globalThis.document;
+      const liveCssomHead = liveDoc.head;
+      const liveStyle = liveDoc.createElement('style');
+      liveCssomHead.appendChild(liveStyle);
+      // Wipe vHead without going through removeChild (simulates first-mount-after-wipe race)
+      liveCssomHead.textContent = '';
+      // When attachRecordedStylesheets re-inserts liveStyle, immediately insert a CSSOM rule before rebuildCSSRules runs
+      const liveObs = new MutationObserver(() => {
+        if (liveStyle.isConnected && liveStyle.sheet && liveStyle.sheet.cssRules.length === 0) {
+          liveStyle.sheet.insertRule('.live-unrecorded { color: rgb(0, 128, 0); }', 0);
+        }
+      });
+      liveObs.observe(liveCssomHead, { childList: true });
+      await sbLiveCssom.mount(cLiveCssom);
+      liveObs.disconnect();
+      const liveCssomRuleCount = liveStyle.sheet?.cssRules.length ?? 0;
+      await sbLiveCssom.dispose();
+      prepLiveCssom.cleanup();
+      cLiveCssom.remove();
+
+      // Retained element from a disposed sandbox cleanly re-attributes when inserted into active sandbox B's head
+      const cDispA = document.createElement('div');
+      const cDispB = document.createElement('div');
+      document.body.append(cDispA, cDispB);
+      const sbDispA = h.sandbox.createSandbox('disposed-node-a', { container: cDispA });
+      const orphanStyle = sbDispA.instance.globalThis.document.createElement('style');
+      await sbDispA.dispose();
+      const sbDispB = h.sandbox.createSandbox('disposed-node-b', { container: cDispB });
+      await sbDispB.mount(cDispB);
+      sbDispB.instance.globalThis.document.head.appendChild(orphanStyle);
+      const reattributedToB = cDispB.contains(orphanStyle);
+      orphanStyle.remove();
+      await sbDispB.dispose();
+      cDispA.remove();
+      cDispB.remove();
+
       // Verify prototypes cleanly restored (and restore if anything leaked)
       const protosRestored =
         MutationObserver.prototype.observe === realObserve &&
@@ -1241,6 +1294,10 @@ test.describe('sandbox edge cases (real browser)', () => {
         removeOtherThrew,
         rebuildHeadMissingCode,
         preservedExternalName,
+        ownerBPreservedAfterDoubleCleanup,
+        ownerClearedAfterB,
+        liveCssomRuleCount,
+        reattributedToB,
         protosRestored,
       };
     });
@@ -1253,6 +1310,10 @@ test.describe('sandbox edge cases (real browser)', () => {
       removeOtherThrew: true,
       rebuildHeadMissingCode: 'container-head-missing',
       preservedExternalName: true,
+      ownerBPreservedAfterDoubleCleanup: true,
+      ownerClearedAfterB: true,
+      liveCssomRuleCount: 1,
+      reattributedToB: true,
       protosRestored: true,
     });
   });

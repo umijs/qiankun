@@ -1175,6 +1175,63 @@ test.describe('shared non-ESM modules (real browser)', () => {
         globalThis.Proxy = origProxy;
       }
 
+      // 4. Unclosed CSS comment inside declaration value must terminate cleanly without hanging (css.ts L208)
+      const unclosedCss = h.shared.transpileStyleText(
+        '@keyframes spin { from { opacity: 0; } to { opacity: 1; } } .a { animation: spin 1s /* unclosed',
+        {
+          appName: 'unclosed-app',
+          scopeRoot: '[data-name="unclosed-app"]',
+          fetch: window.fetch.bind(window),
+        },
+      );
+      const unclosedCssOk = typeof unclosedCss === 'string' && unclosedCss.includes('__qk_unclosed-app_spin');
+
+      // 5. transpileStyle prefers explicit opts.baseURL when provided (style.ts L261)
+      let explicitBaseFetched = '';
+      const explicitStyle = document.createElement('style');
+      explicitStyle.textContent = '@import url("./theme.css");';
+      const explicitOwner = {};
+      h.shared.transpileAssets(explicitStyle, 'https://fallback.test/entry.html', {
+        compartment: explicitOwner as never,
+        fetch: (input) => {
+          explicitBaseFetched =
+            typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+          return Promise.resolve(new Response('.t { color: blue; }', { status: 200 }));
+        },
+        styleIsolation: {
+          appName: 'explicit-base-app',
+          scopeRoot: '[data-name="explicit-base-app"]',
+          baseURL: 'https://explicit.test/sub/app.html',
+        } as never,
+      });
+      await new Promise<void>((r) => setTimeout(r, 0));
+      h.shared.disposeCompartmentAssets(explicitOwner);
+
+      // 6. Non-standard createHTMLDocument shim with non-null defaultView skips inertDoc adoption (module.ts L60)
+      const origCreateHTMLDocument = document.implementation.createHTMLDocument.bind(document.implementation);
+      let shimNonNullHandled = false;
+      try {
+        document.implementation.createHTMLDocument = ((title?: string) => {
+          const d = origCreateHTMLDocument(title);
+          Object.defineProperty(d, 'defaultView', { value: window, configurable: true });
+          return d;
+        }) as typeof document.implementation.createHTMLDocument;
+        const shimMod = document.createElement('script');
+        shimMod.type = 'module';
+        shimMod.src = 'https://shim-mod.test/main.js';
+        const shimComp = {
+          registerDocumentModule: () => undefined,
+          preloadModule: () => undefined,
+        };
+        h.shared.transpileAssets(shimMod, 'https://shim-mod.test/', {
+          compartment: shimComp as never,
+          fetch: window.fetch.bind(window),
+        });
+        shimNonNullHandled = h.shared.isConsumedModuleScript(shimMod);
+      } finally {
+        document.implementation.createHTMLDocument = origCreateHTMLDocument;
+      }
+
       return {
         erroredB: await erroredB,
         compatTrue,
@@ -1182,6 +1239,9 @@ test.describe('shared non-ESM modules (real browser)', () => {
         compatNoURL,
         compatNoBlobUrl,
         compatNoProxy,
+        unclosedCssOk,
+        explicitBaseFetched,
+        shimNonNullHandled,
       };
     });
 
@@ -1193,6 +1253,9 @@ test.describe('shared non-ESM modules (real browser)', () => {
       compatNoURL: false,
       compatNoBlobUrl: false,
       compatNoProxy: false,
+      unclosedCssOk: true,
+      explicitBaseFetched: 'https://explicit.test/sub/theme.css',
+      shimNonNullHandled: true,
     });
   });
 });

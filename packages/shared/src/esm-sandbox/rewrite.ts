@@ -116,6 +116,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
       usesImportMeta = true;
     } else if (imp.d === -1) {
       // static import or re-export, both carry their specifier span in the imports array
+      // non-null: es-module-lexer always populates imp.n for static imports/re-exports (imp.d === -1)
       const specifier = imp.n!;
       if (specifier.startsWith(esmInternalPrefix)) {
         // never pass through synthetic specifiers from user code, they could reach foreign runtime modules (RFC §1)

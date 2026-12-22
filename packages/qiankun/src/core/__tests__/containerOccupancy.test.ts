@@ -109,4 +109,17 @@ describe('container occupancy gate', () => {
     (await bPromise).release();
     expect(isContainerHeld(container)).toBe(false);
   });
+
+  it('normalizes non-Error abort reasons to Error instances for queued waiters', async () => {
+    const container = document.createElement('div');
+    const hold = await acquireContainer(container, 'a');
+    const controller = new AbortController();
+    const queued = acquireContainer(container, 'b', controller.signal);
+
+    controller.abort('plain-string-reason');
+    await expect(queued).rejects.toBeInstanceOf(Error);
+    await expect(queued).rejects.toThrow('plain-string-reason');
+
+    hold.release();
+  });
 });

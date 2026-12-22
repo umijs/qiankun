@@ -1342,6 +1342,7 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
       document.documentElement.appendChild = origDocAppend;
 
       // 2e. CSP report-only + enforced non-script-src violations (ignored) + enforced script-src violation (fails)
+      //     + late frame.onerror and script.onload after settled (capability.ts L47, L106)
       document.documentElement.appendChild = ((node: Node) => {
         const res = origDocAppend(node);
         if (node instanceof HTMLIFrameElement && node.dataset.qiankun === 'esm-capability') {
@@ -1349,6 +1350,9 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
           const head = checkDoc.head;
           head.appendChild = (<T extends Node>(child: T) => {
             if (child.nodeName === 'SCRIPT' && (child as unknown as HTMLScriptElement).type === 'module') {
+              const scriptEl = child as unknown as HTMLScriptElement;
+              const savedOnload = scriptEl.onload;
+              const savedFrameOnerror = node.onerror;
               queueMicrotask(() => {
                 // Report-only violation -> ignored (disposition !== 'enforce')
                 const reportEvt = new Event('securitypolicyviolation') as SecurityPolicyViolationEvent;
@@ -1365,6 +1369,9 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
                 Object.defineProperty(enforcedEvt, 'disposition', { value: 'enforce' });
                 Object.defineProperty(enforcedEvt, 'effectiveDirective', { value: 'script-src-elem' });
                 checkDoc.dispatchEvent(enforcedEvt);
+                // Late invocations after settle hit settled guards in finish() and script.onload
+                savedFrameOnerror?.call(node, new Event('error'));
+                savedOnload?.call(scriptEl, new Event('load'));
               });
             }
             return child;
@@ -1374,6 +1381,61 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
       }) as typeof document.documentElement.appendChild;
       const cspCode = await runCapabilityProbe('nonce-csp-violation');
       document.documentElement.appendChild = origDocAppend;
+
+      // 2g. Concurrent diamond graph hits collectGraph entry deduplication (engine.ts L1014)
+      let releaseSharedFetch!: () => void;
+      const sharedFetchGate = new Promise<void>((r) => {
+        releaseSharedFetch = r;
+      });
+      let sharedFetchCalls = 0;
+      const diamondFetch: typeof window.fetch = async (input) => {
+        const u = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+        if (u === 'https://diamond-dedup.test/entry.js') {
+          return new Response(`import { a } from './a.js'; import { b } from './b.js'; export const sum = a + b;`, {
+            status: 200,
+            headers: { 'content-type': 'text/javascript' },
+          });
+        }
+        if (u === 'https://diamond-dedup.test/a.js') {
+          return new Response(`import { s } from './shared.js'; export const a = s + 1;`, {
+            status: 200,
+            headers: { 'content-type': 'text/javascript' },
+          });
+        }
+        if (u === 'https://diamond-dedup.test/b.js') {
+          return new Response(`import { s } from './shared.js'; export const b = s + 2;`, {
+            status: 200,
+            headers: { 'content-type': 'text/javascript' },
+          });
+        }
+        if (u === 'https://diamond-dedup.test/shared.js') {
+          sharedFetchCalls += 1;
+          await sharedFetchGate;
+          return new Response(`export const s = 10;`, {
+            status: 200,
+            headers: { 'content-type': 'text/javascript' },
+          });
+        }
+        return window.fetch(input);
+      };
+      const diamondEng = new h.shared.EsmSandboxEngine({
+        appName: 'diamond-dedup',
+        instanceId: 401,
+        entryUrl: 'https://diamond-dedup.test/',
+        fetch: diamondFetch,
+        getGlobalsView: () => ({}),
+        globalsBaseSet: [],
+      });
+      const diamondLoad = diamondEng.import('https://diamond-dedup.test/entry.js');
+      // Yield microtasks so both a.js and b.js concurrently await ensureModule('shared.js')
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      releaseSharedFetch();
+      const diamondMod = (await diamondLoad) as unknown as { sum: number };
+      const diamondSum = diamondMod.sum;
+      diamondEng.dispose();
 
       // 2f. Start a hung probe for 5s timeout (fast-forwarded from Playwright clock below)
       let markTimeoutProbeStarted!: () => void;
@@ -1401,6 +1463,8 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
         innerErrCode,
         frameErrCode,
         cspCode,
+        diamondSum,
+        sharedFetchCalls,
       };
     });
 
@@ -1418,6 +1482,8 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
       innerErrCode: 'esm-capability-check-failed',
       frameErrCode: 'esm-capability-check-failed',
       cspCode: 'esm-capability-check-failed',
+      diamondSum: 23,
+      sharedFetchCalls: 1,
       timeoutCode: 'esm-capability-check-failed',
     });
   });

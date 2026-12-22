@@ -8,6 +8,7 @@ export default defineComponent({
     },
   },
   render() {
+    // non-null: internal ErrorBoundary is only rendered when MicroApp has an active error
     return h('div', this.error!.message);
   },
 });

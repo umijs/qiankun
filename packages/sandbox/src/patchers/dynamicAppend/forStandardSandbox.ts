@@ -382,7 +382,7 @@ function patchDocumentHeadAndBodyMethods(
   // A follow-up app may have re-tagged a shared mount point, so only clear this app's own stamp —
   // otherwise a disposed sandbox could still be resolved as a style owner by DOM position.
   const untagMountPoint = (mountPoint: HTMLElement) => {
-    if (elementConfigs.get(mountPoint) === sandboxConfigs.get(compartment)) {
+    if (elementConfigs.get(mountPoint) === sandboxConfig) {
       elementConfigs.delete(mountPoint);
     }
   };
@@ -696,7 +696,8 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
       // the owner so it uses the same shared asset scope that this controller will dispose.
       updateStyleText: styleIsolation
         ? (style, cssText) =>
-            transpileStyleContent(style, cssText, getAssetBaseURI(), { compartment, fetch, styleIsolation })
+            // non-null: createSandbox always populates getAssetBaseURI on pluginContext.config
+            transpileStyleContent(style, cssText, getAssetBaseURI!(), { compartment, fetch, styleIsolation })
         : undefined,
       dynamicStyleSheetElements: [],
       dynamicExternalSyncScriptDeferredList: [],
@@ -743,6 +744,7 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
 /** Drop terminal DOM state without invalidating the views and ledgers needed by warm remounts. */
 export function disposeStandardSandbox(compartment: PluginCompartment): void {
   activeHeadPatchers.delete(compartment);
+  // non-null: dynamicAppendPlugin.bootstrap always runs patchStandardSandbox before dispose
   const config = sandboxConfigs.get(compartment)!;
   sandboxConfigs.delete(compartment);
   config.documentView?.revoke();
@@ -750,8 +752,9 @@ export function disposeStandardSandbox(compartment: PluginCompartment): void {
   config.dynamicStyleSheetElements.forEach((element) => releaseReplayedStylesheet(replayedStylesheets, element));
   config.dynamicStyleSheetElements.length = 0;
   config.dynamicExternalSyncScriptDeferredList.length = 0;
-  // Retained DOM elements may still reference this config through weak ownership metadata.
-  // Drop transformer/fetch closures so disposed sandboxes can be garbage collected.
+  // Retained DOM elements may still reference this config through weak ownership metadata,
+  // but untagMountPoint already stripped it from all mount points before dispose runs, so
+  // appendChildInSandbox can never invoke nodeTransformer/fetch on this disposed config.
   delete (config as Partial<SandboxConfig>).nodeTransformer;
   delete (config as Partial<SandboxConfig>).fetch;
   config.styleIsolation = undefined;

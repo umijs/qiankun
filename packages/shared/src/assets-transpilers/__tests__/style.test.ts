@@ -539,6 +539,25 @@ describe('transpileStyle (default export)', () => {
       signal: expect.any(AbortSignal),
     });
   });
+
+  it.each([undefined, ''])('falls back to baseURI when opts.baseURL is %j', async (baseURL) => {
+    const mockFetch = vi.fn().mockResolvedValue(new Response('.fallback { color: purple; }'));
+    const style = document.createElement('style');
+    style.textContent = '@import url("./imported.css");';
+
+    transpileStyle(style, 'https://fallback.example/sub/entry.html', {
+      ...defaultOpts,
+      baseURL,
+      fetch: mockFetch,
+    });
+
+    await vi.waitFor(() => {
+      expect(style.textContent).toContain('.fallback { color: purple; }');
+    });
+    expect(mockFetch).toHaveBeenCalledWith('https://fallback.example/sub/imported.css', {
+      signal: expect.any(AbortSignal),
+    });
+  });
 });
 
 describe('style update cancellation', () => {

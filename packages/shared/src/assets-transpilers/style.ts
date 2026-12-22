@@ -108,6 +108,7 @@ async function inlineImports(
     }
 
     visited.add(resolvedUrl);
+    // non-null: the prefetch loop above populates every unvisited @import URL before awaiting
     const fetched = await prefetched.get(resolvedUrl)!;
     prefetched.delete(resolvedUrl);
 
@@ -258,6 +259,6 @@ export default function transpileStyle(
   const cssText = style.textContent;
   // Empty styles may already own CSSOM rules or an in-flight import Text token. Insertion must
   // preserve those; an explicit setter still goes through setStyleText even for an empty value.
-  if (cssText) setStyleText(style, cssText, { baseURL: baseURI, ...opts });
+  if (cssText) setStyleText(style, cssText, opts.baseURL ? opts : { ...opts, baseURL: baseURI });
   return style;
 }

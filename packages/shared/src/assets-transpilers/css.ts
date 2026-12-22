@@ -81,6 +81,11 @@ function skipString(css: string, start: number, quote: number): number {
   return len;
 }
 
+function skipComment(css: string, start: number, end = css.length): number {
+  const close = css.indexOf('*/', start + 2);
+  return close === -1 || close + 2 > end ? end : close + 2;
+}
+
 function skipTrivia(css: string, start: number, end: number): number {
   let i = start;
   while (i < end) {
@@ -88,9 +93,7 @@ function skipTrivia(css: string, start: number, end: number): number {
     if (isCssWhitespace(code)) {
       i += 1;
     } else if (code === 47 && i + 1 < end && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf('*/', i + 2);
-      if (close === -1 || close + 2 > end) return end;
-      i = close + 2;
+      i = skipComment(css, i, end);
     } else {
       break;
     }
@@ -108,8 +111,7 @@ function findBalancedEnd(css: string, start: number, openCode: number, closeCode
     if (code === 92) {
       i = escapeEnd(css, i);
     } else if (code === 47 && i + 1 < len && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf('*/', i + 2);
-      i = close === -1 ? len : close + 2;
+      i = skipComment(css, i);
     } else if (code === 34 || code === 39) {
       i = skipString(css, i, code);
     } else if (code === openCode) {
@@ -204,8 +206,7 @@ function tokenize(css: string): Token[] {
       while (index < len && isCssWhitespace(css.charCodeAt(index))) index += 1;
       kind = 'trivia';
     } else if (code === 47 && index + 1 < len && css.charCodeAt(index + 1) === 42) {
-      const end = css.indexOf('*/', index + 2);
-      index = end + 2;
+      index = skipComment(css, index);
       kind = 'trivia';
     } else if (code === 34 || code === 39) {
       index = skipString(css, index, code);
@@ -363,8 +364,7 @@ export function namespaceAnimations(css: string, appName: string): string {
       continue;
     }
     if (code === 47 && i + 1 < len && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf('*/', i + 2);
-      i = close === -1 ? len : close + 2;
+      i = skipComment(css, i);
       continue;
     }
     if (code === 34 || code === 39) {
