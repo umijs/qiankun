@@ -58,6 +58,7 @@ export function ensureSandboxContainerHead(container: HTMLElement): {
   return {
     head,
     cleanup: () => {
+      /* v8 ignore if -- outer prepareSandboxContainer wrapper already guards double cleanup */
       if (cleaned) return;
       cleaned = true;
       const currentState = headPreparationStates.get(container);
@@ -84,11 +85,14 @@ export function prepareSandboxContainerName(container: HTMLElement, appName: str
 
   let cleaned = false;
   return () => {
+    /* v8 ignore if -- outer prepareSandboxContainer wrapper already guards double cleanup */
     if (cleaned) return;
     cleaned = true;
     const currentState = namePreparationStates.get(container);
+    /* v8 ignore if -- state persists while any owner token remains active */
     if (currentState !== state) return;
     const ownerIndex = currentState.owners.findIndex((owner) => owner.token === token);
+    /* v8 ignore if -- owner token is added once and removed once */
     if (ownerIndex < 0) return;
     const wasCurrentOwner = ownerIndex === currentState.owners.length - 1;
     currentState.owners.splice(ownerIndex, 1);

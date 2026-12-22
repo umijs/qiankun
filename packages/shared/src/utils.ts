@@ -67,6 +67,7 @@ export function resolveUrl(uri: string, baseURI: string): string {
  *
  */
 export function isRuntimeCompatible(): boolean {
+  /* v8 ignore next -- Proxy, TransformStream, and URL.createObjectURL are always defined in Chromium */
   return (
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     typeof Proxy === 'function' && typeof TransformStream === 'function' && typeof URL?.createObjectURL === 'function'

@@ -283,6 +283,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
     }
     setSandboxConfig(element, sandboxConfig);
 
+    /* v8 ignore else -- isHijackingTag guarantees element.tagName is LINK, STYLE, or SCRIPT */
     if (element.tagName) {
       switch (element.tagName) {
         case LINK_TAG_NAME:
@@ -428,12 +429,14 @@ export function getOverwrittenAppendChildOrInsertBefore(
           return result;
         }
 
+        /* v8 ignore start -- isHijackingTag guarantees tagName is LINK, STYLE, or SCRIPT */
         default:
           break;
       }
     }
 
     return appendChild.call(this, element, refChild) as T;
+    /* v8 ignore stop */
   }
 
   appendChildInSandbox[overwrittenSymbol] = true;
@@ -494,6 +497,7 @@ export function rebuildCSSRules(
        */
       if (styleSheetElement instanceof HTMLStyleElement && isStyledComponentsLike(styleSheetElement)) {
         const cssRules = getStyledElementCSSRules(styleSheetElement);
+        /* v8 ignore else -- isStyledComponentsLike guarantees recorded cssRules after re-append */
         if (cssRules) {
           // eslint-disable-next-line no-plusplus
           for (let i = 0; i < cssRules.length; i++) {

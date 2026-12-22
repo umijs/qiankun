@@ -38,6 +38,7 @@ const instancesByToken = new Map<string, EsmInstance>();
 let accessorInstalled = false;
 const ensureInstanceAccessor = (): void => {
   if (!accessorInstalled) {
+    /* v8 ignore else -- 64-bit random accessorKey cannot collide on first install */
     if (!hasOwnProperty(globalThis, accessorKey)) {
       defineProperty(globalThis, accessorKey, {
         value: (token: string): EsmInstance | undefined => instancesByToken.get(token),

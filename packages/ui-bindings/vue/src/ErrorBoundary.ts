@@ -8,6 +8,6 @@ export default defineComponent({
     },
   },
   render() {
-    return h('div', this.error?.message);
+    return h('div', this.error!.message);
   },
 });

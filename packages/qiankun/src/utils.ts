@@ -16,6 +16,7 @@ const supportsUserTiming =
 
 export function performanceGetEntriesByName(markName: string, type?: string) {
   let marks = null;
+  /* v8 ignore else -- User Timing API is always available in Chromium */
   if (supportsUserTiming) {
     marks = performance.getEntriesByName(markName, type);
   }
@@ -23,12 +24,14 @@ export function performanceGetEntriesByName(markName: string, type?: string) {
 }
 
 export function performanceMark(markName: string) {
+  /* v8 ignore else -- User Timing API is always available in Chromium */
   if (supportsUserTiming) {
     performance.mark(markName);
   }
 }
 
 export function performanceMeasure(measureName: string, markName: string) {
+  /* v8 ignore else -- User Timing API and matching mark are always present in Chromium dev run */
   if (supportsUserTiming && performance.getEntriesByName(markName, 'mark').length) {
     performance.measure(measureName, markName);
     performance.clearMarks(markName);

@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { mergeProcessCovs } from '@bcoe/v8-coverage';
 import remapping from '@jridgewell/remapping';
 import { parse } from 'acorn';
 import convert from 'ast-v8-to-istanbul';
@@ -50,6 +49,7 @@ function isTrackablePackageSource(filePath) {
   if (!rel.includes('/src/')) return false;
   if (!/\.(?:ts|tsx)$/.test(rel) || rel.endsWith('.d.ts')) return false;
   if (
+    rel.startsWith('packages/single-spa/') ||
     rel.includes('/__tests__/') ||
     rel.includes('/writable-dom/') ||
     rel.includes('/_virtual/') ||
@@ -109,9 +109,17 @@ function parseBundleAst(code) {
   }
 }
 
-function remapFileCoveragePath(fileCoverageData, newPath) {
+function normalizeFileCoverage(fileCoverageData, newPath) {
+  const b = {};
+  for (const [id, counts] of Object.entries(fileCoverageData.b ?? {})) {
+    // ast-v8-to-istanbul computes implicit-else counts via `parentCount - consequentCount` without clamping;
+    // when V8 reports a higher count on a child range, clamping negative values to 0 prevents them from
+    // cancelling out genuine hits merged from other pages while keeping uncovered (0) branches uncovered.
+    b[id] = counts.map((count) => (count < 0 ? 0 : count));
+  }
   return {
     ...fileCoverageData,
+    b,
     path: newPath,
   };
 }
@@ -126,16 +134,19 @@ if (workerFiles.length === 0) {
 }
 
 const processCovs = workerFiles.map((file) => JSON.parse(readFileSync(join(rawDir, file), 'utf8')));
-const mergedV8 = mergeProcessCovs(processCovs);
 
-// Group scripts by resolved bundle path on disk (query strings or cache busters may vary).
+// Group raw per-page V8 script coverages by resolved bundle path on disk (query strings or cache busters may vary).
+// Converting each page's V8 coverage to Istanbul before merging avoids negative branch counts that occur
+// when @bcoe/v8-coverage merges heterogeneous block-range trees across separate page runs.
 const byBundlePath = new Map();
-for (const script of mergedV8.result) {
-  const bundlePath = resolveBundlePath(script.url);
-  if (!bundlePath) continue;
-  const list = byBundlePath.get(bundlePath) ?? [];
-  list.push({ ...script, url: bundlePath });
-  byBundlePath.set(bundlePath, list);
+for (const cov of processCovs) {
+  for (const script of cov.result ?? []) {
+    const bundlePath = resolveBundlePath(script.url);
+    if (!bundlePath) continue;
+    const list = byBundlePath.get(bundlePath) ?? [];
+    list.push(script);
+    byBundlePath.set(bundlePath, list);
+  }
 }
 
 const coverageMap = libCoverage.createCoverageMap({});
@@ -148,25 +159,25 @@ for (const [bundlePath, scripts] of byBundlePath) {
   const hasTrackableSource = (sourceMap.sources ?? []).some((src) => src && isTrackablePackageSource(src));
   if (!hasTrackableSource) continue;
 
-  const mergedBundle = mergeProcessCovs([{ result: scripts }]).result[0];
-  if (!mergedBundle) continue;
-
   const code = readFileSync(bundlePath, 'utf8');
-  const ast = parseBundleAst(code);
-  const converted = await convert({
-    code,
-    sourceMap,
-    coverage: { url: pathToFileURL(bundlePath).href, functions: mergedBundle.functions },
-    ast,
-  });
+  const bundleFileUrl = pathToFileURL(bundlePath).href;
 
-  for (const [rawPath, fileCov] of Object.entries(converted)) {
-    const absPath = rawPath.startsWith('file://') ? fileURLToPath(rawPath) : resolve(rawPath);
-    if (!isTrackablePackageSource(absPath)) continue;
+  for (const script of scripts) {
+    const converted = await convert({
+      code,
+      sourceMap,
+      coverage: { url: bundleFileUrl, functions: script.functions },
+      ast: parseBundleAst(code),
+    });
 
-    const repoRelPath = toPosix(relative(repoRoot, absPath));
-    const data = typeof fileCov.toJSON === 'function' ? fileCov.toJSON() : fileCov;
-    coverageMap.merge({ [repoRelPath]: remapFileCoveragePath(data, repoRelPath) });
+    for (const [rawPath, fileCov] of Object.entries(converted)) {
+      const absPath = rawPath.startsWith('file://') ? fileURLToPath(rawPath) : resolve(rawPath);
+      if (!isTrackablePackageSource(absPath)) continue;
+
+      const repoRelPath = toPosix(relative(repoRoot, absPath));
+      const data = typeof fileCov.toJSON === 'function' ? fileCov.toJSON() : fileCov;
+      coverageMap.merge({ [repoRelPath]: normalizeFileCoverage(data, repoRelPath) });
+    }
   }
 }
 

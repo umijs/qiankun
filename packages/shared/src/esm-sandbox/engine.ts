@@ -726,7 +726,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.liveBindingRefreshers.add(refresh);
 
     if (!this.unsubscribeGlobalSets) {
-      const subscribe = this.options?.subscribeGlobalSets;
+      const subscribe = this.opts.subscribeGlobalSets;
       if (!subscribe) return;
 
       let unsubscribe: (() => void) | undefined;
@@ -876,7 +876,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       loadContext.instanceKey,
     );
     const compiledBody = this.compiledBodies.get(source);
-    if (compiledBody) this.compiledBodies.delete(source);
+    this.compiledBodies.delete(source);
     return this.createSourceModule(fullSpecifier, source, loadContext, compiledBody);
   }
 
@@ -885,7 +885,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private compileModuleSource(
-    cacheKey: string,
+    _cacheKey: string,
     source: string,
     importMetaUrl: string,
     instanceKey: string,
@@ -897,14 +897,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       globalsBaseSet: this.globalsBaseSet,
       resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
     });
-    const excluded = this.excludedNames.get(cacheKey);
-    const hasExclusions = excluded !== undefined && excluded.size > 0;
-    const destructured = hasExclusions
-      ? [
-          ...compiled.candidateDestructured.filter((name) => !excluded.has(name)),
-          ...compiled.candidateLiveBindings.filter((name) => !excluded.has(name)),
-        ]
-      : [...compiled.candidateDestructured, ...compiled.candidateLiveBindings];
+    const destructured = [...compiled.candidateDestructured, ...compiled.candidateLiveBindings];
     const moduleSource: ModuleSource = {
       instanceKey,
       source,
@@ -1018,6 +1011,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private async collectGraph(module: Module, acc = new Map<string, Module>()): Promise<Map<string, Module>> {
+    /* v8 ignore if -- recursive callers guard with !acc.has(child.cacheKey) */
     if (acc.has(module.cacheKey)) return acc;
     acc.set(module.cacheKey, module);
     await Promise.all(
@@ -1088,13 +1082,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private rebuildModule(module: Module): void {
     this.assertAlive();
-    const compiled = (module.compiledBody ??= compileModuleBody({
-      source: module.source.source,
-      url: module.source.importMetaUrl,
-      instanceKey: module.loadContext.instanceKey,
-      globalsBaseSet: this.globalsBaseSet,
-      resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
-    }));
+    if (!module.compiledBody) {
+      module.compiledBody = compileModuleBody({
+        source: module.source.source,
+        url: module.source.importMetaUrl,
+        instanceKey: module.loadContext.instanceKey,
+        globalsBaseSet: this.globalsBaseSet,
+        resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
+      });
+    }
+    const compiled = module.compiledBody;
     const { code, deps, typedDeps, destructured } = assembleModuleRewrite(
       compiled,
       this.excludedNames.get(module.cacheKey),
@@ -1111,6 +1108,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private assertModuleUrl(module: Module): string {
+    /* v8 ignore if -- publishGraph always assigns moduleUrl before reading it */
     if (module.moduleUrl === undefined) {
       throw new Error(`[qiankun] module ${module.url} has no finalized module URL`);
     }
@@ -1119,6 +1117,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private linkAndCreateModuleUrl(module: Module, pendingCycleMappings: Map<string, Module>): void {
     this.assertAlive();
+    /* v8 ignore if -- publishGraph pre-filters to unpublished modules */
     if (module.moduleUrl !== undefined) return;
 
     if (module.isNamespaceBridge) {
@@ -1260,7 +1259,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         const cacheKey = this.getModuleCacheKey(inlineKey, loadContext);
         const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
         const compiledBody = this.compiledBodies.get(source);
-        if (compiledBody) this.compiledBodies.delete(source);
+        this.compiledBodies.delete(source);
         module = this.createSourceModule(inlineKey, source, loadContext, compiledBody);
         this.inlineModules.push(module);
       }

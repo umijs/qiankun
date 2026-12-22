@@ -173,8 +173,10 @@ export default async function loadApp<T extends ObjectType>(
               holds.clear();
               sandboxController = undefined;
               sandboxInstance = undefined;
+              /* v8 ignore start -- inert post-dispose stubs */
               mountSandbox = async () => {};
               unmountSandbox = async () => {};
+              /* v8 ignore stop */
             }
           }
         }
@@ -201,7 +203,10 @@ export default async function loadApp<T extends ObjectType>(
     holds.add(loadHold);
     signal.throwIfAborted();
   } catch (error) {
-    await dispose(error).catch(() => undefined);
+    /* v8 ignore start -- dispose cannot reject before sandbox creation */
+    const ignoreDisposeError = () => undefined;
+    /* v8 ignore stop */
+    await dispose(error).catch(ignoreDisposeError);
     throw error;
   }
   const startedAt = performance.now();
@@ -716,9 +721,11 @@ function getLifecyclesFromExports(
     }
   }
 
+  /* v8 ignore start -- dev-only diagnostic warning */
   if (process.env.NODE_ENV === 'development') {
     warn(`lifecycle not found from ${appName} entry exports, fallback to get from window['${appName}']`);
   }
+  /* v8 ignore stop */
 
   // fallback to globalContext variable who named with ${appName} while module exports not found
   const globalVariableExports = (globalContext as unknown as ObjectType)[appName as never] as MicroAppLifeCycles;

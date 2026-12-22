@@ -10,9 +10,10 @@ export type MicroAppLinkProps = Omit<React.AnchorHTMLAttributes<HTMLAnchorElemen
 /** A host navigation link for micro apps registered with `registerMicroApps`. */
 export const MicroAppLink = forwardRef<HTMLAnchorElement, MicroAppLinkProps>(
   ({ to, replace = false, className, activeClassName, onClick, ...anchorProps }, ref) => {
-    const [locationHref, setLocationHref] = useState(() =>
-      typeof window === 'undefined' ? undefined : window.location.href,
-    );
+    const [locationHref, setLocationHref] = useState(() => {
+      /* v8 ignore next */
+      return typeof window === 'undefined' ? undefined : window.location.href;
+    });
 
     useEffect(() => {
       // The post-subscription read closes the render-to-effect navigation gap.

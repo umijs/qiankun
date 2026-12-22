@@ -12,4 +12,6 @@ import { parse } from 'es-module-lexer/js';
 const lexerReady = Promise.resolve();
 export const prepareEsmLexer = (): Promise<void> => lexerReady;
 
-export { parse as parseModuleSyntax };
+export function parseModuleSyntax(source: string, name?: string): ReturnType<typeof parse> {
+  return parse(source, name);
+}

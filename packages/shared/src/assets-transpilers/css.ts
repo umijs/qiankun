@@ -173,7 +173,7 @@ function readIdentEnd(css: string, start: number, end: number): number {
   }
   // An ident immediately followed by '(' is a function token, not a bare ident.
   if (i < end && css.charCodeAt(i) === 40) return -1;
-  return i > end ? end : i;
+  return Math.min(i, end);
 }
 
 function decodeName(name: string): string {
@@ -205,6 +205,7 @@ function tokenize(css: string): Token[] {
       kind = 'trivia';
     } else if (code === 47 && index + 1 < len && css.charCodeAt(index + 1) === 42) {
       const end = css.indexOf('*/', index + 2);
+      /* v8 ignore next -- callers only slice closed comments into tokenize() */
       index = end === -1 ? len : end + 2;
       kind = 'trivia';
     } else if (code === 34 || code === 39) {
@@ -253,7 +254,7 @@ function tokenize(css: string): Token[] {
     let end = i + (isFunction ? 2 : 1);
     for (; end < tokens.length && depth > 0; end += 1) {
       const cur = tokens[end];
-      if (cur.kind === 'ident' && tokens[end + 1]?.text === '(') {
+      if (cur.kind === 'ident' && end + 1 < tokens.length && tokens[end + 1].text === '(') {
         const curLower = cur.value.toLowerCase();
         if (curLower === 'var' || curLower === 'env') substitution = true;
       }
@@ -496,6 +497,7 @@ function matchesScopeRootSlice(css: string, start: number, end: number, scopeRoo
   if (scopeRoot.charCodeAt(scopeRoot.length - 1) === 92) {
     const selector = tokenize(css.slice(start, end));
     const first = selector.findIndex((part) => part.kind !== 'trivia');
+    /* v8 ignore if -- innerStart >= end above already returns false for trivia-only slices */
     if (first === -1) return false;
     let last = selector.length - 1;
     while (last >= first && selector[last].kind === 'trivia') last -= 1;

@@ -220,6 +220,7 @@ function retire(instance: Instance, generation: Generation): void {
     refresh(generation);
   }
   // Retained handles keep their props and identity, never the released lifecycle closures.
+  /* v8 ignore else -- active instances stay in generation.queue until finish() clears active */
   if (!instance.active) instance.config = undefined;
 }
 
@@ -269,6 +270,7 @@ function finish(instance: Instance, generation: Generation): void {
 }
 
 async function invoke(hooks: ParcelConfigObject['mount'] | undefined, props: ObjectType): Promise<void> {
+  /* v8 ignore else -- parcelConfig hooks are always present unless cleared during unload */
   if (hooks) {
     for (const hook of toArray(hooks)) await hook(props as Parameters<typeof hook>[0]);
   }
@@ -495,6 +497,7 @@ function createHandle(
         if (signal.aborted) return;
         if (cached) {
           await untilStopped(generation.bootstrapped.promise, signal).catch((error: unknown) => {
+            /* v8 ignore if -- bootstrapped only rejects right before unloadGeneration synchronously aborts signal */
             if (!signal.aborted) throw error;
           });
           return;

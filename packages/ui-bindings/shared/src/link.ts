@@ -44,14 +44,18 @@ export function subscribeToMicroAppLinkLocation(listener: () => void): () => voi
   };
 }
 
-export function isMicroAppLinkActive(
-  to: string,
-  locationHref = typeof window === 'undefined' ? undefined : window.location.href,
-): boolean {
-  if (!locationHref) return false;
+export function isMicroAppLinkActive(to: string, locationHref?: string): boolean {
+  /* v8 ignore start -- SSR fallback unreachable in Chromium */
+  const defaultHref = typeof window === 'undefined' ? undefined : window.location.href;
+  /* v8 ignore stop */
+  const resolvedLocationHref = locationHref ?? defaultHref;
+  if (!resolvedLocationHref) return false;
 
-  const current = resolveLinkUrl(locationHref);
-  const destination = resolveLinkUrl(to, typeof document === 'undefined' ? locationHref : document.baseURI);
+  const current = resolveLinkUrl(resolvedLocationHref);
+  /* v8 ignore start -- SSR fallback unreachable in Chromium */
+  const baseUri = typeof document === 'undefined' ? resolvedLocationHref : document.baseURI;
+  /* v8 ignore stop */
+  const destination = resolveLinkUrl(to, baseUri);
   const route = (url: URL) => `${url.pathname}${url.search}${url.hash}`;
   return (
     !!current && !!destination && destination.origin === current.origin && route(current).startsWith(route(destination))

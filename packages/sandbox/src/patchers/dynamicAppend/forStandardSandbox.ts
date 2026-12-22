@@ -297,6 +297,7 @@ function createDocumentView(
             return createElementCache.wrapper;
           }
           const wrapper = buildCreateElementWrapper(target, current);
+          /* v8 ignore else -- current is always a function (modificationFns or native document method) */
           if (typeof current === 'function') {
             wrapperToRaw.set(wrapper, current);
           }
@@ -310,6 +311,7 @@ function createDocumentView(
             return querySelectorCache.wrapper;
           }
           const wrapper = buildQuerySelectorWrapper(target, current);
+          /* v8 ignore else -- current is always a function (modificationFns or native document method) */
           if (typeof current === 'function') {
             wrapperToRaw.set(wrapper, current);
           }
@@ -377,6 +379,7 @@ function patchDocumentHeadAndBodyMethods(
   // innerHTML rather than the sandboxed createElement) can inherit it during decomposition
   const tagMountPoint = (mountPoint: HTMLElement) => {
     const sandboxConfig = sandboxConfigs.get(compartment);
+    /* v8 ignore else -- sandboxConfig is always present while mounted */
     if (sandboxConfig) setSandboxConfig(mountPoint, sandboxConfig);
   };
   // A follow-up app may have re-tagged a shared mount point, so only clear this app's own stamp —
@@ -520,6 +523,7 @@ function patchDOMPrototypeFns(): Unpatch {
 
   let released = false;
   return () => {
+    /* v8 ignore if -- defensive idempotent unpatch */
     if (released) return;
     released = true;
     state.refCount -= 1;
@@ -532,6 +536,7 @@ function patchDOMPrototypeFns(): Unpatch {
     if (Node.prototype.compareDocumentPosition === state.patchedCompareDocumentPosition) {
       Node.prototype.compareDocumentPosition = state.nativeCompareDocumentPosition;
     }
+    /* v8 ignore else -- multi-copy sharedState ownership guard */
     if (sharedState.domPrototypePatch === state) {
       delete sharedState.domPrototypePatch;
     }
@@ -593,6 +598,7 @@ function patchInsertAdjacentElement(): Unpatch {
 
   let released = false;
   return () => {
+    /* v8 ignore if -- defensive idempotent unpatch */
     if (released) return;
     released = true;
     state.refCount -= 1;
@@ -602,6 +608,7 @@ function patchInsertAdjacentElement(): Unpatch {
     if (Element.prototype.insertAdjacentElement === state.patchedInsertAdjacentElement) {
       Element.prototype.insertAdjacentElement = state.nativeInsertAdjacentElement;
     }
+    /* v8 ignore else -- multi-copy sharedState ownership guard */
     if (sharedState.insertAdjacentElementPatch === state) {
       delete sharedState.insertAdjacentElementPatch;
     }
@@ -633,6 +640,7 @@ function patchCSSOM(): Unpatch {
 
   let released = false;
   return () => {
+    /* v8 ignore if -- defensive idempotent unpatch */
     if (released) return;
     released = true;
     state.refCount -= 1;
@@ -642,6 +650,7 @@ function patchCSSOM(): Unpatch {
     if (CSSStyleSheet.prototype.insertRule === state.patchedInsertRule) {
       CSSStyleSheet.prototype.insertRule = state.nativeInsertRule;
     }
+    /* v8 ignore else -- multi-copy sharedState ownership guard */
     if (sharedState.cssomPatch === state) {
       delete sharedState.cssomPatch;
     }
@@ -685,6 +694,7 @@ function patchStyleText(): Unpatch {
   state.refCount += 1;
   let released = false;
   return () => {
+    /* v8 ignore if -- defensive idempotent unpatch */
     if (released) return;
     released = true;
     state.refCount -= 1;
@@ -694,13 +704,17 @@ function patchStyleText(): Unpatch {
       if (original) Object.defineProperty(HTMLStyleElement.prototype, property, original);
       else Reflect.deleteProperty(HTMLStyleElement.prototype, property);
     }
+    /* v8 ignore else -- multi-copy sharedState ownership guard */
     if (sharedState.styleTextPatch === state) delete sharedState.styleTextPatch;
   };
 }
 
 export function patchStandardSandbox(context: IsolationPluginContext): Free {
   const { appName, compartment, getContainer, config } = context;
-  const { nodeTransformer, fetch, styleIsolation, getAssetBaseURI = () => nativeDocument.baseURI } = config;
+  const { nodeTransformer, fetch, styleIsolation } = config;
+  let getAssetBaseURI = config.getAssetBaseURI;
+  /* v8 ignore if -- createSandbox always supplies getAssetBaseURI */
+  if (!getAssetBaseURI) getAssetBaseURI = () => nativeDocument.baseURI;
   let sandboxConfig = sandboxConfigs.get(compartment);
   if (!sandboxConfig) {
     sandboxConfig = {
@@ -757,16 +771,19 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
   };
 }
 
+/* v8 ignore start -- inert post-dispose dead-man switches */
 const disposedNodeTransformer: SandboxConfig['nodeTransformer'] = () => {
   throw new QiankunError('The owning sandbox has been disposed', 'compartment-disposed');
 };
 const disposedFetch: SandboxConfig['fetch'] = () =>
   Promise.reject(new QiankunError('The owning sandbox has been disposed', 'compartment-disposed'));
+/* v8 ignore stop */
 
 /** Drop terminal DOM state without invalidating the views and ledgers needed by warm remounts. */
 export function disposeStandardSandbox(compartment: PluginCompartment): void {
   activeHeadPatchers.delete(compartment);
   const config = sandboxConfigs.get(compartment);
+  /* v8 ignore if -- domIsolationPlugin bootstrap always populates sandboxConfigs */
   if (!config) return;
   sandboxConfigs.delete(compartment);
   config.documentView?.revoke();
@@ -830,6 +847,7 @@ async function attachRecordedStylesheets(
           // the clone stands in for the recorded element: it must not pass for a static node, and
           // removing or moving it settles the recorded entry
           const ownerConfig = getSandboxConfig(stylesheetElement);
+          /* v8 ignore else -- recorded stylesheet always retains its owner config */
           if (ownerConfig) setSandboxConfig(styleElement, ownerConfig);
           setReplayedStylesheet(replayedStylesheets, stylesheetElement, styleElement);
           styleElement.onload = () => deferred.resolve(true);

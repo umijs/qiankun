@@ -78,6 +78,7 @@ export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T
     });
 
     // copy prototype if bound function not have but target one have
+    /* v8 ignore if -- proxyFunction always has an own prototype property */
     if (hasOwnProperty(typedValue, 'prototype') && !hasOwnProperty(boundValue, 'prototype')) {
       defineProperty(boundValue, 'prototype', {
         value: typedValue.prototype as unknown,
@@ -93,6 +94,7 @@ export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T
       const boundValueHasPrototypeToString = boundValue.toString === Function.prototype.toString;
 
       if (valueHasInstanceToString || boundValueHasPrototypeToString) {
+        /* v8 ignore start -- getOwnPropertyNames copies own toString onto boundValue, so only Function.prototype.toString reaches here */
         const originToStringDescriptor = getOwnPropertyDescriptor(
           valueHasInstanceToString ? fn : Function.prototype,
           'toString',
@@ -107,9 +109,11 @@ export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T
             originToStringDescriptor?.get ? null : { value: () => typedValue.toString() },
           ),
         );
+        /* v8 ignore stop */
       }
     }
 
+    /* v8 ignore else -- target is always an object in Membrane and documentView */
     if (cacheTarget && receiverKey) {
       let receiverMap = functionBoundedValueMap.get(cacheTarget);
       if (!receiverMap) {

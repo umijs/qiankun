@@ -337,6 +337,7 @@ export class Compartment implements CompartmentLoaderFacade {
   }
 
   private warnAboutUnsafeClassicSelfReference(): void {
+    /* v8 ignore start -- dev-only diagnostic warning */
     if (process.env.NODE_ENV !== 'development' || this.unsafeClassicEvaluationWarned) return;
 
     const hasWindowSelfReference =
@@ -349,6 +350,7 @@ export class Compartment implements CompartmentLoaderFacade {
         } evaluates classic scripts without an isolated window self-reference. Use StandardSandbox for classic script evaluation.`,
       );
     }
+    /* v8 ignore stop */
   }
 
   private assertAlive(): void {

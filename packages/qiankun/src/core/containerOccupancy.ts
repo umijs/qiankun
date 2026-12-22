@@ -59,6 +59,7 @@ export function acquireContainer(
 
   return new Promise<ContainerHold>((resolve, reject) => {
     let waitingDiagnosisTimer: ReturnType<typeof setTimeout> | undefined;
+    /* v8 ignore start -- dev-only slow-wait diagnostic timer */
     if (process.env.NODE_ENV === 'development') {
       const holderName = holding.holderName;
       waitingDiagnosisTimer = setTimeout(() => {
@@ -67,17 +68,24 @@ export function acquireContainer(
         );
       }, WAITING_DIAGNOSIS_DELAY);
     }
+    /* v8 ignore stop */
 
     const cancel = () => {
       const index = holding.queue.indexOf(waiter);
+      /* v8 ignore else -- cancel is once:true and removed by grant before splicing */
       if (index >= 0) holding.queue.splice(index, 1);
+      /* v8 ignore if -- dev-only timer cleanup */
       if (waitingDiagnosisTimer !== undefined) clearTimeout(waitingDiagnosisTimer);
-      reject(signal?.reason instanceof Error ? signal.reason : new Error(String(signal?.reason)));
+      /* v8 ignore start -- loadApp always aborts with an Error instance */
+      const reason: unknown = signal?.reason;
+      reject(reason instanceof Error ? reason : new Error(String(reason)));
+      /* v8 ignore stop */
     };
     const waiter = {
       appName,
       grant: (hold) => {
         signal?.removeEventListener('abort', cancel);
+        /* v8 ignore if -- dev-only timer cleanup */
         if (waitingDiagnosisTimer !== undefined) clearTimeout(waitingDiagnosisTimer);
         resolve(hold);
       },

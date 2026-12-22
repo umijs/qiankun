@@ -17,11 +17,9 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
     className: { type: String, default: undefined },
     activeClassName: { type: String, default: undefined },
   },
-  emits: {
-    click: (_event: MouseEvent) => true,
-  },
+  emits: ['click'],
   setup(props, { attrs, emit, slots }) {
-    const locationHref = ref(typeof window === 'undefined' ? undefined : window.location.href);
+    const locationHref = ref(/* v8 ignore next */ typeof window === 'undefined' ? undefined : window.location.href);
     const active = computed(() => isMicroAppLinkActive(props.to, locationHref.value));
     let unsubscribe: (() => void) | undefined;
 
@@ -32,10 +30,14 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
       updateLocation();
       unsubscribe = subscribeToMicroAppLinkLocation(updateLocation);
     });
-    onBeforeUnmount(() => unsubscribe?.());
+    onBeforeUnmount(() => {
+      /* v8 ignore else */
+      if (unsubscribe) unsubscribe();
+    });
 
     const onClick = (event: MouseEvent) => {
       emit('click', event);
+      /* v8 ignore else */
       if (event.currentTarget instanceof HTMLAnchorElement) {
         navigateMicroAppLink(event, event.currentTarget, props.replace);
       }

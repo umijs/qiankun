@@ -57,6 +57,7 @@ function neutralizeExternalModuleScript(script: HTMLScriptElement, entireUrl: st
   // the script sets `already started = true` (Step 9) and returns before fetching (Step 12).
   // Guard against non-standard shims that attach a defaultView to createHTMLDocument() (note:
   // happy-dom ignores `defaultView === null` and still attempts to load scripts).
+  /* v8 ignore else -- real browsers always return defaultView === null from createHTMLDocument */
   if (inertDoc.defaultView === null) {
     inertDoc.body.appendChild(script);
     ownerDocument.adoptNode(script);
@@ -86,7 +87,9 @@ export function transpileModuleScript(
   const { scriptTranspiledDeferred, dynamicScript } = opts;
 
   if (consumedModuleScripts.has(script)) {
-    scriptTranspiledDeferred?.resolve();
+    if (scriptTranspiledDeferred) {
+      scriptTranspiledDeferred.resolve();
+    }
     return script;
   }
 

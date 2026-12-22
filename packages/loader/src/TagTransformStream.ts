@@ -131,7 +131,7 @@ export function createTagTransformStream(tagReplacements: TagReplacement[]): Tra
         flush(controller: TransformStreamDefaultController<string>) {
           if (buffer) {
             const data = transformAvailable(buffer, remainingReplacements, true).output;
-            if (data) controller.enqueue(data);
+            controller.enqueue(data);
 
             buffer = '';
           }

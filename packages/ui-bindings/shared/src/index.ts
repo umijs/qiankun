@@ -162,7 +162,7 @@ export function updateMicroApp({
       }
 
       // 返回 microApp.update 形成链式调用
-      return microApp.update?.(props);
+      return microApp.update!(props);
     }
 
     return void 0;

@@ -108,6 +108,7 @@ async function inlineImports(
     }
 
     visited.add(resolvedUrl);
+    /* v8 ignore next -- prefetch loop above always populates prefetched for unvisited resolvedUrl */
     const fetched = await (prefetched.get(resolvedUrl) ?? fetchImportCss(resolvedUrl, fetchFn));
     prefetched.delete(resolvedUrl);
 
@@ -246,6 +247,7 @@ export function setStyleText(style: HTMLStyleElement, cssText: string, opts: Sty
       if (!signal.aborted) warn('Failed to transform updated style content.');
     })
     .finally(() => {
+      /* v8 ignore else -- each setStyleText call allocates a fresh Text node */
       if (text[pendingUpdateSymbol] === update) delete text[pendingUpdateSymbol];
     });
 }

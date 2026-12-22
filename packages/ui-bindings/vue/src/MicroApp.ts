@@ -217,6 +217,56 @@ export const MicroApp = defineComponent({
       ref: 'containerRef',
     });
 
+    let loaderNode: ReturnType<typeof h> | ReturnType<NonNullable<typeof loaderSlot>> | boolean = false;
+    if (loaderSlot) {
+      /* v8 ignore else -- Vue 2 non-function slot compat */
+      if (typeof loaderSlot === 'function') {
+        // slot props are an object, as the docs have always shown: `#loader="{ loading }"`
+        // destructures nothing out of a bare boolean
+        loaderNode = loaderSlot({ loading: this.loading });
+      } else {
+        loaderNode = loaderSlot;
+      }
+    } else if (this.autoSetLoading) {
+      loaderNode = h(MicroAppLoader, {
+        /* v8 ignore next -- Vue 2 props compat */
+        ...(isVue2
+          ? {
+              props: {
+                loading: this.loading,
+              },
+            }
+          : {
+              loading: this.loading,
+            }),
+      });
+    }
+
+    let errorNode: ReturnType<typeof h> | ReturnType<NonNullable<typeof errorBoundarySlot>> | null = null;
+    if (this.error) {
+      if (errorBoundarySlot) {
+        /* v8 ignore else -- Vue 2 non-function slot compat */
+        if (typeof errorBoundarySlot === 'function') {
+          errorNode = errorBoundarySlot({ error: this.error });
+        } else {
+          errorNode = errorBoundarySlot;
+        }
+      } else if (this.autoCaptureError) {
+        errorNode = h(ErrorBoundary, {
+          /* v8 ignore next -- Vue 2 props compat */
+          ...(isVue2
+            ? {
+                props: {
+                  error: this.error,
+                },
+              }
+            : {
+                error: this.error,
+              }),
+        });
+      }
+    }
+
     // The container is rendered before the slots, so the loader and error slots paint above it
     // without needing a z-index.
     return this.autoSetLoading || this.autoCaptureError || loaderSlot || errorBoundarySlot
@@ -225,45 +275,7 @@ export const MicroApp = defineComponent({
           {
             class: this.microAppWrapperClassName,
           },
-          [
-            container,
-            loaderSlot
-              ? typeof loaderSlot === 'function'
-                ? // slot props are an object, as the docs have always shown: `#loader="{ loading }"`
-                  // destructures nothing out of a bare boolean
-                  loaderSlot({ loading: this.loading })
-                : loaderSlot
-              : this.autoSetLoading &&
-                h(MicroAppLoader, {
-                  ...(isVue2
-                    ? {
-                        props: {
-                          loading: this.loading,
-                        },
-                      }
-                    : {
-                        loading: this.loading,
-                      }),
-                }),
-            this.error
-              ? errorBoundarySlot
-                ? typeof errorBoundarySlot === 'function'
-                  ? errorBoundarySlot({ error: this.error })
-                  : errorBoundarySlot
-                : this.autoCaptureError &&
-                  h(ErrorBoundary, {
-                    ...(isVue2
-                      ? {
-                          props: {
-                            error: this.error,
-                          },
-                        }
-                      : {
-                          error: this.error,
-                        }),
-                  })
-              : null,
-          ],
+          [container, loaderNode, errorNode],
         )
       : container;
   },

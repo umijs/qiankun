@@ -101,7 +101,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
   const codeEndOffset = trailingMap ? trailingMap.start : source.length;
   const scanSource = trailingMap ? source.slice(0, codeEndOffset) : source;
 
-  const [imports] = parseModuleSyntax(scanSource, url);
+  const imports = parseModuleSyntax(scanSource, url)[0];
 
   const edits: Edit[] = [];
   const deps = new Set<string>();
@@ -117,6 +117,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
     } else if (imp.d === -1) {
       // static import or re-export, both carry their specifier span in the imports array
       const specifier = imp.n;
+      /* v8 ignore if -- static imports (imp.d === -1) always have a string specifier in es-module-lexer/js */
       if (specifier === undefined) continue;
       if (specifier.startsWith(esmInternalPrefix)) {
         // never pass through synthetic specifiers from user code, they could reach foreign runtime modules (RFC §1)
@@ -214,7 +215,12 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
   if (edits.length === 0) {
     bodyParts.push(scanSource);
   } else {
-    edits.sort((a, b) => a.start - b.start || b.end - a.end);
+    edits.sort((a, b) => {
+      const diff = a.start - b.start;
+      /* v8 ignore if -- distinct AST spans never share start */
+      if (diff === 0) return b.end - a.end;
+      return diff;
+    });
     const editRoots: EditNode[] = [];
     const editStack: EditNode[] = [];
     edits.forEach((edit) => {
@@ -225,6 +231,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
       const node: EditNode = { edit, children: [] };
       if (editStack.length > 0) {
         const parent = editStack[editStack.length - 1];
+        /* v8 ignore if -- es-module-lexer never emits partially overlapping spans */
         if (edit.end > parent.edit.end) {
           throw new QiankunError(`partially overlapping module rewrite spans in ${url}`, 'module-rewrite-invalid');
         }
@@ -241,15 +248,18 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
       nodes.forEach(({ edit, children }) => {
         parts.push(scanSource.slice(cursor, edit.start));
         if (edit.kind === 'text') {
+          /* v8 ignore if -- text edits (import.meta / static typed dep) cannot contain child edits */
           if (children.length > 0) {
             throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
           }
           parts.push(edit.replacement);
-        } else if (edit.kind === 'dynamic-import') {
+        } else {
+          /* v8 ignore if -- static imports cannot appear inside dynamic import expressions */
+          if (edit.kind !== 'dynamic-import') {
+            throw new QiankunError(`unexpected nested static dependency span in ${url}`, 'module-rewrite-invalid');
+          }
           const inner = stripTrailingComma(renderNestedRange(edit.argumentStart, edit.argumentEnd, children));
           parts.push(`__qk_dynamic_import(${inner}, __qk_import_meta.url)`);
-        } else {
-          throw new QiankunError(`unexpected nested static dependency span in ${url}`, 'module-rewrite-invalid');
         }
         cursor = edit.end;
       });
@@ -262,6 +272,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
     editRoots.forEach(({ edit, children }) => {
       currentParts.push(scanSource.slice(cursor, edit.start));
       if (edit.kind === 'static-dep') {
+        /* v8 ignore if -- static dependency spans cannot contain child edits */
         if (children.length > 0) {
           throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
         }
@@ -269,6 +280,7 @@ export function compileModuleBody(opts: Omit<RewriteModuleOpts, 'excludedNames'>
         currentParts = [];
         depRefs.push(edit.dep);
       } else if (edit.kind === 'text') {
+        /* v8 ignore if -- text edits cannot contain child edits */
         if (children.length > 0) {
           throw new QiankunError(`unexpected nested module rewrite span in ${url}`, 'module-rewrite-invalid');
         }
@@ -350,7 +362,7 @@ export function assembleModuleRewrite(
 
   let bodyBeforeMap: string;
   if (compiled.depRefs.length === 0) {
-    bodyBeforeMap = compiled.bodyParts[0] ?? '';
+    bodyBeforeMap = compiled.bodyParts[0];
   } else {
     const resolveDep = linkOpts?.resolveDep ?? ((dep: string) => buildSyntheticSpecifier(compiled.instanceKey, dep));
     const chunks = new Array<string>(compiled.bodyParts.length + compiled.depRefs.length);
