@@ -429,6 +429,14 @@ test.describe('@qiankunjs/vue host', () => {
     await expect(linkB).toHaveClass(/is-active/);
     await expect(linkA).not.toHaveClass(/is-active/);
 
+    // Unmounting a MicroAppLink inside an unresolved <Suspense> triggers onBeforeUnmount without onMounted
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err));
+    await expect(page.getByTestId('suspense-fallback')).toHaveText('suspense-loading');
+    await page.getByTestId('toggle-suspense-link').click();
+    await expect(page.getByTestId('suspense-fallback')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+
     await page.getByTestId('toggle-links').click();
     await expect(linkA).toHaveCount(0);
   });

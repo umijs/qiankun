@@ -650,12 +650,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.assertAlive();
     const source = await this.fetchModuleSource(fullSpecifier, loadContext);
     this.assertAlive();
-    const moduleSource = this.compileModuleSource(
-      this.getModuleCacheKey(fullSpecifier, loadContext),
-      source,
-      fullSpecifier,
-      loadContext.instanceKey,
-    );
+    const moduleSource = this.compileModuleSource(source, fullSpecifier, loadContext.instanceKey);
     return { source: moduleSource };
   };
 
@@ -869,12 +864,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
     await prepareEsmLexer();
     this.assertAlive();
-    const source = this.compileModuleSource(
-      this.getModuleCacheKey(fullSpecifier, loadContext),
-      descriptor.source,
-      fullSpecifier,
-      loadContext.instanceKey,
-    );
+    const source = this.compileModuleSource(descriptor.source, fullSpecifier, loadContext.instanceKey);
     const compiledBody = this.compiledBodies.get(source);
     this.compiledBodies.delete(source);
     return this.createSourceModule(fullSpecifier, source, loadContext, compiledBody);
@@ -884,12 +874,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return relocateModuleSourceInstanceKey(source, loadContext.instanceKey);
   }
 
-  private compileModuleSource(
-    _cacheKey: string,
-    source: string,
-    importMetaUrl: string,
-    instanceKey: string,
-  ): ModuleSource {
+  private compileModuleSource(source: string, importMetaUrl: string, instanceKey: string): ModuleSource {
     const compiled = compileModuleBody({
       source,
       url: importMetaUrl,
@@ -1247,8 +1232,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         await prepareEsmLexer();
         this.assertAlive();
         const inlineKey = `${baseUrl}#qiankun-inline-module-${this.inlineModuleSeq++}`;
-        const cacheKey = this.getModuleCacheKey(inlineKey, loadContext);
-        const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
+        const source = this.compileModuleSource(script.code, baseUrl, loadContext.instanceKey);
         const compiledBody = this.compiledBodies.get(source);
         this.compiledBodies.delete(source);
         module = this.createSourceModule(inlineKey, source, loadContext, compiledBody);

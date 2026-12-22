@@ -12,6 +12,7 @@ import type { SandboxConfig } from './types';
 const SCRIPT_TAG_NAME = 'SCRIPT';
 const LINK_TAG_NAME = 'LINK';
 const STYLE_TAG_NAME = 'STYLE';
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
 export const styleElementTargetSymbol = Symbol('target');
 export const styleElementRefNodeNo = Symbol('refNodeNo');
@@ -43,12 +44,10 @@ export const getContainerBodyElement = (container: Element): HTMLBodyElement => 
   return container as HTMLBodyElement;
 };
 
-export function isHijackingTag(tagName?: string) {
-  return (
-    tagName?.toUpperCase() === LINK_TAG_NAME ||
-    tagName?.toUpperCase() === STYLE_TAG_NAME ||
-    tagName?.toUpperCase() === SCRIPT_TAG_NAME
-  );
+export function isHijackingElement(node: Node): node is HTMLLinkElement | HTMLStyleElement | HTMLScriptElement {
+  if ((node as Partial<Element>).namespaceURI !== HTML_NAMESPACE) return false;
+  const tagName = (node as Element).tagName.toUpperCase();
+  return tagName === LINK_TAG_NAME || tagName === STYLE_TAG_NAME || tagName === SCRIPT_TAG_NAME;
 }
 
 /**
@@ -97,7 +96,7 @@ export function getStyledElementCSSRules(styledElement: HTMLStyleElement): CSSRu
  * went through the dynamic pipeline (stylesheets are replayed from the ledger, scripts never).
  */
 function isDynamicNode(node: Node, getSandboxConfig: (element: HTMLElement) => SandboxConfig | undefined): boolean {
-  return isHijackingTag((node as Element).tagName) && !!getSandboxConfig(node as HTMLElement);
+  return isHijackingElement(node) && !!getSandboxConfig(node);
 }
 
 /**
@@ -253,7 +252,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
       const fragment = newChild as unknown as DocumentFragment;
       const shouldDecompose =
         !!getSandboxConfig(this) &&
-        Array.from(fragment.children).some((child) => isHijackingTag(child.tagName) && !isNativePassthroughNode(child));
+        Array.from(fragment.children).some((child) => isHijackingElement(child) && !isNativePassthroughNode(child));
       if (shouldDecompose) {
         Array.from(fragment.childNodes).forEach((child) => {
           appendChildInSandbox.call(this, child, refChild, anchorNode);
@@ -268,9 +267,11 @@ export function getOverwrittenAppendChildOrInsertBefore(
     // See docs/rfcs/insertion-point-ownership.md.
     const sandboxConfig = isNativePassthroughNode(element) ? undefined : getSandboxConfig(this);
 
-    if (!isHijackingTag(element.tagName) || !sandboxConfig) {
+    if (!isHijackingElement(element) || !sandboxConfig) {
       return appendChild.call(this, element, refChild) as T;
     }
+
+    const tagName = element.tagName.toUpperCase();
 
     // Register the element under its insertion owner so the patched removeChild and the CSSOM
     // patch can recognize it later — otherwise its ledger entry would replay on every remount.
@@ -278,12 +279,12 @@ export function getOverwrittenAppendChildOrInsertBefore(
     const previousConfig = getSandboxConfig(element);
     if (previousConfig && previousConfig !== sandboxConfig) {
       warn(
-        `Element ${element.tagName.toLowerCase()} previously owned by ${previousConfig.appName} is re-attributed to ${sandboxConfig.appName} as it is inserted into the latter's container`,
+        `Element ${tagName.toLowerCase()} previously owned by ${previousConfig.appName} is re-attributed to ${sandboxConfig.appName} as it is inserted into the latter's container`,
       );
     }
     setSandboxConfig(element, sandboxConfig);
 
-    if (element.tagName === LINK_TAG_NAME || element.tagName === STYLE_TAG_NAME) {
+    if (tagName === LINK_TAG_NAME || tagName === STYLE_TAG_NAME) {
       const stylesheetElement = element as HTMLLinkElement | HTMLStyleElement;
 
       /*
@@ -293,7 +294,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
        * stay matchable by the pipeline fetch — but recording them would re-issue the hints on
        * every remount, and a hint's own removal could never settle the entry.
        */
-      if (element.tagName === LINK_TAG_NAME && !(stylesheetElement as HTMLLinkElement).relList.contains('stylesheet')) {
+      if (tagName === LINK_TAG_NAME && !(stylesheetElement as HTMLLinkElement).relList.contains('stylesheet')) {
         const { compartment, nodeTransformer, fetch, styleIsolation } = sandboxConfig;
         const transpiledHintElement = nodeTransformer(stylesheetElement, { compartment, fetch, styleIsolation });
         return appendChild.call(this, transpiledHintElement, refChild) as T;
@@ -434,12 +435,13 @@ export function getNewRemoveChild(
     const removeChild = nativeFn;
 
     const childElement = child as unknown as HTMLElement;
-    const { tagName } = childElement;
     const containerConfig = containerConfigGetter(childElement);
 
-    if (!isHijackingTag(tagName) || !containerConfig) {
+    if (!isHijackingElement(childElement) || !containerConfig) {
       return removeChild.call(this, childElement) as T;
     }
+
+    const tagName = childElement.tagName.toUpperCase();
 
     try {
       // container might have been removed while app unmounting if the removeChild action was async

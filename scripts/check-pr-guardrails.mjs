@@ -15,6 +15,18 @@ function parseSource(filePath, content) {
   return ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, kind);
 }
 
+function findEnclosingStatementLine(node, sf) {
+  let cur = node;
+  while (cur && !ts.isStatement(cur) && cur.parent) {
+    cur = cur.parent;
+  }
+  return sf.getLineAndCharacterOfPosition((cur ?? node).getStart(sf)).line;
+}
+
+function normalizeExpr(text) {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 function collectUnjustifiedNonNulls(filePath, content) {
   if (!content) return [];
   const sf = parseSource(filePath, content);
@@ -24,10 +36,18 @@ function collectUnjustifiedNonNulls(filePath, content) {
   function visit(node) {
     if (ts.isNonNullExpression(node)) {
       const { line } = sf.getLineAndCharacterOfPosition(node.getEnd() - 1);
-      const currentLine = lines[line] ?? '';
-      const prevLine = line > 0 ? (lines[line - 1] ?? '') : '';
-      if (!JUSTIFIED_NON_NULL_RE.test(currentLine) && !JUSTIFIED_NON_NULL_RE.test(prevLine)) {
-        results.push({ line: line + 1, text: node.getText(sf) });
+      const stmtLine = findEnclosingStatementLine(node, sf);
+      const checkLines = new Set([line, line - 1, stmtLine, stmtLine - 1]);
+      let justified = false;
+      for (const idx of checkLines) {
+        if (idx >= 0 && idx < lines.length && JUSTIFIED_NON_NULL_RE.test(lines[idx])) {
+          justified = true;
+          break;
+        }
+      }
+      if (!justified) {
+        const text = node.getText(sf);
+        results.push({ line: line + 1, text, key: normalizeExpr(text) });
       }
     }
     ts.forEachChild(node, visit);
@@ -39,21 +59,33 @@ function collectUnjustifiedNonNulls(filePath, content) {
 
 /**
  * Prevent PRs from silently replacing null/undefined checks with unjustified `!` non-null assertions.
- * A file passes if its unjustified `!` count does not grow compared to the base revision; newly added
- * `!` assertions must carry an explicit `// non-null: <invariant>` (or block comment) justification.
+ * Compares per-expression multisets so replacing `a!` with a new unjustified `b!` in the same file
+ * is still caught; newly added `!` assertions must carry `// non-null: <invariant>`.
  */
 export function analyzeNonNullDelta(filePath, baseContent, headContent) {
-  const baseCount = collectUnjustifiedNonNulls(filePath, baseContent).length;
-  const headUnjustified = collectUnjustifiedNonNulls(filePath, headContent);
+  const baseCounts = new Map();
+  for (const item of collectUnjustifiedNonNulls(filePath, baseContent)) {
+    baseCounts.set(item.key, (baseCounts.get(item.key) ?? 0) + 1);
+  }
 
-  if (headUnjustified.length <= baseCount) return [];
+  const newlyAdded = [];
+  for (const item of collectUnjustifiedNonNulls(filePath, headContent)) {
+    const remaining = baseCounts.get(item.key) ?? 0;
+    if (remaining > 0) {
+      baseCounts.set(item.key, remaining - 1);
+    } else {
+      newlyAdded.push({ line: item.line, text: item.text });
+    }
+  }
+
+  if (newlyAdded.length === 0) return [];
 
   return [
     {
       file: filePath,
-      added: headUnjustified.length - baseCount,
-      locations: headUnjustified,
-      message: `Unjustified non-null assertion ("!") count increased from ${baseCount} to ${headUnjustified.length}. Prefer explicit guards/type narrowing, or document the invariant with "// non-null: <reason>".`,
+      added: newlyAdded.length,
+      locations: newlyAdded,
+      message: `Added ${newlyAdded.length} unjustified non-null assertion(s) ("!"). Prefer explicit guards/type narrowing, or document the invariant with "// non-null: <reason>".`,
     },
   ];
 }
@@ -74,7 +106,7 @@ function collectExportedPropertyOptionality(filePath, content) {
 
   const recordMembers = (typeName, members) => {
     for (const member of members) {
-      if (!ts.isPropertySignature(member)) continue;
+      if (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) continue;
       const prop = getPropertyName(member.name, sf);
       const { line } = sf.getLineAndCharacterOfPosition(member.getStart(sf));
       map.set(`${typeName}.${prop}`, { optional: Boolean(member.questionToken), line: line + 1 });
@@ -104,8 +136,8 @@ function collectExportedPropertyOptionality(filePath, content) {
 }
 
 /**
- * Catch accidental breaking API tightenings where an exported interface/type property changes
- * from optional (`prop?: T`) to required (`prop: T`).
+ * Catch accidental breaking API tightenings where an exported interface/type property or method
+ * changes from optional (`prop?: T` / `fn?(): void`) to required (`prop: T` / `fn(): void`).
  */
 export function analyzeExportedOptionalityDelta(filePath, baseContent, headContent) {
   const baseProps = collectExportedPropertyOptionality(filePath, baseContent);
@@ -119,7 +151,7 @@ export function analyzeExportedOptionalityDelta(filePath, baseContent, headConte
         file: filePath,
         line: headMeta.line,
         property: key,
-        message: `Exported property "${key}" was tightened from optional to required (potential breaking API change). Set ALLOW_BREAKING_API=1 if intentional.`,
+        message: `Exported member "${key}" was tightened from optional to required (potential breaking API change). Set ALLOW_BREAKING_API=1 if intentional.`,
       });
     }
   }
@@ -132,8 +164,16 @@ function git(args) {
 }
 
 function resolveBaseRef(explicitBase) {
+  if (explicitBase) {
+    try {
+      git(['rev-parse', '--verify', explicitBase]);
+      return explicitBase;
+    } catch {
+      throw new Error(`[check-pr-guardrails] Explicit --base ref "${explicitBase}" could not be resolved.`);
+    }
+  }
+
   const candidates = [
-    explicitBase,
     process.env.PR_GUARDRAILS_BASE,
     process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : undefined,
     'origin/master',

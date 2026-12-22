@@ -911,7 +911,10 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
         },
       });
       docDisp1.registerDocumentModule({ url: 'https://doc.test/z.js', baseUrl: 'https://doc.test/' });
-      await docDisp1.importDocumentModules().catch(() => undefined);
+      const docDisp1Code = await docDisp1.importDocumentModules().then(
+        () => 'unexpected-resolve',
+        (e: unknown) => (e as { code?: string }).code ?? String(e),
+      );
 
       let docDisp2: InstanceType<CoverageHarness['shared']['EsmSandboxEngine']> | undefined;
       docDisp2 = new h.shared.EsmSandboxEngine({
@@ -928,7 +931,10 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
         },
       });
       docDisp2.registerDocumentModule({ url: 'https://doc.test/w.js', baseUrl: 'https://doc.test/' });
-      await docDisp2.importDocumentModules().catch(() => undefined);
+      const docDisp2Code = await docDisp2.importDocumentModules().then(
+        () => 'unexpected-resolve',
+        (e: unknown) => (e as { code?: string }).code ?? String(e),
+      );
 
       // 8. probeModule + rebuildModule:
       //    - precompiled colliding module (compiledBody undefined -> L1091 compiles + source-map cachedLines hit)
@@ -1053,7 +1059,10 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
           throw new Error('disposed-during-probe');
         },
       });
-      await probeDispEng.import('https://probe.test/c.js').catch(() => undefined);
+      const probeDispCode = await probeDispEng.import('https://probe.test/c.js').then(
+        () => 'unexpected-resolve',
+        (e: unknown) => (e as { code?: string }).code ?? String(e),
+      );
 
       // 9. trackLiveBinding edges: disposed (L723), no subscribeGlobalSets (L730), throwing subscribeGlobalSets (L739-742),
       //    re-entrant throwing subscribeGlobalSets (alreadyTracked === true -> L739 false),
@@ -1185,6 +1194,9 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
         expOnLoadCalled,
         expErrMsg,
         evalEvents,
+        docDisp1Code,
+        docDisp2Code,
+        probeDispCode,
         collideRes: collideNs.res,
         subThrew,
         subUnsubCalled,
@@ -1205,6 +1217,9 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
       expOnLoadCalled: true,
       expErrMsg: 'explicit-entry-boom',
       evalEvents: ['syntax-onError', 'rt-onLoad'],
+      docDisp1Code: 'compartment-disposed',
+      docDisp2Code: 'compartment-disposed',
+      probeDispCode: 'compartment-disposed',
       collideRes: 'local-winobjectstring',
       subThrew: true,
       subUnsubCalled: 1,
@@ -1217,9 +1232,7 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
 
   test('covers source-map atob/btoa fallback and capability.ts probe failure, CSP, and timeout paths', async ({
     page,
-    browserName,
   }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
     await page.clock.install();
     await page.goto('/coverage-harness.html');
 

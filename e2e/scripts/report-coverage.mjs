@@ -7,6 +7,12 @@ import convert from 'ast-v8-to-istanbul';
 import libCoverage from 'istanbul-lib-coverage';
 import libReport from 'istanbul-lib-report';
 import reports from 'istanbul-reports';
+import {
+  COVERAGE_METRICS,
+  normalizeFileCoverage,
+  parseCoverageThreshold,
+  validateCoverageResult,
+} from './coverage-gate.mjs';
 
 const e2eRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(e2eRoot, '..');
@@ -109,20 +115,7 @@ function parseBundleAst(code) {
   }
 }
 
-function normalizeFileCoverage(fileCoverageData, newPath) {
-  const b = {};
-  for (const [id, counts] of Object.entries(fileCoverageData.b ?? {})) {
-    // ast-v8-to-istanbul computes implicit-else counts via `parentCount - consequentCount` without clamping;
-    // when V8 reports a higher count on a child range, clamping negative values to 0 prevents them from
-    // cancelling out genuine hits merged from other pages while keeping uncovered (0) branches uncovered.
-    b[id] = counts.map((count) => (count < 0 ? 0 : count));
-  }
-  return {
-    ...fileCoverageData,
-    b,
-    path: newPath,
-  };
-}
+const threshold = parseCoverageThreshold(process.env.E2E_COVERAGE_THRESHOLD ?? '100');
 
 if (!existsSync(rawDir)) {
   throw new Error(`No raw E2E coverage directory found at ${rawDir}`);
@@ -150,6 +143,7 @@ for (const cov of processCovs) {
 }
 
 const coverageMap = libCoverage.createCoverageMap({});
+let totalClampedBranches = 0;
 
 for (const [bundlePath, scripts] of byBundlePath) {
   const sourceMap = loadComposedSourceMap(bundlePath);
@@ -176,7 +170,9 @@ for (const [bundlePath, scripts] of byBundlePath) {
 
       const repoRelPath = toPosix(relative(repoRoot, absPath));
       const data = typeof fileCov.toJSON === 'function' ? fileCov.toJSON() : fileCov;
-      coverageMap.merge({ [repoRelPath]: normalizeFileCoverage(data, repoRelPath) });
+      const normalized = normalizeFileCoverage(data, repoRelPath);
+      totalClampedBranches += normalized.clampedBranches;
+      coverageMap.merge({ [repoRelPath]: normalized.data });
     }
   }
 }
@@ -189,37 +185,42 @@ const reportContext = libReport.createContext({
 reports.create('lcovonly', { file: 'lcov.info' }).execute(reportContext);
 reports.create('text-summary').execute(reportContext);
 
-rmSync(rawDir, { recursive: true, force: true });
+const files = coverageMap.files().sort();
 console.log(
-  `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${coverageMap.files().length} files)`,
+  `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${files.length} bundled source files; excludes vendored single-spa/writable-dom)`,
 );
+if (totalClampedBranches > 0) {
+  console.log(`[e2e-coverage] clamped ${totalClampedBranches} negative V8 implicit-else branch count(s) to 0`);
+}
 
-const threshold = Number(process.env.E2E_COVERAGE_THRESHOLD ?? 100);
-if (threshold > 0) {
-  const summary = coverageMap.getCoverageSummary();
-  const metrics = ['statements', 'branches', 'functions', 'lines'];
-  const failures = metrics
-    .map((metric) => ({
-      metric,
-      pct: summary[metric].pct,
-      covered: summary[metric].covered,
-      total: summary[metric].total,
-    }))
-    .filter((m) => m.pct < threshold);
+const validation = validateCoverageResult({
+  files,
+  summary: coverageMap.getCoverageSummary(),
+  threshold,
+});
 
-  if (failures.length > 0) {
+if (!validation.ok) {
+  for (const err of validation.errors) {
+    console.error(`[e2e-coverage] ${err}`);
+  }
+  if (validation.metricFailures.length > 0) {
     console.error(`[e2e-coverage] Coverage fell below ${threshold}% threshold:`);
-    for (const f of failures) {
+    for (const f of validation.metricFailures) {
       console.error(`  ${f.metric}: ${f.pct}% (${f.covered}/${f.total})`);
     }
-    for (const file of coverageMap.files().sort()) {
+    for (const file of files) {
       const fileSummary = coverageMap.fileCoverageFor(file).toSummary();
-      const missed = metrics.filter((metric) => fileSummary[metric].pct < threshold);
+      const missed = COVERAGE_METRICS.filter(
+        (metric) => typeof fileSummary[metric].pct !== 'number' || fileSummary[metric].pct < threshold,
+      );
       if (missed.length > 0) {
         const detail = missed.map((m) => `${m}=${fileSummary[m].covered}/${fileSummary[m].total}`).join(', ');
         console.error(`  uncovered ${file}: ${detail}`);
       }
     }
-    process.exit(1);
   }
+  console.error(`[e2e-coverage] Raw coverage files preserved at ${rawDir} for debugging.`);
+  process.exit(1);
 }
+
+rmSync(rawDir, { recursive: true, force: true });

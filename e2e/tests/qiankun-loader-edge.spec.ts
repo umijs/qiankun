@@ -674,16 +674,18 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       } catch (e) {
         lateAbortErr = (e as Error).message;
       }
+      const lateBodyCancelledDef = new h.shared.Deferred<void>();
       resolveLateFetch(
         new Response(
           new ReadableStream<Uint8Array>({
             cancel() {
               lateBodyCancelled = true;
+              lateBodyCancelledDef.resolve();
             },
           }),
         ),
       );
-      await new Promise((r) => setTimeout(r, 20));
+      await lateBodyCancelledDef.promise;
       c2.remove();
 
       // 3. loadEntry without signal + null response body throws entry-body-missing
@@ -821,12 +823,14 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       });
       await sandbox8.mount(c8);
       const strayModErrors: string[] = [];
+      const strayErrDef = new h.shared.Deferred<void>();
       const origConsoleError = console.error;
       console.error = (...args: unknown[]) => {
         strayModErrors.push(args.map(String).join(' '));
+        strayErrDef.resolve();
       };
       try {
-        let streamSettled8 = false;
+        const settled8Def = new h.shared.Deferred<void>();
         const rejectingCompartment = Object.create(sandbox8.instance) as typeof sandbox8.instance;
         rejectingCompartment.importDocumentModules = () => Promise.reject(new Error('stray-module-boom'));
         await h.loader.loadEntry(
@@ -842,22 +846,11 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
             compartment: rejectingCompartment,
             nodeTransformer: sandbox8.nodeTransformer,
             onDOMStreamSettled: () => {
-              streamSettled8 = true;
+              settled8Def.resolve();
             },
           },
         );
-        await new Promise<void>((resolve) => {
-          const timer = setInterval(() => {
-            if (streamSettled8 && strayModErrors.length > 0) {
-              clearInterval(timer);
-              resolve();
-            }
-          }, 10);
-          setTimeout(() => {
-            clearInterval(timer);
-            resolve();
-          }, 1500);
-        });
+        await Promise.all([settled8Def.promise, strayErrDef.promise]);
       } finally {
         console.error = origConsoleError;
       }

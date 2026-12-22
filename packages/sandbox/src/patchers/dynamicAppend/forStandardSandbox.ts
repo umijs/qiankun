@@ -15,7 +15,7 @@ import {
   getNewRemoveChild,
   getOverwrittenAppendChildOrInsertBefore,
   getStaticChildNode,
-  isHijackingTag,
+  isHijackingElement,
   rebuildCSSRules,
   recordStyledComponentsCSSRules,
   releaseReplayedStylesheet,
@@ -337,12 +337,12 @@ function createDocumentView(
 }
 
 function patchDocument(
+  container: HTMLElement,
   compartment: PluginCompartment,
   appName: string,
   getContainer: IsolationPluginContext['getContainer'],
   sandboxConfig: SandboxConfig,
 ): Unpatch {
-  const container = getRequiredContainer(getContainer, appName);
   // A bootstrap patch may still own the container on its first mount.
   if (containerOwners.get(container) === compartment) return () => {};
 
@@ -551,7 +551,7 @@ function patchInsertAdjacentElement(): Unpatch {
       where: InsertPosition,
       element: Element,
     ): Element | null {
-      if (isHijackingTag(element.tagName)) {
+      if (isHijackingElement(element)) {
         const position = String(where).toLowerCase();
         const mountPoint = position === 'afterbegin' || position === 'beforeend' ? this : this.parentNode;
         if (mountPoint instanceof HTMLElement && isPatchedMountPoint(mountPoint)) {
@@ -683,6 +683,7 @@ function patchStyleText(): Unpatch {
 
 export function patchStandardSandbox(context: IsolationPluginContext): Free {
   const { appName, compartment, getContainer, config } = context;
+  const mountContainer = getRequiredContainer(getContainer, appName);
   const { nodeTransformer, fetch, styleIsolation, getAssetBaseURI } = config;
   let sandboxConfig = sandboxConfigs.get(compartment);
   if (!sandboxConfig) {
@@ -707,7 +708,7 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
   // all dynamic style sheets are stored in proxy container
   const { dynamicStyleSheetElements } = sandboxConfig;
 
-  const unpatchDocument = patchDocument(compartment, appName, getContainer, sandboxConfig);
+  const unpatchDocument = patchDocument(mountContainer, compartment, appName, getContainer, sandboxConfig);
   const unpatchDOMPrototype = patchDOMPrototypeFns();
   const unpatchInsertAdjacentElement = patchInsertAdjacentElement();
   const unpatchCSSOM = styleIsolation ? patchCSSOM() : undefined;
@@ -744,8 +745,8 @@ export function patchStandardSandbox(context: IsolationPluginContext): Free {
 /** Drop terminal DOM state without invalidating the views and ledgers needed by warm remounts. */
 export function disposeStandardSandbox(compartment: PluginCompartment): void {
   activeHeadPatchers.delete(compartment);
-  // non-null: dynamicAppendPlugin.bootstrap always runs patchStandardSandbox before dispose
-  const config = sandboxConfigs.get(compartment)!;
+  const config = sandboxConfigs.get(compartment);
+  if (!config) return;
   sandboxConfigs.delete(compartment);
   config.documentView?.revoke();
   config.documentView = undefined;

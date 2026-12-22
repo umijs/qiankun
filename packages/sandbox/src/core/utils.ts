@@ -78,12 +78,12 @@ export function rebindTarget2Fn<T>(target: object, fn: T, receiver: unknown): T 
 
     // preserve custom/native toString behavior relied on by common isNative helpers
     if (typeof typedValue.toString === 'function' && boundValue.toString === Function.prototype.toString) {
-      const originToStringDescriptor = getOwnPropertyDescriptor(Function.prototype, 'toString');
-      Object.defineProperty(
-        boundValue,
-        'toString',
-        Object.assign({}, originToStringDescriptor, { value: () => typedValue.toString() }),
-      );
+      defineProperty(boundValue, 'toString', {
+        value: () => typedValue.toString(),
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
     }
 
     let receiverMap = functionBoundedValueMap.get(target);

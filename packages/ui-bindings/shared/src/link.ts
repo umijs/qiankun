@@ -45,16 +45,20 @@ export function subscribeToMicroAppLinkLocation(listener: () => void): () => voi
 }
 
 export function isMicroAppLinkActive(to: string, locationHref?: string): boolean {
-  /* v8 ignore start -- SSR fallback unreachable in Chromium */
-  const defaultHref = typeof window === 'undefined' ? undefined : window.location.href;
-  /* v8 ignore stop */
-  const resolvedLocationHref = locationHref ?? defaultHref;
+  let resolvedLocationHref = locationHref;
+  if (resolvedLocationHref === undefined) {
+    /* v8 ignore if -- SSR fallback unreachable in Chromium */
+    if (typeof window === 'undefined') return false;
+    resolvedLocationHref = window.location.href;
+  }
   if (!resolvedLocationHref) return false;
 
   const current = resolveLinkUrl(resolvedLocationHref);
-  /* v8 ignore start -- SSR fallback unreachable in Chromium */
-  const baseUri = typeof document === 'undefined' ? resolvedLocationHref : document.baseURI;
-  /* v8 ignore stop */
+  let baseUri = resolvedLocationHref;
+  /* v8 ignore else -- SSR fallback unreachable in Chromium */
+  if (typeof document !== 'undefined') {
+    baseUri = document.baseURI;
+  }
   const destination = resolveLinkUrl(to, baseUri);
   const route = (url: URL) => `${url.pathname}${url.search}${url.hash}`;
   return (

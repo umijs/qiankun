@@ -312,6 +312,32 @@ test.describe('shared non-ESM modules (real browser)', () => {
       };
 
       // Concurrent fetch under same owner (hits scope.pendingFetches)
+      const waitForLinkBlob = (link: HTMLLinkElement): Promise<void> => {
+        if (link.href.startsWith('blob:')) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          const obs = new MutationObserver(() => {
+            if (link.href.startsWith('blob:')) {
+              obs.disconnect();
+              resolve();
+            }
+          });
+          obs.observe(link, { attributes: true, attributeFilter: ['href'] });
+        });
+      };
+
+      const trackedTextResponse = (text: string): { response: Response; consumed: Promise<void> } => {
+        const consumed = new h.shared.Deferred<void>();
+        const response = new Response(text, { status: 200 });
+        const origText = response.text.bind(response);
+        response.text = () =>
+          origText().then((val) => {
+            // Yield past the chained `.then((cssText) => assertActive())` handler before disposing the owner.
+            queueMicrotask(() => queueMicrotask(() => consumed.resolve()));
+            return val;
+          });
+        return { response, consumed: consumed.promise };
+      };
+
       const isoL1 = document.createElement('link');
       isoL1.rel = 'stylesheet';
       isoL1.href = 'shared-iso.css';
@@ -325,7 +351,7 @@ test.describe('shared non-ESM modules (real browser)', () => {
       };
       h.shared.transpileAssets(isoL1, base, optsIso1);
       h.shared.transpileAssets(isoL2, base, optsIso1);
-      await new Promise<void>((r) => setTimeout(r, 20));
+      await Promise.all([waitForLinkBlob(isoL1), waitForLinkBlob(isoL2)]);
       const cacheStats = h.shared.getStylesheetCacheStats();
 
       // Hit transpiled cache synchronously (same appName)
@@ -370,7 +396,7 @@ test.describe('shared non-ESM modules (real browser)', () => {
       badImpL1.rel = 'stylesheet';
       badImpL1.href = 'bad-cached-import.css';
       h.shared.transpileAssets(badImpL1, base, optsIso1);
-      await new Promise<void>((r) => setTimeout(r, 20));
+      await waitForLinkBlob(badImpL1);
       const badImpL2 = document.createElement('link');
       badImpL2.rel = 'stylesheet';
       badImpL2.href = 'bad-cached-import.css';
@@ -397,9 +423,13 @@ test.describe('shared non-ESM modules (real browser)', () => {
         styleIsolation: { appName: 'iso-b', scopeRoot: '[data-name="iso-b"]' },
       });
       h.shared.clearStylesheetCache();
-      releaseBadImp(new Response('.late-imp {}', { status: 200 }));
-      resolveSlowCss(new Response('.slow {}', { status: 200 }));
-      await new Promise<void>((r) => setTimeout(r, 15));
+      const badImpResp = trackedTextResponse('.late-imp {}');
+      const slowCssResp = trackedTextResponse('.slow {}');
+      releaseBadImp(badImpResp.response);
+      resolveSlowCss(slowCssResp.response);
+      await Promise.all([badImpResp.consumed, slowCssResp.consumed]);
+      await Promise.resolve();
+      await Promise.resolve();
       const gotBadCachedErr = true;
 
       h.shared.disposeCompartmentAssets(cssOwner1);
@@ -442,9 +472,12 @@ test.describe('shared non-ESM modules (real browser)', () => {
       const reusedSync = document.createElement('script');
       reusedSync.src = 'reused.js';
       let reusedOnloadCalled = false;
+      const reusedSettled = new h.shared.Deferred<void>();
       reusedSync.onload = () => {
         reusedOnloadCalled = true;
+        reusedSettled.resolve();
       };
+      reusedSync.onerror = () => reusedSettled.resolve();
       const reusedDef = new h.shared.Deferred<void>();
       h.shared.transpileAssets(reusedSync, base, {
         compartment: sComp,
@@ -455,7 +488,7 @@ test.describe('shared non-ESM modules (real browser)', () => {
       } as unknown as ScriptTranspilerOpts);
       await reusedDef.promise;
       document.head.appendChild(reusedSync);
-      await new Promise<void>((r) => setTimeout(r, 30));
+      await reusedSettled.promise;
       reusedSync.remove();
 
       const reusedOwnerAbort = {};
@@ -569,15 +602,19 @@ test.describe('shared non-ESM modules (real browser)', () => {
       const dynExtMod = document.createElement('script');
       dynExtMod.type = 'module';
       dynExtMod.src = 'slow-abort-ext.js';
+      const releaseModAbort = new h.shared.Deferred<void>();
+      const modAbortFinished: Array<Promise<void>> = [];
       const fakeAbortComp = Object.assign(Object.create(modAbortSb.instance), {
-        evaluateModuleScript: (input: { onLoad?: () => void; onError?: () => void }) =>
-          new Promise<never>((_res, rej) => {
-            setTimeout(() => {
-              input.onLoad?.();
-              input.onError?.();
-              rej(new Error('mod-eval-after-abort'));
-            }, 15);
-          }),
+        evaluateModuleScript: (input: { onLoad?: () => void; onError?: () => void }) => {
+          const done = new h.shared.Deferred<void>();
+          modAbortFinished.push(done.promise);
+          return releaseModAbort.promise.then(() => {
+            input.onLoad?.();
+            input.onError?.();
+            queueMicrotask(() => done.resolve());
+            return Promise.reject(new Error('mod-eval-after-abort'));
+          });
+        },
       });
       h.shared.transpileAssets(dynExtMod, base, {
         compartment: fakeAbortComp,
@@ -593,7 +630,9 @@ test.describe('shared non-ESM modules (real browser)', () => {
         dynamicScript: true,
       });
       h.shared.disposeCompartmentAssets(fakeAbortComp);
-      await new Promise<void>((r) => setTimeout(r, 30));
+      releaseModAbort.resolve();
+      await Promise.all(modAbortFinished);
+      await Promise.resolve();
       await modAbortSb.dispose();
       await scriptOwner.dispose();
       await sb.dispose();
@@ -752,14 +791,23 @@ test.describe('shared non-ESM modules (real browser)', () => {
         fetch: styleOpts.fetch,
         styleIsolation: { appName: 'a', scopeRoot: '[data-name="a"]' },
       });
-      // Trigger failed async style update when NOT aborted (style.ts L246)
+      // Trigger failed async style @import fetch when NOT aborted
+      const styleErrUpdated = new h.shared.Deferred<void>();
+      const styleObs = new MutationObserver(() => {
+        if (stEl.textContent?.includes('http://boom.test/a.css')) {
+          styleObs.disconnect();
+          styleErrUpdated.resolve();
+        }
+      });
+      styleObs.observe(stEl, { childList: true, characterData: true, subtree: true });
       h.shared.transpileStyleContent(stEl, '@import "http://boom.test/a.css"; .x {}', base, {
         fetch: () => {
           throw new Error('sync-style-fetch-err');
         },
         styleIsolation: { appName: 'a', scopeRoot: '[data-name="a"]' },
       });
-      await new Promise<void>((r) => setTimeout(r, 15));
+      await styleErrUpdated.promise;
+      await Promise.resolve();
       stEl.remove();
 
       // 2. style.ts edge cases: empty string, non-matching @import, duplicate @import, failed @import, only @font-face (empty scopedContent), already scoped
@@ -940,12 +988,27 @@ test.describe('shared non-ESM modules (real browser)', () => {
           }),
         styleIsolation: { appName: 'same-app', scopeRoot: '[data-name="same-app"]' },
       });
+      const waitForLinkBlob = (link: HTMLLinkElement): Promise<void> => {
+        if (link.href.startsWith('blob:')) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          const obs = new MutationObserver(() => {
+            if (link.href.startsWith('blob:')) {
+              obs.disconnect();
+              resolve();
+            }
+          });
+          obs.observe(link, { attributes: true, attributeFilter: ['href'] });
+        });
+      };
+
       res1(new Response('.shared-c { color: red; }', { status: 200 }));
-      await new Promise<void>((r) => setTimeout(r, 10));
+      await waitForLinkBlob(l1);
       res2(new Response('.shared-c { color: red; }', { status: 200 }));
-      await new Promise<void>((r) => setTimeout(r, 15));
+      await waitForLinkBlob(l2);
       h.shared.disposeCompartmentAssets(owner1); // L49: transpiled.owners.size still 1!
+      const statsAfterOwner1 = h.shared.getStylesheetCacheStats();
       h.shared.disposeCompartmentAssets(owner2); // L54: entry.owners.size === 0 && cache hit -> deletes from cache!
+      const statsAfterOwner2 = h.shared.getStylesheetCacheStats();
 
       // 2. script.ts L283 (syncMode === false via async="true") & module.ts L135 (external module WITH scriptTranspiledDeferred)
       const sb = h.sandbox.createSandbox('shared-rem-sb');
@@ -1055,6 +1118,8 @@ test.describe('shared non-ESM modules (real browser)', () => {
       );
 
       return {
+        statsAfterOwner1Retained: statsAfterOwner1.size === 1 && statsAfterOwner1.entries[0]?.transpiledCount === 1,
+        statsAfterOwner2Cleared: statsAfterOwner2.size === 0,
         noBaseHasFontAndScope:
           typeof noBaseOut === 'string' && noBaseOut.includes('@font-face') && noBaseOut.includes('@scope'),
         scopedWithStringOnce: scopedWithString.split('@scope').length === 2,
@@ -1062,6 +1127,8 @@ test.describe('shared non-ESM modules (real browser)', () => {
     });
 
     expect(result).toEqual({
+      statsAfterOwner1Retained: true,
+      statsAfterOwner2Cleared: true,
       noBaseHasFontAndScope: true,
       scopedWithStringOnce: true,
     });
@@ -1069,34 +1136,46 @@ test.describe('shared non-ESM modules (real browser)', () => {
 
   test('covers link WeakRef GC, cached stylesheet transpile failure, and isRuntimeCompatible feature checks', async ({
     page,
+    browserName,
   }) => {
     await page.goto('/coverage-harness.html');
-    const cdp = await page.context().newCDPSession(page);
 
-    // 1. Create a pending link with no DOM or strong JS reference so V8 GC collects it before disposeCompartmentAssets
-    await page.evaluate(() => {
-      const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
-      const gcOwner = {};
-      (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner = gcOwner;
-      (() => {
-        const orphan = document.createElement('link');
-        orphan.rel = 'stylesheet';
-        orphan.href = 'https://gc-link.test/never-attached.css';
-        h.shared.transpileAssets(orphan, 'https://gc-link.test/', {
-          compartment: gcOwner as never,
-          fetch: window.fetch.bind(window),
-        });
-      })();
-    });
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
 
-    // Trigger real V8 GC via CDP so WeakRef.deref() inside trackPendingLink becomes undefined
-    await cdp.send('HeapProfiler.collectGarbage');
+      // 1. Create a pending link with no DOM or strong JS reference so V8 GC collects it before disposeCompartmentAssets
+      await page.evaluate(() => {
+        const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
+        const gcOwner = {};
+        (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner = gcOwner;
+        (() => {
+          const orphan = document.createElement('link');
+          orphan.rel = 'stylesheet';
+          orphan.href = 'https://gc-link.test/never-attached.css';
+          h.shared.transpileAssets(orphan, 'https://gc-link.test/', {
+            compartment: gcOwner as never,
+            fetch: window.fetch.bind(window),
+          });
+        })();
+      });
+
+      // Trigger real V8 GC via CDP so WeakRef.deref() inside trackPendingLink becomes undefined
+      try {
+        await cdp.send('HeapProfiler.collectGarbage');
+      } finally {
+        await cdp.detach();
+      }
+
+      await page.evaluate(() => {
+        const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
+        const gcOwner = (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner!;
+        h.shared.disposeCompartmentAssets(gcOwner);
+        delete (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner;
+      });
+    }
 
     const result = await page.evaluate(async () => {
       const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
-      const gcOwner = (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner!;
-      h.shared.disposeCompartmentAssets(gcOwner);
-      delete (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner;
 
       // 2. Cached stylesheet raw CSS failing transpileAndCache while NOT aborted (link.ts L338-342)
       h.shared.clearStylesheetCache();
@@ -1245,7 +1324,6 @@ test.describe('shared non-ESM modules (real browser)', () => {
       };
     });
 
-    await cdp.detach();
     expect(result).toEqual({
       erroredB: true,
       compatTrue: true,

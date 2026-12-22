@@ -1,4 +1,4 @@
-import { createApp, defineComponent, h, onMounted, ref } from 'vue';
+import { createApp, defineComponent, h, onMounted, ref, Suspense } from 'vue';
 import { MicroApp, MicroAppLink } from '@qiankunjs/vue';
 import { start } from 'qiankun';
 import { SUB_APP_ENTRIES } from '../../../ports';
@@ -99,9 +99,17 @@ window.__HOST_GATES__ = {
   },
 };
 
+const PendingAsyncSibling = defineComponent({
+  async setup() {
+    await new Promise<void>(() => undefined);
+    return () => h('span', 'never');
+  },
+});
+
 const VueLinksHost = defineComponent({
   setup() {
     const showLinks = ref(true);
+    const showSuspenseLink = ref(true);
     const clicked = ref(0);
     return () =>
       h('main', [
@@ -116,7 +124,28 @@ const VueLinksHost = defineComponent({
           },
           'Toggle Links',
         ),
+        h(
+          'button',
+          {
+            type: 'button',
+            'data-testid': 'toggle-suspense-link',
+            onClick: () => {
+              showSuspenseLink.value = !showSuspenseLink.value;
+            },
+          },
+          'Toggle Suspense Link',
+        ),
         h('span', { 'data-testid': 'click-count' }, String(clicked.value)),
+        showSuspenseLink.value
+          ? h(Suspense, null, {
+              default: () =>
+                h('div', [
+                  h(MicroAppLink, { to: '/vue-host.html?mode=links&tab=suspense' }, { default: () => 'Pending Link' }),
+                  h(PendingAsyncSibling),
+                ]),
+              fallback: () => h('div', { 'data-testid': 'suspense-fallback' }, 'suspense-loading'),
+            })
+          : null,
         showLinks.value
           ? h('nav', [
               h(

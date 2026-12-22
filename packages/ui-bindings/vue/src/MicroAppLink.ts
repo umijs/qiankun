@@ -33,10 +33,7 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
       updateLocation();
       unsubscribe = subscribeToMicroAppLinkLocation(updateLocation);
     });
-    onBeforeUnmount(() => {
-      // non-null: onMounted always registers unsubscribe before onBeforeUnmount
-      unsubscribe!();
-    });
+    onBeforeUnmount(() => unsubscribe?.());
 
     const onClick = (event: MouseEvent) => {
       emit('click', event);

@@ -60,10 +60,12 @@ jobs:
 
       - name: PR diff guardrails
         if: matrix.node-version == 'lts/*' && github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           if [ -f .git/shallow ]; then git fetch --no-tags --unshallow; fi
-          git fetch --no-tags origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
-          pnpm run check:guardrails -- --base "origin/${{ github.base_ref }}"
+          git fetch --no-tags origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          pnpm run check:guardrails -- --base "origin/${BASE_REF}"
 
   docs-build:
     runs-on: ubuntu-latest

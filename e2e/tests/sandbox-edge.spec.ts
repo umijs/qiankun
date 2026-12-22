@@ -1279,6 +1279,59 @@ test.describe('sandbox edge cases (real browser)', () => {
       cDispA.remove();
       cDispB.remove();
 
+      // Non-HTML namespace elements (SVG <link>/<style>/<script>, direct & via DocumentFragment) must pass through natively
+      const cSvg = document.createElement('div');
+      document.body.appendChild(cSvg);
+      let svgTransformCount = 0;
+      const sbSvg = h.sandbox.createSandbox('svg-passthrough', {
+        container: cSvg,
+        nodeTransformer: (node) => {
+          svgTransformCount += 1;
+          return node;
+        },
+      });
+      await sbSvg.mount(cSvg);
+      const svgNs = 'http://www.w3.org/2000/svg';
+      const svgHead = sbSvg.instance.globalThis.document.head;
+      const svgLink = document.createElementNS(svgNs, 'link');
+      const svgStyle = document.createElementNS(svgNs, 'style');
+      const svgScript = document.createElementNS(svgNs, 'script');
+      const svgFrag = document.createDocumentFragment();
+      const svgFragStyle = document.createElementNS(svgNs, 'style');
+      svgFrag.appendChild(svgFragStyle);
+      svgHead.appendChild(svgLink);
+      svgHead.insertBefore(svgStyle, svgLink);
+      svgHead.appendChild(svgScript);
+      svgHead.appendChild(svgFrag);
+      const svgPassthroughOk =
+        svgTransformCount === 0 &&
+        cSvg.contains(svgLink) &&
+        cSvg.contains(svgStyle) &&
+        cSvg.contains(svgScript) &&
+        cSvg.contains(svgFragStyle);
+      svgHead.removeChild(svgLink);
+      await sbSvg.dispose();
+      cSvg.remove();
+
+      // Function.prototype.toString defined as an accessor descriptor must not throw Invalid property descriptor in rebindTarget2Fn
+      const origToStringDesc = Object.getOwnPropertyDescriptor(Function.prototype, 'toString')!;
+      const origToStringFn = Function.prototype.toString;
+      let accessorToStringOk = false;
+      try {
+        Object.defineProperty(Function.prototype, 'toString', {
+          get: () => origToStringFn,
+          configurable: true,
+          enumerable: false,
+        });
+        const sbAcc = h.sandbox.createSandbox('accessor-tostring');
+        await sbAcc.mount();
+        const boundAtob = sbAcc.instance.globalThis.atob;
+        accessorToStringOk = typeof boundAtob === 'function' && boundAtob.toString().includes('atob');
+        await sbAcc.dispose();
+      } finally {
+        Object.defineProperty(Function.prototype, 'toString', origToStringDesc);
+      }
+
       // Verify prototypes cleanly restored (and restore if anything leaked)
       const protosRestored =
         MutationObserver.prototype.observe === realObserve &&
@@ -1298,6 +1351,8 @@ test.describe('sandbox edge cases (real browser)', () => {
         ownerClearedAfterB,
         liveCssomRuleCount,
         reattributedToB,
+        svgPassthroughOk,
+        accessorToStringOk,
         protosRestored,
       };
     });
@@ -1314,6 +1369,8 @@ test.describe('sandbox edge cases (real browser)', () => {
       ownerClearedAfterB: true,
       liveCssomRuleCount: 1,
       reattributedToB: true,
+      svgPassthroughOk: true,
+      accessorToStringOk: true,
       protosRestored: true,
     });
   });
