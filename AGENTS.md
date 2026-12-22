@@ -116,6 +116,7 @@ Define the externally observable behavior first, then pick the smallest environm
 - **Right-sized browser fixtures** — focus full-app e2e on built `dist` outputs, public APIs, and host↔micro-app integration; verify other browser behaviors with minimal real-browser fixtures without requiring a full app.
 - **Cross-layer discipline & pruning** — cross-layer tests for the same behavior must each catch a distinct failure mode. Prioritize trimming tests that only restate implementation, inspect private bookkeeping, or repeat identical input/output cases; verify replacement behavioral coverage before deleting, and do not chase raw deletion counts.
 - **Real primitives & deterministic sync** — never mock browser primitives at the layer meant to verify them; avoid sleep (`waitForTimeout`) and use explicit barriers and web-first assertions.
+- **Coverage & deletion discipline (hard-gated in CI)** — `test:e2e:coverage` enforces a 100% threshold across tracked browser packages, `pnpm run check:coverage-ignores` rejects any `v8 ignore` outside `dev-only` / `SSR` / `Vue 2 compat`, and `pnpm run check:guardrails` blocks unjustified new `!` non-null assertions and breaking optional-to-required exported type tightenings. Before deleting any uncovered branch, run a mutation counterexample check: if any malformed input, re-entrant/duplicate cleanup, rollback race, or exported caller can break without it, **keep the branch and add a regression test**; only delete branches with a closed internal invariant proof.
 
 ## DOCS & README CONVENTIONS
 
@@ -129,6 +130,7 @@ Define the externally observable behavior first, then pick the smallest environm
 
 ## ANTI-PATTERNS (this project)
 
+- **NEVER** delete defensive checks, malformed-input handling, idempotency guards, or structured error paths just to raise coverage — either add a test or prove closed-world unreachability on non-exported internals (enforced by `check:coverage-ignores` and `check:guardrails`).
 - **NEVER** put more than one `entry` script in an HTML entry — the loader throws `QiankunError`.
 - **ALWAYS** unmount micro-apps; `loadMicroApp`/patchers return handles/`free()` — leaks break remount & multi-instance.
 - In sandbox code, **never touch the real `window`/`document.head`** — go through the proxied view.

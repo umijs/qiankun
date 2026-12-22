@@ -193,3 +193,33 @@ rmSync(rawDir, { recursive: true, force: true });
 console.log(
   `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${coverageMap.files().length} files)`,
 );
+
+const threshold = Number(process.env.E2E_COVERAGE_THRESHOLD ?? 100);
+if (threshold > 0) {
+  const summary = coverageMap.getCoverageSummary();
+  const metrics = ['statements', 'branches', 'functions', 'lines'];
+  const failures = metrics
+    .map((metric) => ({
+      metric,
+      pct: summary[metric].pct,
+      covered: summary[metric].covered,
+      total: summary[metric].total,
+    }))
+    .filter((m) => m.pct < threshold);
+
+  if (failures.length > 0) {
+    console.error(`[e2e-coverage] Coverage fell below ${threshold}% threshold:`);
+    for (const f of failures) {
+      console.error(`  ${f.metric}: ${f.pct}% (${f.covered}/${f.total})`);
+    }
+    for (const file of coverageMap.files().sort()) {
+      const fileSummary = coverageMap.fileCoverageFor(file).toSummary();
+      const missed = metrics.filter((metric) => fileSummary[metric].pct < threshold);
+      if (missed.length > 0) {
+        const detail = missed.map((m) => `${m}=${fileSummary[m].covered}/${fileSummary[m].total}`).join(', ');
+        console.error(`  uncovered ${file}: ${detail}`);
+      }
+    }
+    process.exit(1);
+  }
+}
