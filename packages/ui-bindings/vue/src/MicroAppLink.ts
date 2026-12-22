@@ -31,16 +31,12 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
       unsubscribe = subscribeToMicroAppLinkLocation(updateLocation);
     });
     onBeforeUnmount(() => {
-      /* v8 ignore else */
-      if (unsubscribe) unsubscribe();
+      unsubscribe!();
     });
 
     const onClick = (event: MouseEvent) => {
       emit('click', event);
-      /* v8 ignore else */
-      if (event.currentTarget instanceof HTMLAnchorElement) {
-        navigateMicroAppLink(event, event.currentTarget, props.replace);
-      }
+      navigateMicroAppLink(event, event.currentTarget as HTMLAnchorElement, props.replace);
     };
 
     return () =>

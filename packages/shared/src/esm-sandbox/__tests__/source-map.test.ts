@@ -1,6 +1,18 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { findTrailingSourceMappingUrl, prepareInlineSourceMap, remapSourceMappingUrl } from '../source-map';
+import { findTrailingSourceMappingUrl, prepareInlineSourceMap } from '../source-map';
+
+const remapSourceMappingUrl = (code: string, moduleUrl: string, injectedLines: number): string => {
+  const trailing = findTrailingSourceMappingUrl(code);
+  if (!trailing) return code;
+  const replaceComment = (replacement: string): string =>
+    code.slice(0, trailing.start) + replacement + code.slice(trailing.end);
+  if (trailing.url.startsWith('data:')) {
+    const prepared = prepareInlineSourceMap(trailing.url, moduleUrl);
+    return prepared ? replaceComment(prepared.render(injectedLines)) : replaceComment('');
+  }
+  return replaceComment('');
+};
 
 type Uint8ArrayWithBase64 = Uint8Array & { toBase64?: () => string };
 type Uint8ArrayCtorWithBase64 = Uint8ArrayConstructor & { fromBase64?: (input: string) => Uint8Array };

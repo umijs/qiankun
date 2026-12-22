@@ -130,9 +130,9 @@ export function createTagTransformStream(tagReplacements: TagReplacement[]): Tra
 
         flush(controller: TransformStreamDefaultController<string>) {
           if (buffer) {
-            const data = transformAvailable(buffer, remainingReplacements, true).output;
-            controller.enqueue(data);
-
+            // `buffer` only holds an incomplete prefix of an unconsumed tag (no complete matches remain),
+            // so flushing it at EOF always emits `buffer` verbatim.
+            controller.enqueue(buffer);
             buffer = '';
           }
         },

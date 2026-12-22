@@ -6,33 +6,17 @@ export function toArray<T>(array: T | T[]): T[] {
   return Array.isArray(array) ? array : [array];
 }
 
-const supportsUserTiming =
-  typeof performance !== 'undefined' &&
-  typeof performance.mark === 'function' &&
-  typeof performance.clearMarks === 'function' &&
-  typeof performance.measure === 'function' &&
-  typeof performance.clearMeasures === 'function' &&
-  typeof performance.getEntriesByName === 'function';
-
 export function performanceGetEntriesByName(markName: string, type?: string) {
-  let marks = null;
-  /* v8 ignore else -- User Timing API is always available in Chromium */
-  if (supportsUserTiming) {
-    marks = performance.getEntriesByName(markName, type);
-  }
-  return marks;
+  return performance.getEntriesByName(markName, type);
 }
 
 export function performanceMark(markName: string) {
-  /* v8 ignore else -- User Timing API is always available in Chromium */
-  if (supportsUserTiming) {
-    performance.mark(markName);
-  }
+  performance.mark(markName);
 }
 
 export function performanceMeasure(measureName: string, markName: string) {
-  /* v8 ignore else -- User Timing API and matching mark are always present in Chromium dev run */
-  if (supportsUserTiming && performance.getEntriesByName(markName, 'mark').length) {
+  /* v8 ignore else -- dev-only performance mark guard */
+  if (performance.getEntriesByName(markName, 'mark').length) {
     performance.measure(measureName, markName);
     performance.clearMarks(markName);
     performance.clearMeasures(measureName);

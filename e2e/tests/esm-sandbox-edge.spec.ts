@@ -1214,4 +1214,211 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
       revokedNonEmpty: true,
     });
   });
+
+  test('covers source-map atob/btoa fallback and capability.ts probe failure, CSP, and timeout paths', async ({
+    page,
+    browserName,
+  }) => {
+    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+    await page.clock.install();
+    await page.goto('/coverage-harness.html');
+
+    const result = await page.evaluate(async () => {
+      const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
+      await h.shared.prepareEsmLexer();
+
+      // 1. source-map.ts atob/btoa fallback with >32KB UTF-8 inline source map
+      type U8Ctor = Uint8ArrayConstructor & { fromBase64?: (input: string) => Uint8Array };
+      type U8Proto = Uint8Array & { toBase64?: () => string };
+      const origFromBase64 = (Uint8Array as U8Ctor).fromBase64;
+      const origToBase64 = (Uint8Array.prototype as U8Proto).toBase64;
+      let fallbackOk = false;
+      try {
+        delete (Uint8Array as U8Ctor).fromBase64;
+        delete (Uint8Array.prototype as U8Proto).toBase64;
+        const largeUtf8 = `// 中文注释\n${'const a = 1;\n'.repeat(3000)}`;
+        const rawMap = JSON.stringify({
+          version: 3,
+          sources: ['./big.ts'],
+          mappings: 'AAAA',
+          sourcesContent: [largeUtf8],
+        });
+        const bytes = new TextEncoder().encode(rawMap);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as unknown as number[]);
+        }
+        const rewritten = h.shared.rewriteModule({
+          url: 'https://edge.test/big.js',
+          instanceKey: '__qk_fallback__',
+          globalsBaseSet: new Set(['window']),
+          resolveSpecifier: (s, r) => new URL(s, r).href,
+          source: `export { x } from './dep.js';\nexport const y = window;\n//# sourceMappingURL=data:application/json;base64,${btoa(bin)}`,
+        });
+        fallbackOk = rewritten.code.includes('sourceMappingURL=data:application/json;base64,');
+      } finally {
+        if (origFromBase64 !== undefined) (Uint8Array as U8Ctor).fromBase64 = origFromBase64;
+        if (origToBase64 !== undefined) (Uint8Array.prototype as U8Proto).toBase64 = origToBase64;
+      }
+
+      // Helper: trigger a fresh probeEsmSupport() by using a unique cspNonce on a self-loop module
+      const runCapabilityProbe = async (cspNonce: string): Promise<string> => {
+        const eng = new h.shared.EsmSandboxEngine({
+          appName: `cap-${cspNonce}`,
+          instanceId: 400,
+          entryUrl: 'https://cap.test/',
+          fetch: window.fetch.bind(window),
+          getGlobalsView: () => ({}),
+          globalsBaseSet: [],
+          cspNonce,
+          modules: {
+            'https://cap.test/self.js': {
+              source: `import './self.js'; export const ok = 1;`,
+            },
+          },
+        });
+        try {
+          await eng.load('https://cap.test/self.js');
+          return 'ok';
+        } catch (e) {
+          return (e as { code?: string }).code ?? String(e);
+        } finally {
+          eng.dispose();
+        }
+      };
+
+      const origCreateElement = document.createElement.bind(document);
+      const origDocAppend = document.documentElement.appendChild.bind(document.documentElement);
+
+      // 2a. Outer catch: documentElement.appendChild throws (capability.ts L133)
+      document.documentElement.appendChild = ((node: Node) => {
+        if (node instanceof HTMLIFrameElement && node.dataset.qiankun === 'esm-capability') {
+          throw new Error('outer append failed');
+        }
+        return origDocAppend(node);
+      }) as typeof document.documentElement.appendChild;
+      const outerErrCode = await runCapabilityProbe('nonce-outer-throw');
+      document.documentElement.appendChild = origDocAppend;
+
+      // 2b. Inaccessible iframe: contentDocument === null (capability.ts L84-87)
+      document.createElement = ((tag: string, options?: ElementCreationOptions) => {
+        const el = origCreateElement(tag, options);
+        if (tag.toLowerCase() === 'iframe') {
+          Object.defineProperty(el, 'contentDocument', { get: () => null, configurable: true });
+        }
+        return el;
+      }) as typeof document.createElement;
+      const inaccessibleCode = await runCapabilityProbe('nonce-inaccessible');
+      document.createElement = origCreateElement;
+
+      // 2c. Inner run() catch: probeHead.appendChild throws (capability.ts L127)
+      document.documentElement.appendChild = ((node: Node) => {
+        const res = origDocAppend(node);
+        if (node instanceof HTMLIFrameElement && node.dataset.qiankun === 'esm-capability') {
+          const head = node.contentDocument!.head;
+          head.appendChild = () => {
+            throw new Error('inner head append failed');
+          };
+        }
+        return res;
+      }) as typeof document.documentElement.appendChild;
+      const innerErrCode = await runCapabilityProbe('nonce-inner-throw');
+      document.documentElement.appendChild = origDocAppend;
+
+      // 2d. frame.onerror fires before probe finishes (capability.ts L77)
+      document.documentElement.appendChild = ((node: Node) => {
+        const res = origDocAppend(node);
+        if (node instanceof HTMLIFrameElement && node.dataset.qiankun === 'esm-capability') {
+          const head = node.contentDocument!.head;
+          // Hold script execution so frame.onerror settles first
+          head.appendChild = (<T extends Node>(child: T) => child) as typeof head.appendChild;
+          queueMicrotask(() => {
+            node.onerror?.(new Event('error'));
+          });
+        }
+        return res;
+      }) as typeof document.documentElement.appendChild;
+      const frameErrCode = await runCapabilityProbe('nonce-frame-error');
+      document.documentElement.appendChild = origDocAppend;
+
+      // 2e. CSP report-only + enforced non-script-src violations (ignored) + enforced script-src violation (fails)
+      document.documentElement.appendChild = ((node: Node) => {
+        const res = origDocAppend(node);
+        if (node instanceof HTMLIFrameElement && node.dataset.qiankun === 'esm-capability') {
+          const checkDoc = node.contentDocument!;
+          const head = checkDoc.head;
+          head.appendChild = (<T extends Node>(child: T) => {
+            if (child.nodeName === 'SCRIPT' && (child as unknown as HTMLScriptElement).type === 'module') {
+              queueMicrotask(() => {
+                // Report-only violation -> ignored (disposition !== 'enforce')
+                const reportEvt = new Event('securitypolicyviolation') as SecurityPolicyViolationEvent;
+                Object.defineProperty(reportEvt, 'disposition', { value: 'report' });
+                Object.defineProperty(reportEvt, 'effectiveDirective', { value: 'script-src-elem' });
+                checkDoc.dispatchEvent(reportEvt);
+                // Enforced non-script-src violation -> ignored (!effectiveDirective.startsWith('script-src'))
+                const styleEvt = new Event('securitypolicyviolation') as SecurityPolicyViolationEvent;
+                Object.defineProperty(styleEvt, 'disposition', { value: 'enforce' });
+                Object.defineProperty(styleEvt, 'effectiveDirective', { value: 'style-src' });
+                checkDoc.dispatchEvent(styleEvt);
+                // Enforced script-src violation -> settles with esm-capability-check-failed
+                const enforcedEvt = new Event('securitypolicyviolation') as SecurityPolicyViolationEvent;
+                Object.defineProperty(enforcedEvt, 'disposition', { value: 'enforce' });
+                Object.defineProperty(enforcedEvt, 'effectiveDirective', { value: 'script-src-elem' });
+                checkDoc.dispatchEvent(enforcedEvt);
+              });
+            }
+            return child;
+          }) as typeof head.appendChild;
+        }
+        return res;
+      }) as typeof document.documentElement.appendChild;
+      const cspCode = await runCapabilityProbe('nonce-csp-violation');
+      document.documentElement.appendChild = origDocAppend;
+
+      // 2f. Start a hung probe for 5s timeout (fast-forwarded from Playwright clock below)
+      let markTimeoutProbeStarted!: () => void;
+      const timeoutProbeStarted = new Promise<void>((r) => {
+        markTimeoutProbeStarted = r;
+      });
+      document.documentElement.appendChild = ((node: Node) => {
+        const res = origDocAppend(node);
+        if (node instanceof HTMLIFrameElement && node.dataset.qiankun === 'esm-capability') {
+          const head = node.contentDocument!.head;
+          head.appendChild = (<T extends Node>(child: T) => child) as typeof head.appendChild;
+          document.documentElement.appendChild = origDocAppend;
+          markTimeoutProbeStarted();
+        }
+        return res;
+      }) as typeof document.documentElement.appendChild;
+      (window as unknown as { __timeoutProbePromise?: Promise<string> }).__timeoutProbePromise =
+        runCapabilityProbe('nonce-timeout');
+      await timeoutProbeStarted;
+
+      return {
+        fallbackOk,
+        outerErrCode,
+        inaccessibleCode,
+        innerErrCode,
+        frameErrCode,
+        cspCode,
+      };
+    });
+
+    await page.clock.fastForward(5000);
+    const timeoutCode = await page.evaluate(async () => {
+      const p = (window as unknown as { __timeoutProbePromise?: Promise<string> }).__timeoutProbePromise!;
+      delete (window as unknown as { __timeoutProbePromise?: Promise<string> }).__timeoutProbePromise;
+      return p;
+    });
+
+    expect({ ...result, timeoutCode }).toEqual({
+      fallbackOk: true,
+      outerErrCode: 'esm-capability-check-failed',
+      inaccessibleCode: 'esm-capability-check-failed',
+      innerErrCode: 'esm-capability-check-failed',
+      frameErrCode: 'esm-capability-check-failed',
+      cspCode: 'esm-capability-check-failed',
+      timeoutCode: 'esm-capability-check-failed',
+    });
+  });
 });

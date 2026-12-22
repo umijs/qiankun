@@ -525,6 +525,7 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
     expect(result.alreadyMountedCode).toBe('app-already-mounted');
     expect(result.noUpdateErr).toContain('has been unloaded');
     expect(result.doubleUnmountCode).toBe('app-not-mounted');
+    expect(result.parcelAfterUnloadCode).toBe('app-unloaded');
     expect(result.updateWhileUnmounted).toContain('is not mounted');
     expect(result.updateAfterUnloadCode).toBe('app-unloaded');
     expect(result.nonErrCode).toBe('app-teardown-failed');
@@ -1329,6 +1330,69 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       const nonMatchHasHead = c8e.querySelector('qiankun-head') !== null;
       c8e.remove();
 
+      // 8g. Cached sibling waiting on generation.bootstrapped.promise when owner bootstrap fails
+      //     (covers loadMicroApp.ts cached bootstrap rejection & cleanup)
+      const c8g1 = makeContainer();
+      let releaseBootFail!: () => void;
+      let markBootEntered!: () => void;
+      const bootEntered = new Promise<void>((r) => {
+        markBootEntered = r;
+      });
+      (window as unknown as { __onBootFailEntered?: (trigger: () => void) => void }).__onBootFailEntered = (
+        trigger,
+      ) => {
+        releaseBootFail = trigger;
+        markBootEntered();
+      };
+      const bootFailHtml = `<head></head><body><script entry>
+        window["shared-boot-fail-app"] = {
+          bootstrap: () => new Promise((_, reject) => {
+            window.__onBootFailEntered(() => reject(new Error('shared-bootstrap-boom')));
+          }),
+          mount: () => Promise.resolve(),
+          unmount: () => Promise.resolve(),
+        };
+      </script></body>`;
+      const bootFailUrl2 = `${h.SUB_APP_ENTRIES['sub-classic']}/shared-boot-fail.html`;
+      const bootFailFetch: typeof window.fetch = (input, init) => {
+        const u = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+        if (u === bootFailUrl2) {
+          return Promise.resolve(new Response(bootFailHtml, { status: 200, headers: { 'content-type': 'text/html' } }));
+        }
+        return window.fetch(input, init);
+      };
+      const bootOwner = h.qiankun.loadMicroApp(
+        {
+          name: 'shared-boot-fail-app',
+          entry: bootFailUrl2,
+          container: c8g1,
+        },
+        { fetch: bootFailFetch },
+      );
+      const bootSibling = h.qiankun.loadMicroApp(
+        {
+          name: 'shared-boot-fail-app',
+          entry: bootFailUrl2,
+          container: c8g1,
+        },
+        { fetch: bootFailFetch },
+      );
+      // Wait until owner enters bootstrap, then give sibling microtasks to await generation.bootstrapped.promise
+      await bootEntered;
+      await Promise.resolve();
+      await Promise.resolve();
+      releaseBootFail();
+      const [ownerBootRes, siblingBootRes] = await Promise.allSettled([
+        bootOwner.mountPromise,
+        bootSibling.mountPromise,
+      ]);
+      const sharedBootRejectedBoth =
+        ownerBootRes.status === 'rejected' &&
+        siblingBootRes.status === 'rejected' &&
+        String(siblingBootRes.reason).includes('shared-bootstrap-boom');
+      delete (window as unknown as { __onBootFailEntered?: unknown }).__onBootFailEntered;
+      c8g1.remove();
+
       return {
         unloadedDuringCooldown,
         bootFailed,
@@ -1338,6 +1402,7 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
         preCancelThrew,
         errStreamRejected,
         nonMatchHasHead,
+        sharedBootRejectedBoth,
       };
     });
 
@@ -1350,6 +1415,7 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       preCancelThrew: true,
       errStreamRejected: true,
       nonMatchHasHead: true,
+      sharedBootRejectedBoth: true,
     });
   });
 });

@@ -220,8 +220,7 @@ function retire(instance: Instance, generation: Generation): void {
     refresh(generation);
   }
   // Retained handles keep their props and identity, never the released lifecycle closures.
-  /* v8 ignore else -- active instances stay in generation.queue until finish() clears active */
-  if (!instance.active) instance.config = undefined;
+  instance.config = undefined;
 }
 
 function track<T>(instance: Instance, generation: Generation, operation: Promise<T>, teardown = false): Promise<T> {
@@ -269,11 +268,8 @@ function finish(instance: Instance, generation: Generation): void {
   retire(instance, generation);
 }
 
-async function invoke(hooks: ParcelConfigObject['mount'] | undefined, props: ObjectType): Promise<void> {
-  /* v8 ignore else -- parcelConfig hooks are always present unless cleared during unload */
-  if (hooks) {
-    for (const hook of toArray(hooks)) await hook(props as Parameters<typeof hook>[0]);
-  }
+async function invoke(hooks: NonNullable<ParcelConfigObject['mount']>, props: ObjectType): Promise<void> {
+  for (const hook of toArray(hooks)) await hook(props as Parameters<typeof hook>[0]);
 }
 
 /**
@@ -496,14 +492,11 @@ function createHandle(
       bootstrap: async (hookProps) => {
         if (signal.aborted) return;
         if (cached) {
-          await untilStopped(generation.bootstrapped.promise, signal).catch((error: unknown) => {
-            /* v8 ignore if -- bootstrapped only rejects right before unloadGeneration synchronously aborts signal */
-            if (!signal.aborted) throw error;
-          });
+          await untilStopped(generation.bootstrapped.promise, signal).catch(() => undefined);
           return;
         }
         try {
-          await invoke(instance.config?.bootstrap, hookProps);
+          await invoke(instance.config!.bootstrap!, hookProps);
           generation.bootstrapped.resolve();
           // The app is healthy again: a fresh instance need not wait out an earlier failure.
           failedAt.delete(failureKey(generation.name, generation.entry));
@@ -531,7 +524,7 @@ function createHandle(
         if (signal.aborted) return;
         instance.active = true;
         try {
-          await invoke(instance.config?.mount, hookProps);
+          await invoke(instance.config!.mount, hookProps);
           instance.failure = undefined;
         } catch (error) {
           // Unload cancels the framework waits inside the mount chain. Resolve as a no-op mount
@@ -546,7 +539,7 @@ function createHandle(
       },
       unmount: async (hookProps) => {
         try {
-          if (instance.active) await invoke(instance.config?.unmount, hookProps);
+          if (instance.active) await invoke(instance.config!.unmount, hookProps);
         } finally {
           finish(instance, generation);
         }
@@ -555,7 +548,7 @@ function createHandle(
         ? {
             update: async (hookProps: ObjectType) => {
               signal.throwIfAborted();
-              await invoke(instance.config?.update, hookProps);
+              await invoke(instance.config!.update!, hookProps);
             },
           }
         : {}),
@@ -575,8 +568,8 @@ function createHandle(
   void observed(parcel.unmountPromise);
   return {
     get _parcel() {
-      if (!instance.parcel) throw unloadedError(generation.name, generation.failure);
-      return instance.parcel._parcel;
+      if (signal.aborted) throw unloadedError(generation.name, generation.failure);
+      return instance.parcel!._parcel;
     },
     getStatus: () => (signal.aborted ? AppOrParcelStatus.NOT_LOADED : instance.parcel!.getStatus()),
     loadPromise: untilStopped(parcel.loadPromise, signal),

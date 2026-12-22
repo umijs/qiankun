@@ -1066,4 +1066,133 @@ test.describe('shared non-ESM modules (real browser)', () => {
       scopedWithStringOnce: true,
     });
   });
+
+  test('covers link WeakRef GC, cached stylesheet transpile failure, and isRuntimeCompatible feature checks', async ({
+    page,
+  }) => {
+    await page.goto('/coverage-harness.html');
+    const cdp = await page.context().newCDPSession(page);
+
+    // 1. Create a pending link with no DOM or strong JS reference so V8 GC collects it before disposeCompartmentAssets
+    await page.evaluate(() => {
+      const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
+      const gcOwner = {};
+      (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner = gcOwner;
+      (() => {
+        const orphan = document.createElement('link');
+        orphan.rel = 'stylesheet';
+        orphan.href = 'https://gc-link.test/never-attached.css';
+        h.shared.transpileAssets(orphan, 'https://gc-link.test/', {
+          compartment: gcOwner as never,
+          fetch: window.fetch.bind(window),
+        });
+      })();
+    });
+
+    // Trigger real V8 GC via CDP so WeakRef.deref() inside trackPendingLink becomes undefined
+    await cdp.send('HeapProfiler.collectGarbage');
+
+    const result = await page.evaluate(async () => {
+      const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
+      const gcOwner = (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner!;
+      h.shared.disposeCompartmentAssets(gcOwner);
+      delete (window as unknown as { __gcLinkOwner?: object }).__gcLinkOwner;
+
+      // 2. Cached stylesheet raw CSS failing transpileAndCache while NOT aborted (link.ts L338-342)
+      h.shared.clearStylesheetCache();
+      const cacheFetch = async () => new Response('.cached { color: teal; }', { status: 200 });
+      const ownerA = {};
+      const linkA = document.createElement('link');
+      linkA.rel = 'stylesheet';
+      linkA.href = 'https://cached-fail.test/app.css';
+      const loadedA = new Promise<void>((resolve) => {
+        linkA.addEventListener('load', () => resolve(), { once: true });
+      });
+      h.shared.transpileAssets(linkA, 'https://cached-fail.test/', {
+        compartment: ownerA as never,
+        fetch: cacheFetch,
+        styleIsolation: { appName: 'cached-a', scopeRoot: '[data-name="cached-a"]' },
+      });
+      document.head.appendChild(linkA);
+      await loadedA;
+
+      // Now raw CSS is cached; transpile for a second app while URL.createObjectURL throws once
+      const ownerB = {};
+      const linkB = document.createElement('link');
+      linkB.rel = 'stylesheet';
+      linkB.href = 'https://cached-fail.test/app.css';
+      const erroredB = new Promise<boolean>((resolve) => {
+        linkB.addEventListener('error', () => resolve(true), { once: true });
+      });
+      const origCreateObjectURL = URL.createObjectURL;
+      URL.createObjectURL = () => {
+        throw new Error('simulated blob failure');
+      };
+      try {
+        h.shared.transpileAssets(linkB, 'https://cached-fail.test/', {
+          compartment: ownerB as never,
+          fetch: cacheFetch,
+          styleIsolation: { appName: 'cached-b', scopeRoot: '[data-name="cached-b"]' },
+        });
+        await erroredB;
+      } finally {
+        URL.createObjectURL = origCreateObjectURL;
+      }
+      linkA.remove();
+      h.shared.disposeCompartmentAssets(ownerA);
+      h.shared.disposeCompartmentAssets(ownerB);
+      h.shared.clearStylesheetCache();
+
+      // 3. isRuntimeCompatible false branches (Proxy, TransformStream, URL, URL.createObjectURL)
+      const compatTrue = h.shared.isRuntimeCompatible();
+      const origTransformStream = globalThis.TransformStream;
+      const origProxy = globalThis.Proxy;
+      const origURL = globalThis.URL;
+      const origCreateObj = URL.createObjectURL;
+      let compatNoTS = true;
+      let compatNoURL = true;
+      let compatNoBlobUrl = true;
+      let compatNoProxy = true;
+      try {
+        (globalThis as unknown as { TransformStream?: unknown }).TransformStream = undefined;
+        compatNoTS = h.shared.isRuntimeCompatible();
+        globalThis.TransformStream = origTransformStream;
+
+        (globalThis as unknown as { URL?: unknown }).URL = undefined;
+        compatNoURL = h.shared.isRuntimeCompatible();
+        globalThis.URL = origURL;
+
+        (URL as unknown as { createObjectURL?: unknown }).createObjectURL = undefined;
+        compatNoBlobUrl = h.shared.isRuntimeCompatible();
+        URL.createObjectURL = origCreateObj;
+
+        (globalThis as unknown as { Proxy?: unknown }).Proxy = undefined;
+        compatNoProxy = h.shared.isRuntimeCompatible();
+      } finally {
+        globalThis.TransformStream = origTransformStream;
+        globalThis.URL = origURL;
+        URL.createObjectURL = origCreateObj;
+        globalThis.Proxy = origProxy;
+      }
+
+      return {
+        erroredB: await erroredB,
+        compatTrue,
+        compatNoTS,
+        compatNoURL,
+        compatNoBlobUrl,
+        compatNoProxy,
+      };
+    });
+
+    await cdp.detach();
+    expect(result).toEqual({
+      erroredB: true,
+      compatTrue: true,
+      compatNoTS: false,
+      compatNoURL: false,
+      compatNoBlobUrl: false,
+      compatNoProxy: false,
+    });
+  });
 });

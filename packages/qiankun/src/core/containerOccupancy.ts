@@ -71,15 +71,10 @@ export function acquireContainer(
     /* v8 ignore stop */
 
     const cancel = () => {
-      const index = holding.queue.indexOf(waiter);
-      /* v8 ignore else -- cancel is once:true and removed by grant before splicing */
-      if (index >= 0) holding.queue.splice(index, 1);
+      holding.queue.splice(holding.queue.indexOf(waiter), 1);
       /* v8 ignore if -- dev-only timer cleanup */
       if (waitingDiagnosisTimer !== undefined) clearTimeout(waitingDiagnosisTimer);
-      /* v8 ignore start -- loadApp always aborts with an Error instance */
-      const reason: unknown = signal?.reason;
-      reject(reason instanceof Error ? reason : new Error(String(reason)));
-      /* v8 ignore stop */
+      reject(signal!.reason as Error);
     };
     const waiter = {
       appName,

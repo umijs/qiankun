@@ -77,56 +77,27 @@ export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T
       }
     });
 
-    // copy prototype if bound function not have but target one have
-    /* v8 ignore if -- proxyFunction always has an own prototype property */
-    if (hasOwnProperty(typedValue, 'prototype') && !hasOwnProperty(boundValue, 'prototype')) {
-      defineProperty(boundValue, 'prototype', {
-        value: typedValue.prototype as unknown,
-        enumerable: false,
-        writable: true,
-      });
-    }
-
     // preserve custom/native toString behavior relied on by common isNative helpers
-    if (typeof typedValue.toString === 'function') {
-      const valueHasInstanceToString =
-        hasOwnProperty(typedValue, 'toString') && !hasOwnProperty(boundValue, 'toString');
-      const boundValueHasPrototypeToString = boundValue.toString === Function.prototype.toString;
-
-      if (valueHasInstanceToString || boundValueHasPrototypeToString) {
-        /* v8 ignore start -- getOwnPropertyNames copies own toString onto boundValue, so only Function.prototype.toString reaches here */
-        const originToStringDescriptor = getOwnPropertyDescriptor(
-          valueHasInstanceToString ? fn : Function.prototype,
-          'toString',
-        );
-
-        Object.defineProperty(
-          boundValue,
-          'toString',
-          Object.assign(
-            {},
-            originToStringDescriptor,
-            originToStringDescriptor?.get ? null : { value: () => typedValue.toString() },
-          ),
-        );
-        /* v8 ignore stop */
-      }
+    if (typeof typedValue.toString === 'function' && boundValue.toString === Function.prototype.toString) {
+      const originToStringDescriptor = getOwnPropertyDescriptor(Function.prototype, 'toString');
+      Object.defineProperty(
+        boundValue,
+        'toString',
+        Object.assign({}, originToStringDescriptor, { value: () => typedValue.toString() }),
+      );
     }
 
-    /* v8 ignore else -- target is always an object in Membrane and documentView */
-    if (cacheTarget && receiverKey) {
-      let receiverMap = functionBoundedValueMap.get(cacheTarget);
-      if (!receiverMap) {
-        receiverMap = new WeakMap();
-        functionBoundedValueMap.set(cacheTarget, receiverMap);
-      }
-      let fnMap = receiverMap.get(receiverKey);
-      if (!fnMap) {
-        fnMap = new WeakMap();
-        receiverMap.set(receiverKey, fnMap);
-      }
-      fnMap.set(typedValue, boundValue);
+    let receiverMap = functionBoundedValueMap.get(cacheTarget!);
+    if (!receiverMap) {
+      receiverMap = new WeakMap();
+      functionBoundedValueMap.set(cacheTarget!, receiverMap);
     }
+    let fnMap = receiverMap.get(receiverKey!);
+    if (!fnMap) {
+      fnMap = new WeakMap();
+      receiverMap.set(receiverKey!, fnMap);
+    }
+    fnMap.set(typedValue, boundValue);
     return boundValue as T;
   }
 

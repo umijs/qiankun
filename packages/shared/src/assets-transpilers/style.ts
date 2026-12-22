@@ -108,8 +108,7 @@ async function inlineImports(
     }
 
     visited.add(resolvedUrl);
-    /* v8 ignore next -- prefetch loop above always populates prefetched for unvisited resolvedUrl */
-    const fetched = await (prefetched.get(resolvedUrl) ?? fetchImportCss(resolvedUrl, fetchFn));
+    const fetched = await prefetched.get(resolvedUrl)!;
     prefetched.delete(resolvedUrl);
 
     if (!fetched.ok) {
@@ -247,8 +246,7 @@ export function setStyleText(style: HTMLStyleElement, cssText: string, opts: Sty
       if (!signal.aborted) warn('Failed to transform updated style content.');
     })
     .finally(() => {
-      /* v8 ignore else -- each setStyleText call allocates a fresh Text node */
-      if (text[pendingUpdateSymbol] === update) delete text[pendingUpdateSymbol];
+      delete text[pendingUpdateSymbol];
     });
 }
 
@@ -260,6 +258,6 @@ export default function transpileStyle(
   const cssText = style.textContent;
   // Empty styles may already own CSSOM rules or an in-flight import Text token. Insertion must
   // preserve those; an explicit setter still goes through setStyleText even for an empty value.
-  if (cssText) setStyleText(style, cssText, opts.baseURL ? opts : { ...opts, baseURL: baseURI });
+  if (cssText) setStyleText(style, cssText, { baseURL: baseURI, ...opts });
   return style;
 }

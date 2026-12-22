@@ -116,8 +116,9 @@ export default async function loadApp<T extends ObjectType>(
   }
 
   let global = incubatorContext;
-  let mountSandbox: (container: HTMLElement) => Promise<void> = () => Promise.resolve();
-  let unmountSandbox = () => Promise.resolve();
+  const asyncNoop = () => Promise.resolve();
+  let mountSandbox: (container: HTMLElement) => Promise<void> = asyncNoop;
+  let unmountSandbox = asyncNoop;
   let sandboxInstance: Sandbox | undefined;
   let sandboxController: SandboxController | undefined;
   // Streamed nodes are finished pipeline output either way. With the sandbox enabled its
@@ -173,10 +174,8 @@ export default async function loadApp<T extends ObjectType>(
               holds.clear();
               sandboxController = undefined;
               sandboxInstance = undefined;
-              /* v8 ignore start -- inert post-dispose stubs */
-              mountSandbox = async () => {};
-              unmountSandbox = async () => {};
-              /* v8 ignore stop */
+              mountSandbox = asyncNoop;
+              unmountSandbox = asyncNoop;
             }
           }
         }
@@ -203,10 +202,7 @@ export default async function loadApp<T extends ObjectType>(
     holds.add(loadHold);
     signal.throwIfAborted();
   } catch (error) {
-    /* v8 ignore start -- dispose cannot reject before sandbox creation */
-    const ignoreDisposeError = () => undefined;
-    /* v8 ignore stop */
-    await dispose(error).catch(ignoreDisposeError);
+    await dispose(error);
     throw error;
   }
   const startedAt = performance.now();
@@ -482,7 +478,7 @@ export default async function loadApp<T extends ObjectType>(
           if (process.env.NODE_ENV === 'development') {
             const marks = performanceGetEntriesByName(markName, 'mark');
             // mark length is zero means the app is remounting
-            if (marks && !marks.length) {
+            if (!marks.length) {
               performanceMark(markName);
             }
           }

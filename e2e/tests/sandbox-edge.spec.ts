@@ -589,6 +589,16 @@ test.describe('sandbox edge cases (real browser)', () => {
       const hostRuleCount = hostStyle.sheet!.cssRules.length;
       hostStyle.remove();
 
+      // Non-function overrides on proxied document.createElement / querySelector (forStandardSandbox.ts L300, L314)
+      (sDoc as unknown as Record<string, unknown>).createElement = 'non-fn-create';
+      const nonFnCreate = sDoc.createElement;
+      (sDoc as unknown as Record<string, unknown>).createElement = null;
+      (sDoc as unknown as Record<string, unknown>).querySelector = 'non-fn-query';
+      const nonFnQuery = sDoc.querySelector;
+      (sDoc as unknown as Record<string, unknown>).querySelector = null;
+      void nonFnCreate;
+      void nonFnQuery;
+
       // Dynamic external sync script (non-async src -> externalSyncMode L379, L390, L424-425)
       const dynSyncScript = sDoc.createElement('script');
       dynSyncScript.src = `${h.SUB_APP_ENTRIES['sub-classic']}/vendor.js`;
@@ -1206,6 +1216,16 @@ test.describe('sandbox edge cases (real browser)', () => {
       detachedLink.remove();
       await sbNoIso.dispose();
 
+      // Sole-owner container.dataset.name externally mutated before unmount (container.ts L87)
+      const cMut = document.createElement('div');
+      document.body.appendChild(cMut);
+      const sbMut = h.sandbox.createSandbox('mut-name-app', { container: cMut });
+      await sbMut.mount(cMut);
+      cMut.dataset.name = 'external-owner';
+      await sbMut.dispose();
+      const preservedExternalName = cMut.dataset.name === 'external-owner';
+      cMut.remove();
+
       // Verify prototypes cleanly restored (and restore if anything leaked)
       const protosRestored =
         MutationObserver.prototype.observe === realObserve &&
@@ -1220,6 +1240,7 @@ test.describe('sandbox edge cases (real browser)', () => {
         badAdjThrew,
         removeOtherThrew,
         rebuildHeadMissingCode,
+        preservedExternalName,
         protosRestored,
       };
     });
@@ -1231,6 +1252,7 @@ test.describe('sandbox edge cases (real browser)', () => {
       badAdjThrew: true,
       removeOtherThrew: true,
       rebuildHeadMissingCode: 'container-head-missing',
+      preservedExternalName: true,
       protosRestored: true,
     });
   });

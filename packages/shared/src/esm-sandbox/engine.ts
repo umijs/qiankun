@@ -1011,8 +1011,6 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   }
 
   private async collectGraph(module: Module, acc = new Map<string, Module>()): Promise<Map<string, Module>> {
-    /* v8 ignore if -- recursive callers guard with !acc.has(child.cacheKey) */
-    if (acc.has(module.cacheKey)) return acc;
     acc.set(module.cacheKey, module);
     await Promise.all(
       module.source.deps.map(async (dep) => {
@@ -1107,18 +1105,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     };
   }
 
-  private assertModuleUrl(module: Module): string {
-    /* v8 ignore if -- publishGraph always assigns moduleUrl before reading it */
-    if (module.moduleUrl === undefined) {
-      throw new Error(`[qiankun] module ${module.url} has no finalized module URL`);
-    }
-    return module.moduleUrl;
-  }
-
   private linkAndCreateModuleUrl(module: Module, pendingCycleMappings: Map<string, Module>): void {
     this.assertAlive();
-    /* v8 ignore if -- publishGraph pre-filters to unpublished modules */
-    if (module.moduleUrl !== undefined) return;
 
     if (module.isNamespaceBridge) {
       module.moduleUrl = this.track(this.createModuleUrl(module.source.code));
@@ -1199,7 +1187,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         module.pendingTypedEntries.clear();
       }
       pendingCycleMappings.forEach((child, specifier) => {
-        importMapEntries[specifier] = this.assertModuleUrl(child);
+        importMapEntries[specifier] = child.moduleUrl!;
       });
     }
 
@@ -1236,7 +1224,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   private async executeModule(module: Module): Promise<ModuleNamespace> {
     this.assertAlive();
     if (module.namespace !== undefined) return module.namespace;
-    const namespace = await this.moduleImporter(this.assertModuleUrl(module));
+    const namespace = await this.moduleImporter(module.moduleUrl!);
     this.assertAlive();
     return namespace;
   }

@@ -109,8 +109,8 @@ export const makeFetchCacheable = (
     };
     const abort = (): void => {
       const reason: unknown = observed.find((signal) => signal.aborted)?.reason;
-      /* v8 ignore else -- abort listener is once:true and detached on first settle */
-      if (settle()) onAbort(reason);
+      settle();
+      onAbort(reason);
     };
 
     inFlight.set(lease, (inFlight.get(lease) ?? 0) + 1);

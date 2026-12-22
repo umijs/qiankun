@@ -201,7 +201,6 @@ function trackPendingLink(link: HTMLLinkElement, owner: object): void {
   const cancel = () => {
     settled();
     const element = reference.deref();
-    /* v8 ignore else -- WeakRef deref is only undefined after non-deterministic GC */
     if (element) {
       element.onload = element.onerror = null;
       element.remove();
@@ -335,7 +334,6 @@ export default function transpileLink(
       void transpileAndCache(cached.raw)
         .then(applyTranspiled)
         .catch(() => {
-          /* v8 ignore if -- transpileStyleText catches import errors so non-aborted throws only occur on unexpected runtime failures */
           if (!assetScope.controller.signal.aborted && scope.generation === cacheGeneration) {
             warn(`Failed to transpile cached stylesheet "${resolvedHref}" for style isolation.`);
           }

@@ -16,12 +16,9 @@ export function parseImportBindings(statement: string): string[] {
   // a global name inside an in-statement comment (`import { x } /* window */ from '...'`) must not be
   // mistaken for a binding and wrongly excluded from the destructuring set (that would be an escape).
   // Strings come before the `//` comment alt so a `//` inside a specifier URL is not read as a comment.
-  const matches = statement.match(
-    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*|[A-Za-z_$][\w$]*|[{}*,]/g,
-  );
-  /* v8 ignore if -- caller guarantees statement starts with 'import' */
-  if (!matches) return [];
-  const tokens = matches.filter((token) => !token.startsWith('/*') && !token.startsWith('//'));
+  const tokens = statement
+    .match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*|[A-Za-z_$][\w$]*|[{}*,]/g)!
+    .filter((token) => !token.startsWith('/*') && !token.startsWith('//'));
   if (tokens[0] !== 'import') {
     return [];
   }
@@ -45,18 +42,11 @@ export function parseImportBindings(statement: string): string[] {
       if (token === '*' || token === ',') continue;
       if (token === 'as') {
         // namespace import: `* as ns`
-        const next = tokens[++i];
-        /* v8 ignore else -- valid JS namespace import always has an identifier after 'as' */
-        if (next && identifierLike.test(next)) {
-          bindings.push(next);
-        }
+        bindings.push(tokens[++i]);
         continue;
       }
-      /* v8 ignore else -- all non-identifier tokens outside braces are handled above */
-      if (identifierLike.test(token)) {
-        // default import binding
-        bindings.push(token);
-      }
+      // default import binding
+      bindings.push(token);
     } else {
       if (token === ',' || token === '}') {
         if (entryLastIdentifier) {
