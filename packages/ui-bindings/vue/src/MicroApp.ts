@@ -66,7 +66,7 @@ export const MicroApp = defineComponent({
     const loading = ref(false);
     const error = ref<Error>();
 
-    const containerRef = ref(null);
+    const containerRef = ref<HTMLDivElement | null>(null);
     const microAppRef = shallowRef<MicroAppType>();
 
     // `#error-boundary` is what the docs have always shown, but Vue does not normalize slot names
@@ -100,6 +100,7 @@ export const MicroApp = defineComponent({
      * is exactly what a `<router-view>` does when the user clicks twice.
      */
     let lifecycle: Promise<MicroAppType | undefined> = Promise.resolve(undefined);
+    let componentUnmounted = false;
 
     const unmount = () => {
       // An app already held is asked to unmount right away instead of at its turn in the chain, so
@@ -107,9 +108,15 @@ export const MicroApp = defineComponent({
       const held = microAppRef.value;
       const requested = held && !held._unmounting ? unmountMicroApp(held) : undefined;
       const unmounting = lifecycle.then(async (microApp) => {
-        await (requested ?? (microApp && unmountMicroApp(microApp)));
+        const target = requested ? held : microApp;
+        try {
+          await (requested ?? (microApp && unmountMicroApp(microApp)));
+        } finally {
+          if (!target || microAppRef.value === target) {
+            microAppRef.value = undefined;
+          }
+        }
 
-        microAppRef.value = undefined;
         return undefined;
       });
 
@@ -137,9 +144,11 @@ export const MicroApp = defineComponent({
           };
 
           // 销毁上一个子应用，再初始化下一个
-          const mounting = unmount().then(() =>
-            mountMicroApp({
-              container: containerRef.value!,
+          const mounting = unmount().then(() => {
+            const container = containerRef.value;
+            if (componentUnmounted || !container) return undefined;
+            return mountMicroApp({
+              container,
               componentProps,
               setLoading: (l) => {
                 loading.value = l;
@@ -148,10 +157,14 @@ export const MicroApp = defineComponent({
                 setComponentError(err);
               },
             }).then((app) => {
+              if (app && (componentUnmounted || !containerRef.value)) {
+                void unmountMicroApp(app).catch(() => undefined);
+                return undefined;
+              }
               microAppRef.value = app;
               return app;
-            }),
-          );
+            });
+          });
 
           lifecycle = mounting.catch(() => undefined);
           mounting.catch((err: Error) => {
@@ -186,6 +199,7 @@ export const MicroApp = defineComponent({
     });
 
     onBeforeUnmount(() => {
+      componentUnmounted = true;
       void unmount();
     });
 
