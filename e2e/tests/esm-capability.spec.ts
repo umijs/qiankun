@@ -12,7 +12,6 @@ type OutcomeWindow = E2EWindow & {
 
 test('native dynamic import-map support is checked once per document for cyclic graphs, skipped for acyclic graphs, and leaves Classic loading usable', async ({
   page,
-  browserName,
 }) => {
   await page.goto('/');
   const probes = await page.evaluate(() => {
@@ -42,12 +41,7 @@ test('native dynamic import-map support is checked once per document for cyclic 
   for (const key of ['esm-first', 'esm-second']) {
     await page.evaluate((key) => (window as unknown as E2EWindow).__E2E__.loadDetached('sub-esm-cyclic', key), key);
     const outcome = await page.evaluate((key) => (window as unknown as OutcomeWindow).__E2E__.mountOutcome(key), key);
-    if (browserName === 'firefox') {
-      expect(outcome).toMatchObject({ frameworkError: { code: 'esm-unsupported' } });
-      expect(outcome.error).toContain('/zh-CN/errors/esm-unsupported');
-    } else {
-      expect(outcome.status).toBe('MOUNTED');
-    }
+    expect(outcome.status).toBe('MOUNTED');
   }
   expect(await page.evaluate(() => (window as unknown as { __probeCount(): number }).__probeCount())).toBe(1);
   await expect(page.locator('iframe[data-qiankun="esm-capability"]')).toHaveCount(0);

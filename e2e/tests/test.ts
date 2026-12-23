@@ -59,10 +59,15 @@ export const test = base.extend<object, { _e2eCoverageWorker: WorkerCoverageStat
       return;
     }
 
-    await page.coverage.startJSCoverage({ resetOnNavigation: false });
-    try {
-      await use(page);
-    } finally {
+    let coverageActive = false;
+    const startCoverage = async () => {
+      if (coverageActive) return;
+      await page.coverage.startJSCoverage({ resetOnNavigation: false });
+      coverageActive = true;
+    };
+    const flushCoverage = async () => {
+      if (!coverageActive) return;
+      coverageActive = false;
       try {
         const entries = await page.coverage.stopJSCoverage();
         for (const entry of entries) {
@@ -76,6 +81,33 @@ export const test = base.extend<object, { _e2eCoverageWorker: WorkerCoverageStat
       } catch {
         // Ignore if the page or browser context was already torn down after a test failure.
       }
+    };
+
+    // Chromium RenderDocument / BFCache swaps can discard prior document V8 script coverage on
+    // subsequent same-origin navigations even with resetOnNavigation: false. Flush before each
+    // re-navigation so every visited document in a multi-goto test contributes its coverage.
+    let hasNavigated = false;
+    const origGoto = page.goto.bind(page);
+    page.goto = async (...args) => {
+      if (hasNavigated) {
+        await flushCoverage();
+        await startCoverage();
+      }
+      hasNavigated = true;
+      return origGoto(...args);
+    };
+    const origReload = page.reload.bind(page);
+    page.reload = async (...args) => {
+      await flushCoverage();
+      await startCoverage();
+      return origReload(...args);
+    };
+
+    await startCoverage();
+    try {
+      await use(page);
+    } finally {
+      await flushCoverage();
     }
   },
 });

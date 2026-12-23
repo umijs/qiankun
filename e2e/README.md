@@ -63,7 +63,7 @@ Nightly runs check out `next`; manual runs test the selected branch or tag at th
 
 Both E2E workflows use Ubuntu 24.04. The shared setup action keys browser caches by distribution version, architecture, and Playwright version: WebKit binaries for different Ubuntu releases can share a revision directory but require different system libraries. Keep `playwright install --with-deps` running even on cache hits so each runner installs its system dependencies.
 
-Known engine limitation: the ESM sandbox relies on dynamically injected import maps, which **Firefox does not support yet**. Every test that mounts `sub-esm` carries a `test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION)` annotation — an _expected failure_, not a skip. The day Firefox starts passing, playwright reports "passed unexpectedly" so we know to lift the annotations.
+All three browser engines (Chromium, WebKit, and Firefox 162+) pass the full suite, including the cyclic ESM tests that rely on dynamically injected multiple import maps.
 
 ## Running
 

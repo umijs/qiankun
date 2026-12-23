@@ -2,14 +2,10 @@ import { expect, test } from './test';
 import { PORTS } from '../ports';
 
 const STANDALONE_ORIGIN = `http://localhost:${PORTS['standalone-sandbox']}`;
-const FIREFOX_IMPORT_MAP_LIMITATION = 'Firefox does not support dynamically injected import maps';
 
 test('standalone package isolates classic, ESM, DOM, styles, and side effects without unsafe-eval', async ({
-  browserName,
   page,
 }) => {
-  test.fail(browserName === 'firefox', FIREFOX_IMPORT_MAP_LIMITATION);
-
   const response = await page.goto(`${STANDALONE_ORIGIN}/?csp-no-eval`);
   expect(response?.ok()).toBe(true);
   const policy = response?.headers()['content-security-policy'];
@@ -69,9 +65,7 @@ test('standalone package isolates classic, ESM, DOM, styles, and side effects wi
  * blob script) are pipeline-internal, and must never make the container look like it already holds
  * streamed entry content — which would skip creating the virtual head the app then mounts into.
  */
-test('a fresh controller re-prepares the same container after a classic evaluation', async ({ browserName, page }) => {
-  test.fail(browserName === 'firefox', FIREFOX_IMPORT_MAP_LIMITATION);
-
+test('a fresh controller re-prepares the same container after a classic evaluation', async ({ page }) => {
   await page.goto(`${STANDALONE_ORIGIN}/`);
 
   const state = page.locator('[data-controller-state]');

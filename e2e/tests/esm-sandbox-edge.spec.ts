@@ -1,14 +1,9 @@
 import { type ModuleSource } from '@qiankunjs/shared';
 import { expect, test } from './test';
 import { type CoverageHarness } from '../fixtures/main/src/coverage-harness';
-import { FIREFOX_ESM_LIMITATION } from './helpers';
 
 test.describe('esm-sandbox edge cases (real browser)', () => {
-  test('covers identifier-scan, import-bindings, rewrite, source-map, precompile, and registries', async ({
-    page,
-    browserName,
-  }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+  test('covers identifier-scan, import-bindings, rewrite, source-map, precompile, and registries', async ({ page }) => {
     await page.goto('/coverage-harness.html');
 
     const result = await page.evaluate(async () => {
@@ -356,9 +351,7 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
 
   test('covers EsmSandboxEngine descriptors, import maps, resolveHook, preloadModule, Vite client, and self-loop', async ({
     page,
-    browserName,
   }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
     await page.goto('/coverage-harness.html');
 
     // Serve a real JSON endpoint and JS modules via Playwright route for typed import & preload tests

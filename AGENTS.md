@@ -71,7 +71,7 @@ pnpm run start:example | pnpm run docs:dev    # local examples / VitePress docs
 
 Define externally observable behavior first, then pick the smallest environment that genuinely proves it:
 
-- **Browser-first for browser semantics** — native ESM / import maps, CSS (`@scope`, cascade, CSSOM), DOM containment, streaming HTML, and load/mount/unmount lifecycles default to real-browser tests (`e2e/README.md`). Firefox lacks dynamic import maps → annotate ESM-sandbox e2e with `test.fail(firefox, …)`.
+- **Browser-first for browser semantics** — native ESM / import maps, CSS (`@scope`, cascade, CSSOM), DOM containment, streaming HTML, and load/mount/unmount lifecycles default to real-browser tests (`e2e/README.md`).
 - **Unit tests for algorithms & state machines** — chunking, queues, cache/resource ownership, error propagation, and deterministic interleavings.
 - **Right-sized fixtures & deterministic sync** — focus full-app e2e on built `dist` and host↔micro-app integration; never mock browser primitives at the layer meant to verify them; never use `waitForTimeout` / fixed sleeps — use explicit barriers and web-first assertions.
 - **Cross-layer pruning** — trim tests that only restate implementation or inspect private bookkeeping once behavioral coverage is verified.

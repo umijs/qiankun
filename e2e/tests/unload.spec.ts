@@ -1,6 +1,6 @@
 import { expect, test } from './test';
 import { SUB_APP_ENTRIES } from '../ports';
-import { countLiveCompartments, type E2EWindow, FIREFOX_ESM_LIMITATION, loadApp, readMainRealmGlobal } from './helpers';
+import { countLiveCompartments, type E2EWindow, loadApp, readMainRealmGlobal } from './helpers';
 
 test.describe('terminal unload', () => {
   test.beforeEach(async ({ page }) => {
@@ -39,8 +39,7 @@ test.describe('terminal unload', () => {
     });
   }
 
-  test('sub-esm-cyclic unload removes its injected import map script', async ({ page, browserName }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
+  test('sub-esm-cyclic unload removes its injected import map script', async ({ page }) => {
     const importMaps = page.locator('head > script[type="importmap"][data-qiankun="esm"]');
     await loadApp(page, 'sub-esm-cyclic', undefined, 'cyclic-first', undefined, 'shared');
     await expect(page.getByTestId('esm-cyclic-mutual')).toHaveText('B-saw-2:2');

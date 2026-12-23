@@ -13,7 +13,7 @@
   "devDependencies": {
     "@bcoe/v8-coverage": "^1.0.2",
     "@jridgewell/remapping": "^2.3.5",
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.66.1",
     "@typescript/native": "npm:typescript@~7.0.2",
     "acorn": "^8.17.0",
     "ast-v8-to-istanbul": "^1.1.1",
