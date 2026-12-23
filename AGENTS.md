@@ -65,6 +65,7 @@ pnpm run start:example | pnpm run docs:dev    # local examples / VitePress docs
 - **TypeScript (strict + type-checked ESLint):** no `any`, `as any`, `@ts-ignore`, or `@ts-expect-error`; use inline type imports (`import { type Foo, bar }`); `no-unnecessary-condition` is an error; `@qiankunjs/*` aliases resolve to `packages/*/src` in tsconfig & vitest.
 - **Tooling:** Vite 8 builds browser JS (ESM+CJS) and `tsc` emits `.d.ts`. `@typescript/native` (TS 7) owns `tsc`, while `typescript` intentionally aliases `@typescript/typescript6` for tools needing the programmatic API (`typescript-eslint`, `vue-tsc`).
 - **Releases & commits:** Conventional Commits enforced by commitlint. Never hand-write `.changeset/*.md` — CI auto-derives changesets from commits (`.changeset/README.md`); post-publish GitHub Release notes can be polished via `/release-changelog`.
+- **Review-fix closure & matrix verification:** When addressing code-review findings, account for every item (including Minor/Nit) as either fixed or deliberately kept with explicit technical justification — never silently skip items. When changes affect cross-browser specs, run the affected E2E tests on WebKit and Firefox in addition to Chromium.
 
 ## TESTING
 
