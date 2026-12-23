@@ -12,7 +12,7 @@ import { nativeGlobal } from '../../consts';
 import { isPropertyFrozen } from '../../utils';
 import { type CompartmentGlobals } from '../compartment/types';
 import { globalsInBrowser } from '../globals';
-import { array2TruthyObject, rebindTarget2Fn } from '../utils';
+import { array2TruthyObject, evictReboundFnCache, rebindTarget2Fn } from '../utils';
 
 declare global {
   interface Window {
@@ -98,11 +98,21 @@ export class Membrane {
 
   private targetStorage: MembraneTarget | undefined;
 
+  private readonly incubatorContext: WindowProxy;
+
+  private readonly descriptorTargetMap = new Map<PropertyKey, SymbolTarget>();
+
+  private readonly propertiesWithGetter = new Map<PropertyKey, boolean>();
+
   private readonly revoke: () => void;
 
   get target(): MembraneTarget {
     this.assertAlive();
     return this.targetStorage!;
+  }
+
+  hasOwnTargetProperty(key: PropertyKey): boolean {
+    return this.targetStorage !== undefined && hasOwnProperty(this.targetStorage, key);
   }
 
   latestSetProp: PropertyKey | undefined;
@@ -147,10 +157,11 @@ export class Membrane {
   ) {
     const { globals = {} } = opts || {};
     const whitelistVars = [...(opts?.whitelist || []), ...globalVariableWhiteList];
-    const descriptorTargetMap = new Map<PropertyKey, SymbolTarget>();
-    const propertiesWithGetter = new Map<PropertyKey, boolean>();
+    const descriptorTargetMap = this.descriptorTargetMap;
+    const propertiesWithGetter = this.propertiesWithGetter;
     const target = createMembraneTarget(globals);
 
+    this.incubatorContext = incubatorContext;
     this.targetStorage = target;
     this.directGlobalKeys = new Set(keys(globals));
 
@@ -190,6 +201,9 @@ export class Membrane {
               }
             } else {
               membraneTarget[p] = value;
+            }
+            if (hasOwnProperty(membraneTarget, p)) {
+              descriptorTargetMap.set(p, 'target');
             }
           }
 
@@ -343,6 +357,7 @@ export class Membrane {
         if (hasOwnProperty(membraneTarget, p)) {
           delete membraneTarget[p];
           this.modifications.delete(p);
+          descriptorTargetMap.delete(p);
 
           // deletions must refresh live bindings too, or modules keep reading the deleted value
           if (!this.locking) {
@@ -388,7 +403,19 @@ export class Membrane {
   /** Retire retained global views and release even non-configurable app globals. */
   dispose(): void {
     this.revoke();
+    evictReboundFnCache(this.incubatorContext, this.globalThisView);
+    evictReboundFnCache(nativeGlobal, this.globalThisView);
+    if (this.targetStorage) {
+      for (const key of Reflect.ownKeys(this.targetStorage)) {
+        const desc = getOwnPropertyDescriptor(this.targetStorage, key);
+        if (desc?.configurable) {
+          delete this.targetStorage[key];
+        }
+      }
+    }
     this.targetStorage = undefined;
+    this.descriptorTargetMap.clear();
+    this.propertiesWithGetter.clear();
     this.modificationListeners.clear();
     this.directGlobalKeys.clear();
     this.modifications.clear();

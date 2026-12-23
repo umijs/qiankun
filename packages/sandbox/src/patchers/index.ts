@@ -6,18 +6,85 @@
 import { QiankunError } from '@qiankunjs/shared';
 import { disposeStandardSandbox, patchStandardSandbox, reattachDynamicStylesheets } from './dynamicAppend';
 import patchHistoryListener from './historyListener';
-import patchInterval from './interval';
+import { createTimerController, type TimerController } from './interval';
 import type { IsolationPlugin } from './types';
-import patchWindowListener from './windowListener';
+import { createWindowListenerController, type WindowListenerController } from './windowListener';
+
+const timerControllers = new WeakMap<object, TimerController>();
+const windowListenerControllers = new WeakMap<object, WindowListenerController>();
+
+function ensureTimerController(compartment: { globalThis: WindowProxy }): TimerController {
+  let controller = timerControllers.get(compartment);
+  if (!controller) {
+    controller = createTimerController(compartment.globalThis);
+    timerControllers.set(compartment, controller);
+  }
+  return controller;
+}
+
+function ensureWindowListenerController(compartment: { globalThis: WindowProxy }): WindowListenerController {
+  let controller = windowListenerControllers.get(compartment);
+  if (!controller) {
+    controller = createWindowListenerController(compartment.globalThis);
+    windowListenerControllers.set(compartment, controller);
+  }
+  return controller;
+}
 
 const intervalPlugin: IsolationPlugin = {
   name: 'interval',
-  mount: ({ compartment }) => patchInterval(compartment.globalThis),
+  bootstrap: ({ compartment }) => {
+    const controller = ensureTimerController(compartment);
+    controller.activate();
+    return () => {
+      controller.flush();
+      return () => {
+        controller.activate();
+        return Promise.resolve();
+      };
+    };
+  },
+  mount: ({ compartment }) => {
+    const controller = ensureTimerController(compartment);
+    controller.activate();
+    return () => {
+      controller.flush();
+      return () => Promise.resolve();
+    };
+  },
+  dispose: ({ compartment }) => {
+    const controller = timerControllers.get(compartment);
+    timerControllers.delete(compartment);
+    controller?.dispose();
+  },
 };
 
 const windowListenerPlugin: IsolationPlugin = {
   name: 'windowListener',
-  mount: ({ compartment }) => patchWindowListener(compartment.globalThis),
+  bootstrap: ({ compartment }) => {
+    const controller = ensureWindowListenerController(compartment);
+    controller.activate();
+    return () => {
+      controller.flush();
+      return () => {
+        controller.activate();
+        return Promise.resolve();
+      };
+    };
+  },
+  mount: ({ compartment }) => {
+    const controller = ensureWindowListenerController(compartment);
+    controller.activate();
+    return () => {
+      controller.flush();
+      return () => Promise.resolve();
+    };
+  },
+  dispose: ({ compartment }) => {
+    const controller = windowListenerControllers.get(compartment);
+    windowListenerControllers.delete(compartment);
+    controller?.dispose();
+  },
 };
 
 const historyListenerPlugin: IsolationPlugin = {

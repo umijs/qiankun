@@ -1,6 +1,5 @@
 import { hasOwnProperty } from '@qiankunjs/shared';
 import { Compartment, type CompartmentGlobals, type CompartmentOptions } from '../compartment';
-import { type MembraneTarget } from '../membrane';
 import { type Sandbox } from './types';
 
 const standardUnshadowableGlobalNames = [
@@ -23,6 +22,25 @@ const omitReservedGlobals = (globals: CompartmentGlobals): CompartmentGlobals =>
   return Object.fromEntries(Object.entries(globals).filter(([name]) => !reservedNames.has(name)));
 };
 
+/**
+ * Built in its own lexical scope so V8 does not share `createStandardGlobals`'s Context (which captures `this`).
+ * Retaining `window.hasOwnProperty` in an irrevocable ESM Module Map therefore never pins the sandbox or rawTarget.
+ */
+function createHasOwnPropertyImpl(
+  sandboxRef: WeakRef<StandardSandbox>,
+  incubatorContext: WindowProxy,
+): (this: unknown, key: PropertyKey) => boolean {
+  return function hasOwnPropertyImpl(this: unknown, key: PropertyKey): boolean {
+    const sandbox = sandboxRef.deref();
+    // calling from hasOwnProperty.call(obj, key)
+    if ((!sandbox || this !== sandbox.globalThis) && this !== null && typeof this === 'object') {
+      return hasOwnProperty(this, key);
+    }
+
+    return (sandbox?.hasOwnSandboxProperty(key) ?? false) || hasOwnProperty(incubatorContext, key);
+  };
+}
+
 export class StandardSandbox extends Compartment implements Sandbox {
   constructor(
     name: string,
@@ -37,7 +55,7 @@ export class StandardSandbox extends Compartment implements Sandbox {
       incubatorContext,
     });
 
-    this.defineUnshadowableGlobals((rawTarget) => this.createStandardGlobals(rawTarget, incubatorContext));
+    this.defineUnshadowableGlobals(() => this.createStandardGlobals(incubatorContext));
   }
 
   active(): void {
@@ -54,10 +72,11 @@ export class StandardSandbox extends Compartment implements Sandbox {
     this.lockGlobalThis();
   }
 
-  private createStandardGlobals(
-    rawTarget: MembraneTarget,
-    incubatorContext: WindowProxy,
-  ): Record<string, PropertyDescriptor> {
+  hasOwnSandboxProperty(key: PropertyKey): boolean {
+    return this.hasOwnGlobalProperty(key);
+  }
+
+  private createStandardGlobals(incubatorContext: WindowProxy): Record<string, PropertyDescriptor> {
     const getCompartmentGlobalThis = () => this.globalThis;
     const getTopValue = (property: 'top' | 'parent'): WindowProxy => {
       // if your master app is in an iframe context, allow these props to escape the sandbox
@@ -74,16 +93,9 @@ export class StandardSandbox extends Compartment implements Sandbox {
       self: { get: getCompartmentGlobalThis, enumerable: true, configurable: false },
       globalThis: { get: getCompartmentGlobalThis, enumerable: false, configurable: true },
 
-      // proxy.hasOwnProperty would invoke the getter first, then otherwise expose the host implementation
+      // proxy.hasOwnProperty would invoke the getter first, then otherwise expose the host implementation.
       hasOwnProperty: {
-        value: function hasOwnPropertyImpl(this: unknown, key: PropertyKey): boolean {
-          // calling from hasOwnProperty.call(obj, key)
-          if (this !== getCompartmentGlobalThis() && this !== null && typeof this === 'object') {
-            return hasOwnProperty(this, key);
-          }
-
-          return hasOwnProperty(rawTarget, key) || hasOwnProperty(incubatorContext, key);
-        },
+        value: createHasOwnPropertyImpl(new WeakRef(this), incubatorContext),
         writable: true,
         enumerable: false,
         configurable: true,
