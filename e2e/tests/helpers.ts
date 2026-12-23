@@ -1,14 +1,5 @@
 import type { Page } from '@playwright/test';
 
-/**
- * The ESM sandbox rewrites module specifiers through dynamically injected import maps,
- * which Firefox does not support yet (multiple/dynamic import maps; the es-module-shims
- * fallback path is a known-open item of the ESM sandbox RFC). Tests that mount the
- * sub-esm fixture carry this as a test.fail() annotation on Firefox.
- */
-export const FIREFOX_ESM_LIMITATION =
-  'ESM sandbox needs dynamic import maps, unsupported in Firefox (RFC known limitation)';
-
 export type E2EWindow = Window & {
   __E2E__: {
     createStyleSandbox(assetBaseURI?: string): Promise<void>;

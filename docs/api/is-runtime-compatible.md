@@ -57,7 +57,7 @@ The result only covers the three core runtime APIs above. It does not verify:
 - CSS `@scope` support for optional [style isolation](/concepts/style-isolation);
 - your Content Security Policy, CORS headers, entry URL, or asset availability.
 
-Acyclic native ESM graphs link directly via `blob:` URLs and work across modern browsers including Firefox, but graphs with static circular dependencies or typed static imports fall back to multiple dynamically injected import maps. Firefox does not enable that fallback behavior by default, even when `isRuntimeCompatible()` returns `true`; ship classic scripts instead (for example, Webpack builds) when reliable Firefox support is required and acyclic graphs cannot be guaranteed.
+Acyclic native ESM graphs link directly via `blob:` URLs and work across recent modern browsers, but graphs with static circular dependencies or typed static imports fall back to multiple dynamically injected import maps. Older browsers without dynamic multiple import maps cannot run that fallback path even when `isRuntimeCompatible()` returns `true`; ship classic scripts instead (for example, Webpack builds) when you must support them and acyclic graphs cannot be guaranteed.
 
 When a module graph needs dynamic import maps, the ESM sandbox performs a separate asynchronous capability check before injecting them and reports failures through `mountPromise`. This does not change this function's return value. See [Browser support](/guide/browser-support#esm-loading-capability-check).
 

@@ -41,7 +41,7 @@ shared/
 | `vite-client-stub.ts` | `isViteClientUrl`, `viteClientStubSource` — stubs Vite dev-client HMR |
 | `source-map.ts` | rewritten-module source-map fixups |
 
-> ESM sandbox depends on **dynamically injected import maps** → unsupported on Firefox (see `e2e/README.md`).
+> ESM sandbox links acyclic graphs via `blob:` URLs and falls back to **dynamically injected multiple import maps** for cyclic graphs / typed static imports (supported across Chrome/Edge 133+, Safari 18.4+, and Firefox 162+; see `e2e/README.md`).
 
 ## WHERE TO LOOK
 

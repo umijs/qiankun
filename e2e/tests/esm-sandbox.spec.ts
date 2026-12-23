@@ -1,7 +1,6 @@
 import { expect, test } from './test';
 import { PORTS } from '../ports';
 import {
-  FIREFOX_ESM_LIMITATION,
   loadApp,
   loadAppWithDuplicateSharedCopy,
   loadAppWithPrecompiledHook,
@@ -224,9 +223,7 @@ test.describe('esm sub app under sandbox', () => {
 
   test('mounts cyclic ESM micro-app with cspNonce under strict nonce CSP and keeps live bindings and dynamic import singleton', async ({
     page,
-    browserName,
   }) => {
-    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
     const nonce = 'qkE2eNonce42';
     await page.addInitScript(() => {
       const violations: Array<{ effectiveDirective: string; blockedURI: string }> = [];

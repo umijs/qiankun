@@ -76,8 +76,8 @@ Which path a script takes is decided per node by its type, and a single HTML ent
 
 **ESM** scripts (`<script type="module">`) are handled by `EsmSandboxEngine` (`packages/shared/src/esm-sandbox`). Modules are fetched through the enhanced fetch, parsed with `es-module-lexer/js` and rewritten so their global reads and writes route through the membrane, given synthetic specifiers via a dynamically injected `<script type="importmap">`, and evaluated in document order. The native ESM loader still owns instantiation and evaluation, so top-level `await`, circular dependencies, and live bindings are preserved. This path is what makes an unbundled Vite dev server work under the sandbox. See [the ESM sandbox](/concepts/esm-sandbox).
 
-::: info Firefox and dynamically injected import maps
-Acyclic ESM module graphs link directly via `blob:` URLs and run in Firefox; only graphs with static circular dependencies or typed static imports fall back to dynamically injected import maps, which Firefox does not enable by default. See [Browser support](/guide/browser-support) for the full browser version matrix. Only the cyclic ESM e2e tests that require dynamic import maps are annotated as expected failures on Firefox rather than skipped.
+::: info On-demand fallback to dynamic import maps
+Acyclic ESM module graphs link directly via `blob:` URLs without injecting dynamic import maps; only graphs with static circular dependencies or typed static imports fall back to dynamically injected multiple import maps. See [Browser support](/guide/browser-support) for the full browser version matrix. The Chromium, WebKit, and Firefox e2e suites all cover both acyclic and cyclic ESM paths.
 :::
 
 ## Internal package dependency graph

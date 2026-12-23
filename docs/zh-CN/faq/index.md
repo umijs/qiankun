@@ -26,7 +26,7 @@
 
 ## 支持 Vite 和原生 ESM 吗？
 
-支持。开启默认沙箱时，`<script type="module">` 会使用原生 ESM 路径。作为微应用被 qiankun 加载时，Vite 的 HMR 连接会被关闭（独立运行不受影响），开发时需手动刷新。Firefox 和 CSP 还需要额外注意事项，详见[原生 ESM 支持](/zh-CN/concepts/esm-sandbox)。
+支持。开启默认沙箱时，`<script type="module">` 会使用原生 ESM 路径。作为微应用被 qiankun 加载时，Vite 的 HMR 连接会被关闭（独立运行不受影响），开发时需手动刷新。浏览器兼容性与 CSP 还需要额外注意事项，详见[原生 ESM 支持](/zh-CN/concepts/esm-sandbox)。
 
 ## 有内置的全局状态库吗？
 

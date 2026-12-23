@@ -166,7 +166,7 @@ export async function unmount(props) {
 - **隐式全局写入会抛出异常。** ESM 严格模式下，未通过 `var` 声明或 `window.` 访问的 `foo = 1` 会抛出 `ReferenceError`，不会进入隔离膜的 `set` trap。
 - **只有基准集合中的全局属性经过隔离膜。** 仅 `esmDestructurableGlobals` 子集中、出现在模块解构集合内的名称会由隔离膜提供。无法通过一次快照表示的值类型或访问器属性，例如 `innerWidth`、`devicePixelRatio`、`length`、`name`、`status` 和 `event`，会访问真实全局对象，卸载时也无法由沙箱清理。
 - **带类型的 import 采用原生加载。** `import x from '...' with { type: 'json' | 'css' }` 和 WASM 等资源会直接映射到原始 URL，不提供实例隔离，并输出一次 `console.warn`。这些资源需要正确的 MIME 类型和 CORS。对于带类型的动态 import，相对模块说明符会以 blob URL 为基准进行解析，因此应使用绝对 URL。
-- **含循环依赖或带类型静态导入的模块图在 Firefox 默认不支持。** 无环模块图通过 `blob:` URL 拓扑直连，不依赖动态 import map，可在 Firefox 中运行；但循环依赖回边和带类型静态导入仍需回退到动态多 import map，Firefox 默认未启用该能力且运行时不提供兼容实现（shim）。需要稳定支持 Firefox 且无法保证无环时应采用 Classic 构建。支持范围与能力检测见[浏览器支持](/zh-CN/guide/browser-support)。
+- **含循环依赖或带类型静态导入的模块图依赖动态多 import map。** 无环模块图通过 `blob:` URL 拓扑直连，不依赖动态 import map；但循环依赖回边和带类型静态导入仍需回退到动态多 import map，运行时不提供兼容实现（shim）。需要兼容不支持该能力的旧版浏览器且无法保证无环时应采用 Classic 构建。支持范围与能力检测见[浏览器支持](/zh-CN/guide/browser-support)。
 - **错误栈需要源码映射还原。** 未捕获错误的 `error.stack` 指向 `blob:<host-origin>/<uuid>`。`//# sourceURL` 只能修改 DevTools 显示名称，不能修改错误栈中的 URL 和行号。生产环境的错误上报需要源码映射（source map），才能将 ESM 微应用栈帧还原到源文件。
 
 ## 延伸阅读

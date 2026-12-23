@@ -139,6 +139,5 @@ Define the externally observable behavior first, then pick the smallest environm
 
 ## NOTES
 
-- Firefox doesn't support dynamically injected import maps → ESM-sandbox e2e tests are annotated `test.fail(firefox, …)` (expected failure, not skip). See `e2e/README.md`.
 - Local design drafts under `docs/rfcs/` are gitignored and excluded from the documentation site; never link them from public documentation.
 - v3 roadmap: github.com/umijs/qiankun/discussions/1378.

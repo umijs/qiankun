@@ -7,7 +7,7 @@ qiankun 3 面向现代浏览器构建，不支持 IE。具体的浏览器要求�
 | 能力 | 依赖的浏览器特性 | 浏览器要求 |
 | --- | --- | --- |
 | 基础运行时（加载、Classic 脚本执行、JS 沙箱） | `Proxy`、`TransformStream`、`URL.createObjectURL` | 近年主流版本的 Chrome、Edge、Safari、Firefox 均满足 |
-| 原生 ESM 微应用（[原生 ESM 支持](/zh-CN/concepts/esm-sandbox)） | 原生 ES 模块与 `blob:` URL；存在静态循环依赖或带类型静态导入时，按需依赖动态多 import map | 无环模块图：近年主流版本的 Chrome、Edge、Safari、Firefox 均满足；存在静态循环依赖或带类型静态导入：Chrome／Edge 133+、Safari 18.4+（**Firefox 默认不支持**） |
+| 原生 ESM 微应用（[原生 ESM 支持](/zh-CN/concepts/esm-sandbox)） | 原生 ES 模块与 `blob:` URL；存在静态循环依赖或带类型静态导入时，按需依赖动态多 import map | 无环模块图：近年主流版本的 Chrome、Edge、Safari、Firefox 均满足；存在静态循环依赖或带类型静态导入：Chrome／Edge 133+、Safari 18.4+、Firefox 162+ |
 | 样式隔离（[样式隔离](/zh-CN/concepts/style-isolation)） | 原生 CSS `@scope`，无 polyfill 或降级方案 | Chrome／Edge 118+、Safari 17.4+、Firefox 146+ |
 
 三行是叠加关系：只用 Classic 微应用、不开样式隔离，按第一行评估即可；每多启用一项能力，按对应行收紧浏览器矩阵。
@@ -51,11 +51,11 @@ void app.mountPromise.catch((error: unknown) => {
 
 ## Firefox 与原生 ESM
 
-无环的 ESM 模块图通过 `blob:` URL 拓扑直连，不依赖动态 import map，可在 Firefox 中直接运行。
+Firefox 162 起已默认支持动态多 import map，无环模块图以及包含静态循环依赖、带类型静态导入（`with { type: 'json' | 'css' }`）的 ESM 微应用均可直接运行。
 
-仅当模块图包含**静态循环依赖**或**带类型的静态导入**（`with { type: 'json' | 'css' }`）时，ESM 沙箱才会回退到动态注入多个 import map。Firefox 尚未默认启用该能力，遇到此类模块图时会抛出 `esm-unsupported`；哪怕首屏模块图无环，只要后续通过动态 `import()` 懒加载的子图里包含循环依赖，也会在加载该子图时触发失败。
+对于 Firefox 162 之前的版本，无环的 ESM 模块图通过 `blob:` URL 拓扑直连，不依赖动态 import map，仍可直接运行；但一旦模块图包含静态循环依赖或带类型静态导入，ESM 沙箱回退到动态注入多个 import map 时会抛出 `esm-unsupported`（哪怕首屏模块图无环，后续通过动态 `import()` 懒加载的子图里包含循环依赖，也会在加载该子图时触发失败）。
 
-真实业务代码、第三方依赖或分包产物间较难彻底杜绝循环依赖，qiankun 3.0 也不提供动态 import map 的降级垫片。如果业务必须稳定支持 Firefox，且无法保证微应用（含所有懒加载分包）均无循环依赖和带类型静态导入，仍建议改用 Classic 脚本方式交付（例如 Webpack 构建产物）；基础运行时和样式隔离在 Firefox 上不受影响。
+真实业务代码、第三方依赖或分包产物间较难彻底杜绝循环依赖，qiankun 3.0 也不提供动态 import map 的降级垫片。如果业务仍需兼容 Firefox 162 之前的版本，且无法保证微应用（含所有懒加载分包）均无循环依赖和带类型静态导入，建议改用 Classic 脚本方式交付（例如 Webpack 构建产物）；基础运行时和样式隔离（Firefox 146+）不受影响。
 
 ## 继续阅读
 
