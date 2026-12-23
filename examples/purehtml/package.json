@@ -7,6 +7,6 @@
     "dev": "vite preview --host 0.0.0.0 --port 7104 --strictPort"
   },
   "devDependencies": {
-    "vite": "^8.1.5"
+    "vite": "^8.1.7"
   }
 }
