@@ -8,6 +8,17 @@ export const REQUIRED_BROWSER_PACKAGES = [
   'packages/ui-bindings/vue/',
 ];
 
+export const UNBUNDLED_SOURCE_ALLOWLIST = new Set([
+  // Deprecated in 3.0; unit-tested in prefetch.test.ts (includes requestIdleCallback shim).
+  'packages/qiankun/src/apis/prefetch.ts',
+  // Benchmark-only helper (not exported by @qiankunjs/loader).
+  'packages/loader/src/parser.ts',
+  // Unexported legacy utility in @qiankunjs/loader.
+  'packages/loader/src/utils.ts',
+  // Unexported legacy v2 helper (with IE11 fallback) in @qiankunjs/sandbox.
+  'packages/sandbox/src/core/compartment/globalProps.ts',
+]);
+
 export const COVERAGE_METRICS = ['statements', 'branches', 'functions', 'lines'];
 
 export function parseCoverageThreshold(rawValue = '100') {
@@ -43,8 +54,16 @@ export function normalizeFileCoverage(fileCoverageData, newPath) {
   };
 }
 
-export function validateCoverageResult({ files, summary, threshold, requiredPackages = REQUIRED_BROWSER_PACKAGES }) {
+export function validateCoverageResult({
+  files,
+  summary,
+  threshold,
+  requiredPackages = REQUIRED_BROWSER_PACKAGES,
+  builtSources = [],
+  unbundledAllowlist = UNBUNDLED_SOURCE_ALLOWLIST,
+}) {
   const errors = [];
+  const fileSet = new Set(files);
 
   if (files.length === 0) {
     errors.push('Coverage map is empty (0 files collected).');
@@ -54,6 +73,13 @@ export function validateCoverageResult({ files, summary, threshold, requiredPack
     if (!files.some((file) => file.startsWith(pkgPrefix))) {
       errors.push(`Missing coverage data for required browser package "${pkgPrefix}".`);
     }
+  }
+
+  const missingBuiltSources = builtSources.filter((src) => !fileSet.has(src) && !unbundledAllowlist.has(src)).sort();
+  if (missingBuiltSources.length > 0) {
+    errors.push(
+      `Built runtime source file(s) missing from E2E coverage (possibly tree-shaken / untested): ${missingBuiltSources.join(', ')}`,
+    );
   }
 
   const metricFailures = [];
@@ -69,5 +95,5 @@ export function validateCoverageResult({ files, summary, threshold, requiredPack
     }
   }
 
-  return { ok: errors.length === 0 && metricFailures.length === 0, errors, metricFailures };
+  return { ok: errors.length === 0 && metricFailures.length === 0, errors, metricFailures, missingBuiltSources };
 }

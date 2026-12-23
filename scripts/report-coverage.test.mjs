@@ -4,6 +4,7 @@ import {
   normalizeFileCoverage,
   parseCoverageThreshold,
   REQUIRED_BROWSER_PACKAGES,
+  UNBUNDLED_SOURCE_ALLOWLIST,
   validateCoverageResult,
 } from '../e2e/scripts/coverage-gate.mjs';
 
@@ -38,6 +39,33 @@ describe('e2e coverage gate', () => {
     const missingPkg = validateCoverageResult({ files: partialFiles, summary: fullSummary, threshold: 100 });
     assert.equal(missingPkg.ok, false);
     assert.ok(missingPkg.errors.some((e) => e.includes('packages/ui-bindings/vue/')));
+  });
+
+  it('flags newly added built runtime sources missing from E2E coverage while honoring explicit allowlist', () => {
+    const files = REQUIRED_BROWSER_PACKAGES.map((p) => `${p}src/index.ts`);
+    const summary = {
+      statements: { total: 100, covered: 100, pct: 100 },
+      branches: { total: 50, covered: 50, pct: 100 },
+      functions: { total: 20, covered: 20, pct: 100 },
+      lines: { total: 90, covered: 90, pct: 100 },
+    };
+
+    const allowed = validateCoverageResult({
+      files,
+      summary,
+      threshold: 100,
+      builtSources: [...files, ...UNBUNDLED_SOURCE_ALLOWLIST],
+    });
+    assert.equal(allowed.ok, true);
+
+    const missingNew = validateCoverageResult({
+      files,
+      summary,
+      threshold: 100,
+      builtSources: [...files, 'packages/qiankun/src/apis/newUntestedApi.ts'],
+    });
+    assert.equal(missingNew.ok, false);
+    assert.deepEqual(missingNew.missingBuiltSources, ['packages/qiankun/src/apis/newUntestedApi.ts']);
   });
 
   it('clamps negative implicit-else branch counts to 0 without turning 0 into covered', () => {

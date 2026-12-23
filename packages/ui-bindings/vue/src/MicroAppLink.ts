@@ -19,10 +19,12 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
   },
   emits: ['click'],
   setup(props, { attrs, emit, slots }) {
-    const locationHref = ref(
-      /* v8 ignore next -- SSR fallback unreachable in Chromium */
-      typeof window === 'undefined' ? undefined : window.location.href,
-    );
+    let initialHref: string | undefined;
+    /* v8 ignore else -- SSR fallback unreachable in Chromium */
+    if (typeof window !== 'undefined') {
+      initialHref = window.location.href;
+    }
+    const locationHref = ref(initialHref);
     const active = computed(() => isMicroAppLinkActive(props.to, locationHref.value));
     let unsubscribe: (() => void) | undefined;
 

@@ -11,6 +11,7 @@ import {
   COVERAGE_METRICS,
   normalizeFileCoverage,
   parseCoverageThreshold,
+  REQUIRED_BROWSER_PACKAGES,
   validateCoverageResult,
 } from './coverage-gate.mjs';
 
@@ -64,6 +65,33 @@ function isTrackablePackageSource(filePath) {
     return false;
   }
   return existsSync(filePath);
+}
+
+function collectBuiltPackageSources() {
+  const builtSources = new Set();
+  const walkMaps = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkMaps(full);
+      } else if (entry.name.endsWith('.js.map')) {
+        const map = JSON.parse(readFileSync(full, 'utf8'));
+        const sourceRoot = map.sourceRoot ? resolve(dirname(full), map.sourceRoot) : dirname(full);
+        for (const src of map.sources ?? []) {
+          if (!src || src.startsWith('\0')) continue;
+          const abs = src.startsWith('file://') ? fileURLToPath(src) : resolve(sourceRoot, src);
+          if (isTrackablePackageSource(abs)) {
+            builtSources.add(toPosix(relative(repoRoot, abs)));
+          }
+        }
+      }
+    }
+  };
+  for (const pkgPrefix of REQUIRED_BROWSER_PACKAGES) {
+    walkMaps(join(repoRoot, pkgPrefix, 'dist', 'esm'));
+  }
+  return [...builtSources].sort();
 }
 
 function resolveMapSources(map, mapDir) {
@@ -144,6 +172,7 @@ for (const cov of processCovs) {
 
 const coverageMap = libCoverage.createCoverageMap({});
 let totalClampedBranches = 0;
+const clampedByFile = new Map();
 
 for (const [bundlePath, scripts] of byBundlePath) {
   const sourceMap = loadComposedSourceMap(bundlePath);
@@ -171,7 +200,10 @@ for (const [bundlePath, scripts] of byBundlePath) {
       const repoRelPath = toPosix(relative(repoRoot, absPath));
       const data = typeof fileCov.toJSON === 'function' ? fileCov.toJSON() : fileCov;
       const normalized = normalizeFileCoverage(data, repoRelPath);
-      totalClampedBranches += normalized.clampedBranches;
+      if (normalized.clampedBranches > 0) {
+        totalClampedBranches += normalized.clampedBranches;
+        clampedByFile.set(repoRelPath, (clampedByFile.get(repoRelPath) ?? 0) + normalized.clampedBranches);
+      }
       coverageMap.merge({ [repoRelPath]: normalized.data });
     }
   }
@@ -186,17 +218,21 @@ reports.create('lcovonly', { file: 'lcov.info' }).execute(reportContext);
 reports.create('text-summary').execute(reportContext);
 
 const files = coverageMap.files().sort();
+const builtSources = collectBuiltPackageSources();
 console.log(
-  `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${files.length} bundled source files; excludes vendored single-spa/writable-dom)`,
+  `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${files.length}/${builtSources.length} built runtime sources; excludes vendored single-spa/writable-dom)`,
 );
 if (totalClampedBranches > 0) {
-  console.log(`[e2e-coverage] clamped ${totalClampedBranches} negative V8 implicit-else branch count(s) to 0`);
+  console.log(
+    `[e2e-coverage] clamped ${totalClampedBranches} negative V8 implicit-else branch count(s) across ${clampedByFile.size} file(s)`,
+  );
 }
 
 const validation = validateCoverageResult({
   files,
   summary: coverageMap.getCoverageSummary(),
   threshold,
+  builtSources,
 });
 
 if (!validation.ok) {

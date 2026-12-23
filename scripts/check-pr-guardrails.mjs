@@ -104,12 +104,38 @@ function collectExportedPropertyOptionality(filePath, content) {
 
   const isExported = (node) => Boolean(node.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword));
 
+  // Collect locally named re-exports (`export { Foo }`, `export type { Foo }`, `export { type Foo }`).
+  const reExportedNames = new Set();
+  for (const stmt of sf.statements) {
+    if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.moduleSpecifier &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
+      for (const spec of stmt.exportClause.elements) {
+        reExportedNames.add((spec.propertyName ?? spec.name).text);
+      }
+    }
+  }
+
   const recordMembers = (typeName, members) => {
     for (const member of members) {
       if (!ts.isPropertySignature(member) && !ts.isMethodSignature(member)) continue;
       const prop = getPropertyName(member.name, sf);
       const { line } = sf.getLineAndCharacterOfPosition(member.getStart(sf));
       map.set(`${typeName}.${prop}`, { optional: Boolean(member.questionToken), line: line + 1 });
+    }
+  };
+
+  const recordParams = (fnName, params) => {
+    for (const param of params) {
+      if (!ts.isIdentifier(param.name)) continue;
+      const { line } = sf.getLineAndCharacterOfPosition(param.getStart(sf));
+      map.set(`${fnName}(${param.name.text})`, {
+        optional: Boolean(param.questionToken || param.initializer || param.dotDotDotToken),
+        line: line + 1,
+      });
     }
   };
 
@@ -124,11 +150,27 @@ function collectExportedPropertyOptionality(filePath, content) {
   };
 
   for (const stmt of sf.statements) {
-    if (!isExported(stmt)) continue;
-    if (ts.isInterfaceDeclaration(stmt)) {
+    if (ts.isInterfaceDeclaration(stmt) && (isExported(stmt) || reExportedNames.has(stmt.name.text))) {
       recordMembers(stmt.name.text, stmt.members);
-    } else if (ts.isTypeAliasDeclaration(stmt)) {
+    } else if (ts.isTypeAliasDeclaration(stmt) && (isExported(stmt) || reExportedNames.has(stmt.name.text))) {
       inspectTypeNode(stmt.name.text, stmt.type);
+    } else if (
+      ts.isFunctionDeclaration(stmt) &&
+      stmt.name &&
+      (isExported(stmt) || reExportedNames.has(stmt.name.text))
+    ) {
+      recordParams(stmt.name.text, stmt.parameters);
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (
+          ts.isIdentifier(decl.name) &&
+          (isExported(stmt) || reExportedNames.has(decl.name.text)) &&
+          decl.initializer &&
+          (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+        ) {
+          recordParams(decl.name.text, decl.initializer.parameters);
+        }
+      }
     }
   }
 

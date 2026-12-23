@@ -18,6 +18,12 @@ import { mountMicroApp, omitSharedProps, unmountMicroApp, updateMicroApp } from 
 import MicroAppLoader from './MicroAppLoader';
 import ErrorBoundary from './ErrorBoundary';
 
+function withCompatProps<T extends Record<string, unknown>>(props: T): { props: T } | T {
+  /* v8 ignore if -- Vue 2 props compat */
+  if (isVue2) return { props };
+  return props;
+}
+
 export const MicroApp = defineComponent({
   name: 'MicroApp',
   props: {
@@ -229,16 +235,7 @@ export const MicroApp = defineComponent({
       }
     } else if (this.autoSetLoading) {
       loaderNode = h(MicroAppLoader, {
-        /* v8 ignore next -- Vue 2 props compat */
-        ...(isVue2
-          ? {
-              props: {
-                loading: this.loading,
-              },
-            }
-          : {
-              loading: this.loading,
-            }),
+        ...withCompatProps({ loading: this.loading }),
       });
     }
 
@@ -253,16 +250,7 @@ export const MicroApp = defineComponent({
         }
       } else if (this.autoCaptureError) {
         errorNode = h(ErrorBoundary, {
-          /* v8 ignore next -- Vue 2 props compat */
-          ...(isVue2
-            ? {
-                props: {
-                  error: this.error,
-                },
-              }
-            : {
-                error: this.error,
-              }),
+          ...withCompatProps({ error: this.error }),
         });
       }
     }

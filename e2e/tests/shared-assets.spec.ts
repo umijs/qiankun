@@ -1270,6 +1270,14 @@ test.describe('shared non-ESM modules (real browser)', () => {
       const explicitStyle = document.createElement('style');
       explicitStyle.textContent = '@import url("./theme.css");';
       const explicitOwner = {};
+      const explicitStyleDone = new h.shared.Deferred<void>();
+      const explicitStyleObs = new MutationObserver(() => {
+        if (explicitStyle.textContent?.includes('color: blue')) {
+          explicitStyleObs.disconnect();
+          explicitStyleDone.resolve();
+        }
+      });
+      explicitStyleObs.observe(explicitStyle, { childList: true, characterData: true, subtree: true });
       h.shared.transpileAssets(explicitStyle, 'https://fallback.test/entry.html', {
         compartment: explicitOwner as never,
         fetch: (input) => {
@@ -1283,7 +1291,7 @@ test.describe('shared non-ESM modules (real browser)', () => {
           baseURL: 'https://explicit.test/sub/app.html',
         } as never,
       });
-      await new Promise<void>((r) => setTimeout(r, 0));
+      await explicitStyleDone.promise;
       h.shared.disposeCompartmentAssets(explicitOwner);
 
       // 6. Non-standard createHTMLDocument shim with non-null defaultView skips inertDoc adoption (module.ts L60)

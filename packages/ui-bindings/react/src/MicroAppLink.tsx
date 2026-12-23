@@ -10,9 +10,10 @@ export type MicroAppLinkProps = Omit<React.AnchorHTMLAttributes<HTMLAnchorElemen
 /** A host navigation link for micro apps registered with `registerMicroApps`. */
 export const MicroAppLink = forwardRef<HTMLAnchorElement, MicroAppLinkProps>(
   ({ to, replace = false, className, activeClassName, onClick, ...anchorProps }, ref) => {
-    const [locationHref, setLocationHref] = useState(() => {
-      /* v8 ignore next -- SSR fallback unreachable in Chromium */
-      return typeof window === 'undefined' ? undefined : window.location.href;
+    const [locationHref, setLocationHref] = useState<string | undefined>(() => {
+      /* v8 ignore if -- SSR fallback unreachable in Chromium */
+      if (typeof window === 'undefined') return undefined;
+      return window.location.href;
     });
 
     useEffect(() => {

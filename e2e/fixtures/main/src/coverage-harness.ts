@@ -30,7 +30,15 @@ import {
   unregisterEsmInstance,
   waitUntilSettled,
 } from '@qiankunjs/shared';
-import { loadMicroApp, registerMicroApps, start, unloadApplication, unloadMicroApp } from 'qiankun';
+import {
+  loadMicroApp,
+  registerMicroApps,
+  runAfterFirstMounted,
+  setDefaultMountApp,
+  start,
+  unloadApplication,
+  unloadMicroApp,
+} from 'qiankun';
 import { SUB_APP_ENTRIES } from '../../../ports';
 
 const harness = {
@@ -39,6 +47,8 @@ const harness = {
     loadMicroApp,
     unloadMicroApp,
     registerMicroApps,
+    runAfterFirstMounted,
+    setDefaultMountApp,
     start,
     unloadApplication,
   },

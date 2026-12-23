@@ -77,6 +77,30 @@ describe('check-pr-guardrails', () => {
       );
     });
 
+    it('flags re-exported types and exported function parameters tightened from optional to required', () => {
+      const base = `
+        interface ReExported {
+          flag?: boolean;
+        }
+        export type { ReExported };
+        export function run(url: string, timeout?: number) {}
+        export const load = (opts?: { a: number }) => opts;
+      `;
+      const head = `
+        interface ReExported {
+          flag: boolean;
+        }
+        export type { ReExported };
+        export function run(url: string, timeout: number) {}
+        export const load = (opts: { a: number }) => opts;
+      `;
+      const violations = analyzeExportedOptionalityDelta('packages/demo/src/api.ts', base, head);
+      assert.deepEqual(
+        violations.map((v) => v.property),
+        ['ReExported.flag', 'run(timeout)', 'load(opts)'],
+      );
+    });
+
     it('allows keeping optional properties or loosening required properties to optional', () => {
       const base = `export interface Opts { a: string; b?: number; }`;
       const head = `export interface Opts { a?: string; b?: number; c?: boolean; }`;

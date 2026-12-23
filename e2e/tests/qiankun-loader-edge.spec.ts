@@ -1276,11 +1276,19 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       const modStarted = new Promise<void>((r) => {
         markModStarted = r;
       });
+      const modRejected = new h.shared.Deferred<void>();
       const fakeComp8d = Object.assign(Object.create(sb8d.instance), {
         importDocumentModules: () => {
           markModStarted();
           return new Promise<undefined>((_res, rej) => {
-            ac8d.signal.addEventListener('abort', () => rej(ac8d.signal.reason), { once: true });
+            ac8d.signal.addEventListener(
+              'abort',
+              () => {
+                rej(ac8d.signal.reason);
+                queueMicrotask(() => modRejected.resolve());
+              },
+              { once: true },
+            );
           });
         },
       });
@@ -1301,7 +1309,7 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       );
       await Promise.all([p8d, modStarted]);
       ac8d.abort(new Error('abort-stray-mod'));
-      await new Promise<void>((r) => setTimeout(r, 0));
+      await modRejected.promise;
       await sb8d.dispose();
       c8d.remove();
 
@@ -1409,6 +1417,57 @@ test.describe('qiankun & loader edge cases (real browser)', () => {
       errStreamRejected: true,
       nonMatchHasHead: true,
       sharedBootRejectedBoth: true,
+    });
+  });
+
+  test('covers setDefaultMountApp and runAfterFirstMounted', async ({ page }) => {
+    await page.goto('/coverage-harness.html');
+
+    const result = await page.evaluate(async () => {
+      const h = window.__QIANKUN_HARNESS__ as CoverageHarness;
+      const origHref = window.location.href;
+      const defaultPath = '/coverage-harness.html?default-app=1';
+      h.qiankun.setDefaultMountApp(defaultPath);
+      window.dispatchEvent(new CustomEvent('single-spa:no-app-change'));
+      const navigatedDefault = window.location.search === '?default-app=1';
+      window.history.replaceState(null, '', origHref);
+
+      let firstMountedCount = 0;
+      const firstMountDone = new h.shared.Deferred<void>();
+      h.qiankun.runAfterFirstMounted(() => {
+        firstMountedCount += 1;
+        firstMountDone.resolve();
+      });
+
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      h.qiankun.registerMicroApps([
+        {
+          name: 'effects-mounted-app',
+          entry: h.SUB_APP_ENTRIES['sub-classic'],
+          container,
+          activeRule: () => true,
+        },
+      ]);
+      h.qiankun.start();
+      await firstMountDone.promise;
+
+      // Second event must not re-fire the self-removing listener
+      window.dispatchEvent(new CustomEvent('single-spa:first-mount'));
+
+      // With an app already mounted, setDefaultMountApp must skip navigation
+      h.qiankun.setDefaultMountApp('/coverage-harness.html?should-not-nav=1');
+      window.dispatchEvent(new CustomEvent('single-spa:no-app-change'));
+      const skippedWhenMounted = window.location.search !== '?should-not-nav=1';
+      container.remove();
+
+      return { navigatedDefault, firstMountedCount, skippedWhenMounted };
+    });
+
+    expect(result).toEqual({
+      navigatedDefault: true,
+      firstMountedCount: 1,
+      skippedWhenMounted: true,
     });
   });
 });

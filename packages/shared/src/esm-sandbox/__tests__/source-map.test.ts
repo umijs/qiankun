@@ -1,18 +1,8 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { prepareEsmLexer } from '../lexer';
+import { rewriteModule } from '../rewrite';
 import { findTrailingSourceMappingUrl, prepareInlineSourceMap } from '../source-map';
-
-const remapSourceMappingUrl = (code: string, moduleUrl: string, injectedLines: number): string => {
-  const trailing = findTrailingSourceMappingUrl(code);
-  if (!trailing) return code;
-  const replaceComment = (replacement: string): string =>
-    code.slice(0, trailing.start) + replacement + code.slice(trailing.end);
-  if (trailing.url.startsWith('data:')) {
-    const prepared = prepareInlineSourceMap(trailing.url, moduleUrl);
-    return prepared ? replaceComment(prepared.render(injectedLines)) : replaceComment('');
-  }
-  return replaceComment('');
-};
 
 type Uint8ArrayWithBase64 = Uint8Array & { toBase64?: () => string };
 type Uint8ArrayCtorWithBase64 = Uint8ArrayConstructor & { fromBase64?: (input: string) => Uint8Array };
@@ -35,6 +25,10 @@ describe('source-map', () => {
   const originalFromBase64 = (Uint8Array as Uint8ArrayCtorWithBase64).fromBase64;
   const originalToBase64 = (Uint8Array.prototype as Uint8ArrayWithBase64).toBase64;
 
+  beforeAll(async () => {
+    await prepareEsmLexer();
+  });
+
   afterEach(() => {
     if (originalFromBase64 === undefined) {
       delete (Uint8Array as Uint8ArrayCtorWithBase64).fromBase64;
@@ -50,7 +44,7 @@ describe('source-map', () => {
     vi.restoreAllMocks();
   });
 
-  it('uses native Uint8Array.fromBase64 / toBase64 when available', () => {
+  it('uses native Uint8Array.fromBase64 / toBase64 when remapping inline maps through rewriteModule', () => {
     const fromBase64 = vi.fn((input: string) => new Uint8Array(Buffer.from(input, 'base64')));
     const toBase64 = vi.fn(function (this: Uint8Array) {
       return Buffer.from(this).toString('base64');
@@ -59,29 +53,41 @@ describe('source-map', () => {
     (Uint8Array.prototype as Uint8ArrayWithBase64).toBase64 = toBase64;
 
     const map = { version: 3, sources: ['./app.ts'], mappings: 'AAAA', sourcesContent: ['const 标题 = "🚀";'] };
-    const code = `export const a = 1;\n//# sourceMappingURL=data:application/json;base64,${encodeUtf8Base64(JSON.stringify(map))}`;
+    const code = `export const a = window.foo;\n//# sourceMappingURL=data:application/json;base64,${encodeUtf8Base64(JSON.stringify(map))}`;
 
-    const remapped = remapSourceMappingUrl(code, 'https://app.test/src/index.js', 3);
+    const remapped = rewriteModule({
+      source: code,
+      url: 'https://app.test/src/index.js',
+      instanceKey: 'app1',
+      globalsBaseSet: new Set(['window']),
+      resolveSpecifier: (s) => s,
+    }).code;
     expect(fromBase64).toHaveBeenCalledTimes(1);
     expect(toBase64).toHaveBeenCalledTimes(1);
 
     const parsed = decodeInlineMap(remapped);
-    expect(parsed.mappings).toBe(';;;AAAA');
+    expect(parsed.mappings?.endsWith(';AAAA')).toBe(true);
     expect(parsed.sources).toEqual(['https://app.test/src/app.ts']);
     expect(parsed.sourcesContent).toEqual(['const 标题 = "🚀";']);
   });
 
-  it('handles large (>32KB) UTF-8 inline source maps via the atob/btoa fallback path', () => {
+  it('handles large (>32KB) UTF-8 inline source maps via the atob/btoa fallback path in rewriteModule', () => {
     delete (Uint8Array as Uint8ArrayCtorWithBase64).fromBase64;
     delete (Uint8Array.prototype as Uint8ArrayWithBase64).toBase64;
 
     const largeContent = `// 中文注释 🚀\n${'const x = 1;\n'.repeat(4000)}`;
     const map = { version: 3, sources: ['../entry.ts'], mappings: 'AAAA;AACA', sourcesContent: [largeContent] };
-    const code = `export const a = 1;\n//# sourceMappingURL=data:application/json;base64,${encodeUtf8Base64(JSON.stringify(map))}`;
+    const code = `export const a = window.bar;\n//# sourceMappingURL=data:application/json;base64,${encodeUtf8Base64(JSON.stringify(map))}`;
 
-    const remapped = remapSourceMappingUrl(code, 'https://app.test/sub/index.js', 2);
+    const remapped = rewriteModule({
+      source: code,
+      url: 'https://app.test/sub/index.js',
+      instanceKey: 'app1',
+      globalsBaseSet: new Set(['window']),
+      resolveSpecifier: (s) => s,
+    }).code;
     const parsed = decodeInlineMap(remapped);
-    expect(parsed.mappings).toBe(';;AAAA;AACA');
+    expect(parsed.mappings?.endsWith(';AAAA;AACA')).toBe(true);
     expect(parsed.sources).toEqual(['https://app.test/entry.ts']);
     expect(parsed.sourcesContent).toEqual([largeContent]);
   });
@@ -95,19 +101,21 @@ describe('source-map', () => {
 
     const insideTemplate = 'const s = `\n//# sourceMappingURL=fake.map\n`;\nconsole.log(window);';
     expect(findTrailingSourceMappingUrl(insideTemplate)).toBeUndefined();
-    expect(remapSourceMappingUrl(insideTemplate, 'https://app.test/a.js', 2)).toBe(insideTemplate);
+    expect(
+      rewriteModule({
+        source: insideTemplate,
+        url: 'https://app.test/a.js',
+        instanceKey: 'app1',
+        globalsBaseSet: new Set(['window']),
+        resolveSpecifier: (s) => s,
+      }).code,
+    ).toContain('//# sourceMappingURL=fake.map');
 
     const closingTemplateOnSameLine = 'export const tpl = `hello\n//# sourceMappingURL=foo.js.map`;';
     expect(findTrailingSourceMappingUrl(closingTemplateOnSameLine)).toBeUndefined();
-    expect(remapSourceMappingUrl(closingTemplateOnSameLine, 'https://app.test/a.js', 2)).toBe(
-      closingTemplateOnSameLine,
-    );
 
     const closingBlockCommentOnSameLine = 'export const a = 1;\n/*\n//# sourceMappingURL=foo.js.map*/';
     expect(findTrailingSourceMappingUrl(closingBlockCommentOnSameLine)).toBeUndefined();
-    expect(remapSourceMappingUrl(closingBlockCommentOnSameLine, 'https://app.test/a.js', 2)).toBe(
-      closingBlockCommentOnSameLine,
-    );
 
     const closingBlockCommentInTrailingSourceUrl =
       'export const a = 1;\n/*\n//# sourceMappingURL=foo.js.map\n//# sourceURL=bar.js*/';

@@ -4,7 +4,11 @@ import { type CoverageHarness } from '../fixtures/main/src/coverage-harness';
 import { FIREFOX_ESM_LIMITATION } from './helpers';
 
 test.describe('esm-sandbox edge cases (real browser)', () => {
-  test('covers identifier-scan, import-bindings, rewrite, source-map, precompile, and registries', async ({ page }) => {
+  test('covers identifier-scan, import-bindings, rewrite, source-map, precompile, and registries', async ({
+    page,
+    browserName,
+  }) => {
+    test.fail(browserName === 'firefox', FIREFOX_ESM_LIMITATION);
     await page.goto('/coverage-harness.html');
 
     const result = await page.evaluate(async () => {
@@ -1400,6 +1404,9 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
       const sharedFetchGate = new Promise<void>((r) => {
         releaseSharedFetch = r;
       });
+      const aFetched = new h.shared.Deferred<void>();
+      const bFetched = new h.shared.Deferred<void>();
+      const sharedEntered = new h.shared.Deferred<void>();
       let sharedFetchCalls = 0;
       const diamondFetch: typeof window.fetch = async (input) => {
         const u = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
@@ -1410,12 +1417,14 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
           });
         }
         if (u === 'https://diamond-dedup.test/a.js') {
+          aFetched.resolve();
           return new Response(`import { s } from './shared.js'; export const a = s + 1;`, {
             status: 200,
             headers: { 'content-type': 'text/javascript' },
           });
         }
         if (u === 'https://diamond-dedup.test/b.js') {
+          bFetched.resolve();
           return new Response(`import { s } from './shared.js'; export const b = s + 2;`, {
             status: 200,
             headers: { 'content-type': 'text/javascript' },
@@ -1423,6 +1432,7 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
         }
         if (u === 'https://diamond-dedup.test/shared.js') {
           sharedFetchCalls += 1;
+          sharedEntered.resolve();
           await sharedFetchGate;
           return new Response(`export const s = 10;`, {
             status: 200,
@@ -1440,11 +1450,8 @@ test.describe('esm-sandbox edge cases (real browser)', () => {
         globalsBaseSet: [],
       });
       const diamondLoad = diamondEng.import('https://diamond-dedup.test/entry.js');
-      // Yield microtasks so both a.js and b.js concurrently await ensureModule('shared.js')
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      // Wait explicitly until both branches (a.js & b.js) have been fetched and shared.js has entered the gate
+      await Promise.all([aFetched.promise, bFetched.promise, sharedEntered.promise]);
       releaseSharedFetch();
       const diamondMod = (await diamondLoad) as unknown as { sum: number };
       const diamondSum = diamondMod.sum;
