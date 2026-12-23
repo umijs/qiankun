@@ -1,9 +1,11 @@
 export class LRUCache<K, V> {
   private readonly capacity: number;
+  private readonly onEvict?: (key: K, value: V) => void;
   private cache: Map<K, V>;
 
-  constructor(capacity: number) {
+  constructor(capacity: number, onEvict?: (key: K, value: V) => void) {
     this.capacity = capacity;
+    this.onEvict = onEvict;
     this.cache = new Map();
   }
 
@@ -23,7 +25,9 @@ export class LRUCache<K, V> {
     this.cache.set(key, value);
     if (this.cache.size > this.capacity) {
       const firstKey = this.cache.keys().next().value as K;
+      const firstValue = this.cache.get(firstKey) as V;
       this.cache.delete(firstKey);
+      this.onEvict?.(firstKey, firstValue);
     }
   }
 

@@ -10,9 +10,8 @@ import { transpileStyleText } from './style';
 import type { AssetsTranspilerOpts, BaseTranspilerOpts } from './types';
 import { Mode } from './types';
 
-// The @scope-wrapped CSS and the blob url carrying it, per (appName, scopeRoot) cache key
+// The blob url carrying the @scope-wrapped CSS, per (appName, scopeRoot) cache key
 type TranspiledStylesheet = {
-  css: string;
   blobUrl: string;
   owners: Set<object>;
 };
@@ -30,7 +29,7 @@ type StylesheetScope = {
   pendingFetches: Map<string, Promise<string>>;
   entries: Map<string, StylesheetCacheEntry>;
 };
-let stylesheetScopes = new WeakMap<object, StylesheetScope>();
+const stylesheetScopes = new WeakMap<object, StylesheetScope>();
 let cacheGeneration = 0;
 
 function getStylesheetScope(owner: object): StylesheetScope {
@@ -55,6 +54,11 @@ function getStylesheetScope(owner: object): StylesheetScope {
       }
       retainedEntries.clear();
     });
+  } else if (scope.generation !== cacheGeneration) {
+    // Reuse the existing scope & cleanup registration after clearStylesheetCache() instead of stacking closures.
+    scope.pendingFetches.clear();
+    scope.entries.clear();
+    scope.generation = cacheGeneration;
   }
   return scope;
 }
@@ -73,7 +77,6 @@ export function clearStylesheetCache(): void {
   });
   stylesheetCache.clear();
   cacheGeneration += 1;
-  stylesheetScopes = new WeakMap();
 }
 
 /**
@@ -188,8 +191,11 @@ const postProcessPreloadLink = (link: HTMLLinkElement, baseURI: string, opts: As
   }
 };
 
+const LOADABLE_LINK_RELS = new Set(['stylesheet', 'preload', 'modulepreload', 'prefetch']);
+
 /** Pending links need terminal cancellation, but must not keep detached DOM alive. */
 function trackPendingLink(link: HTMLLinkElement, owner: object): void {
+  if (!LOADABLE_LINK_RELS.has(link.rel.toLowerCase())) return;
   const scope = getAssetScope(owner);
   const reference = new WeakRef(link);
   const settled = () => {
@@ -313,7 +319,6 @@ export default function transpileLink(
       const concurrentlyTranspiled = entry.transpiled.get(cacheKey);
       if (concurrentlyTranspiled) return concurrentlyTranspiled;
       const transpiled: TranspiledStylesheet = {
-        css,
         blobUrl: URL.createObjectURL(new Blob([css], { type: 'text/css' })),
         owners: new Set([owner]),
       };

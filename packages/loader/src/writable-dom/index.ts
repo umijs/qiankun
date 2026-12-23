@@ -83,6 +83,13 @@ function writableDOM(
   let resolve: void | (() => void);
   let isBlocked = false;
   let endsInTag = false;
+  // [qiankun] ensure doc.close() runs at most once (and removes any fallback iframe)
+  let docClosed = false;
+  const closeDoc = () => {
+    if (docClosed) return;
+    docClosed = true;
+    doc.close();
+  };
 
   return {
     write(chunk: string) {
@@ -92,8 +99,15 @@ function writableDOM(
     },
     abort() {
       if (isBlocked) {
-        (targetNodes.get(walker.currentNode) as Element).remove();
+        const blockingNode = targetNodes.get(walker.currentNode) as HTMLElement | undefined;
+        if (blockingNode) {
+          // [qiankun] disarm handlers so the walk closure cannot stay pinned on detached nodes
+          blockingNode.onload = blockingNode.onerror = null;
+          blockingNode.remove();
+        }
       }
+      // [qiankun] close the detached parser document / fallback iframe on abort
+      closeDoc();
     },
     close() {
       return new Promise((_) => {
@@ -133,7 +147,11 @@ function writableDOM(
           if (typeof assetTransformer === 'function') {
             assertInPlaceTransform(link, assetTransformer(link));
           }
-          link.onload = link.onerror = () => target.removeChild(link);
+          // [qiankun] clear preload handlers on settlement so the walk closure is not pinned
+          link.onload = link.onerror = () => {
+            link.onload = link.onerror = null;
+            if (link.parentNode) link.parentNode.removeChild(link);
+          };
           target.insertBefore(link, nextSibling);
         }
       }
@@ -191,6 +209,8 @@ function writableDOM(
           isBlocked = true;
           // eslint-disable-next-line @typescript-eslint/no-loop-func
           clone.onload = clone.onerror = () => {
+            // [qiankun] clear handlers before resuming so settled assets do not pin the walk closure & detached doc
+            clone.onload = clone.onerror = null;
             isBlocked = false;
             // Continue the normal content injecting walk.
             if (clone.parentNode) walk();
@@ -227,6 +247,8 @@ function writableDOM(
       if (isBlocked) {
         walk();
       } else if (resolve) {
+        // [qiankun] close the detached parser document / fallback iframe once streaming completes
+        closeDoc();
         // Some blocking content could have prevented load.
         resolve();
       }
@@ -314,15 +336,18 @@ function getPreloadLink(node: any, owner: Document) {
         }
         break;
       case 'IMG':
-        link = owner.createElement('link');
-        link.rel = 'preload';
-        link.as = 'image';
-        if (node.srcset) {
-          link.imageSrcset = node.srcset;
-          link.imageSizes = node.sizes;
-        } else {
-          // [qiankun] raw attribute so the transformer can resolve it against the app entry
-          link.href = node.getAttribute('src');
+        // [qiankun] skip sourceless <img> (e.g. lazy data-src) to avoid broken preload requests
+        if (node.srcset || node.getAttribute('src')) {
+          link = owner.createElement('link');
+          link.rel = 'preload';
+          link.as = 'image';
+          if (node.srcset) {
+            link.imageSrcset = node.srcset;
+            link.imageSizes = node.sizes;
+          } else {
+            // [qiankun] raw attribute so the transformer can resolve it against the app entry
+            link.href = node.getAttribute('src');
+          }
         }
         break;
     }
