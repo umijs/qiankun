@@ -2,7 +2,7 @@
 
 本指南借助官方 [Agent skill](/zh-CN/ecosystem/agent-skill) 创建并运行一个主应用和一个微应用。主应用通过 `loadMicroApp` 管理微应用实例。
 
-开始前，请安装 Node.js `>=20.19` 和 npm，并准备基于 Chromium 的浏览器（Chrome、Edge 等）或 Safari（完整浏览器要求见[浏览器支持](/zh-CN/guide/browser-support)）。
+开始前，请安装 Node.js `>=20.19` 和 npm，并准备现代浏览器（Chrome、Edge、Safari 或 Firefox，完整版本要求见[浏览器支持](/zh-CN/guide/browser-support)）。
 
 ## 创建并运行应用
 
@@ -50,8 +50,8 @@ npm run dev
 
 skill 的安装方式、能力范围和生成内容的完整说明见 [Agent skill](/zh-CN/ecosystem/agent-skill)。
 
-::: info Firefox 与 ESM 应用
-无环的 ESM 微应用可在 Firefox 中直接运行；如果微应用或其懒加载分包包含静态循环依赖或带类型静态导入，则仍依赖动态多 import map，Firefox 默认不支持。详见[浏览器支持](/zh-CN/guide/browser-support)，Classic 模式的微应用不受影响。
+::: info 浏览器兼容边界
+无环的 ESM 微应用可在主流现代浏览器中直接运行；如果微应用或其懒加载分包包含静态循环依赖或带类型静态导入，则需浏览器支持动态多 import map（详见[浏览器支持](/zh-CN/guide/browser-support)），Classic 模式的微应用不受影响。
 :::
 
 ## 主应用如何管理微应用

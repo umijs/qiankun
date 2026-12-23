@@ -2,7 +2,7 @@
 
 This guide creates and runs a main app and a micro-app with the official [Agent skill](/ecosystem/agent-skill). The main app controls the micro-app directly with `loadMicroApp`.
 
-You need Node.js `>=20.19`, npm, and a modern Chromium-based browser or Safari (see [Browser support](/guide/browser-support) for the full requirements).
+You need Node.js `>=20.19`, npm, and a modern browser such as Chrome, Edge, Safari, or Firefox (see [Browser support](/guide/browser-support) for version requirements).
 
 ## Create and run the applications
 
@@ -50,8 +50,8 @@ Open **http://localhost:7099**. The page now contains the independently served m
 
 For the skill's installation details, coverage, and what it generates, see [Agent skill](/ecosystem/agent-skill).
 
-::: info Firefox and ESM applications
-Acyclic ESM micro-apps run directly in Firefox. If a micro-app or any of its lazy chunks contains static circular dependencies or typed static imports, it still requires dynamic multiple import maps, which Firefox does not enable by default. See [Browser support](/guide/browser-support); Classic micro-apps are unaffected.
+::: info Browser compatibility note
+Acyclic ESM micro-apps run directly in mainstream modern browsers. If a micro-app or any of its lazy chunks contains static circular dependencies or typed static imports, the browser must also support dynamic multiple import maps (see [Browser support](/guide/browser-support)); Classic micro-apps are unaffected.
 :::
 
 ## How the main app controls the micro-app

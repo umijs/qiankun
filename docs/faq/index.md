@@ -26,7 +26,7 @@ Check the corresponding [Vite](/cookbook/prepare-a-vite-app) or [Webpack](/cookb
 
 ## Does qiankun support Vite and native ESM?
 
-Yes. With the default sandbox enabled, `<script type="module">` uses the native ESM path. When a Vite app is loaded by qiankun, its HMR connection is disabled (standalone development is unaffected), so refresh manually during development. Firefox and CSP need additional attention. See [Native ESM support](/concepts/esm-sandbox).
+Yes. With the default sandbox enabled, `<script type="module">` uses the native ESM path. When a Vite app is loaded by qiankun, its HMR connection is disabled (standalone development is unaffected), so refresh manually during development. Browser compatibility and CSP need additional attention. See [Native ESM support](/concepts/esm-sandbox).
 
 ## Is there a built-in global state store?
 
