@@ -178,7 +178,9 @@ export function unregisterApplication(appName: string): Promise<void> {
 
   return unloadPromise.then(() => {
     const appIndex = apps.map(toName).indexOf(appName);
-    apps.splice(appIndex, 1);
+    if (appIndex > -1) {
+      apps.splice(appIndex, 1);
+    }
   });
 }
 

@@ -72,12 +72,14 @@ export default async function loadApp<T extends ObjectType>(
   lifeCycles?: LifeCycles<T>,
   control: LoadAppControl = {},
 ): Promise<ParcelConfigObjectGetter> {
-  const { name: appName, entry, container, loader } = app;
+  const { name: appName, entry, loader: initialLoader, props: initialProps } = app;
+  let initialContainer: HTMLElement | undefined = app.container;
   // Snapshot only the evaluated instance's identity. Never forward Parcel custom props or
   // per-mount capabilities to one-time initialization, even if their names collide.
   const bootstrapContext: BootstrapContext = Object.freeze({ name: appName, entry });
   const defaultNodeTransformer: AppConfiguration['nodeTransformer'] = (node, opts) => {
-    const moduleResolver = (url: string) => defaultModuleResolver(url, microAppDOMContainer, document.head);
+    const moduleResolver = (url: string) =>
+      microAppDOMContainer ? defaultModuleResolver(url, microAppDOMContainer, document.head) : undefined;
     return transpileAssets(node, entry, { ...opts, moduleResolver });
   };
   const {
@@ -99,11 +101,12 @@ export default async function loadApp<T extends ObjectType>(
     ...compartmentHooks
   } = sandboxConfiguration;
 
+  const { signal: callerSignal, onDispose } = control;
   const abortController = new AbortController();
   const { signal } = abortController;
-  const abortFromCaller = () => abortController.abort(control.signal?.reason);
-  if (control.signal?.aborted) abortFromCaller();
-  else control.signal?.addEventListener('abort', abortFromCaller, { once: true });
+  const abortFromCaller = () => abortController.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) abortFromCaller();
+  else callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
   // Assets and module sources keep separate LRU pools over one transport; both caches belong to
   // this app's lifetime, so unload invalidates and cancels them together.
   const resourceFetch = makeFetchRetryable(makeFetchThrowable(fetch));
@@ -133,7 +136,8 @@ export default async function loadApp<T extends ObjectType>(
   const instanceId = genInstanceId(appName);
   let mountTimes = 1;
 
-  let microAppDOMContainer: HTMLElement = container;
+  let microAppDOMContainer: HTMLElement | undefined = initialContainer;
+  let cachedStrippedHtml: Promise<string> | undefined;
   const containerInitToken: ContainerInitToken = Symbol(appName);
   const holds = new Set<ContainerHold>();
   let loadingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -147,6 +151,7 @@ export default async function loadApp<T extends ObjectType>(
     holds.delete(hold);
     hold.release();
   };
+  let loadHold: ContainerHold | undefined;
   let disposePromise: Promise<void> | undefined;
   const dispose = (
     reason: unknown = new QiankunError(`App ${appName} has been unloaded`, 'app-unloaded'),
@@ -155,7 +160,7 @@ export default async function loadApp<T extends ObjectType>(
       disposePromise = (async () => {
         clearLoadingTimer();
         abortController.abort(reason);
-        control.signal?.removeEventListener('abort', abortFromCaller);
+        callerSignal?.removeEventListener('abort', abortFromCaller);
         try {
           await sandboxController?.dispose();
         } finally {
@@ -165,12 +170,16 @@ export default async function loadApp<T extends ObjectType>(
             try {
               enhancedFetch.invalidate();
               moduleFetch.invalidate();
-              if (initializedContainers.get(microAppDOMContainer) === containerInitToken) {
+              if (microAppDOMContainer && initializedContainers.get(microAppDOMContainer) === containerInitToken) {
                 clearContainer(microAppDOMContainer);
               }
             } finally {
               for (const hold of holds) hold.release();
               holds.clear();
+              loadHold = undefined;
+              initialContainer = undefined;
+              microAppDOMContainer = undefined;
+              cachedStrippedHtml = undefined;
               sandboxController = undefined;
               sandboxInstance = undefined;
               mountSandbox = async () => {};
@@ -182,7 +191,7 @@ export default async function loadApp<T extends ObjectType>(
     }
     return disposePromise;
   };
-  control.onDispose?.(dispose);
+  onDispose?.(dispose);
 
   // Pre-warm the entry request only when the gate is about to make us wait: makeFetchCacheable
   // dedupes it with loadEntry's own fetch, so the network time overlaps the predecessor's
@@ -195,7 +204,6 @@ export default async function loadApp<T extends ObjectType>(
 
   // ① load-phase streaming critical section: acquired before the container wipe below, released
   // once both the entry lifecycles promise and the DOM stream have settled (see the gate RFC).
-  let loadHold: ContainerHold;
   try {
     loadHold = await acquireContainer(microAppDOMContainer, appName, signal);
     holds.add(loadHold);
@@ -239,7 +247,7 @@ export default async function loadApp<T extends ObjectType>(
     if (sandboxEnabled) {
       sandboxController = createSandbox(appName, {
         assetBaseURI: entry,
-        container: () => microAppDOMContainer,
+        container: () => microAppDOMContainer!,
         // the streaming loader materializes the container structure from the entry HTML (including
         // its <qiankun-head>) — the entry decides whether a head exists, the sandbox provisions none
         provisionContainerHead: false,
@@ -249,7 +257,8 @@ export default async function loadApp<T extends ObjectType>(
             // module sources get their own cache so a large module graph cannot evict entries and styles
             fetch: moduleFetch,
             instanceId,
-            materializeRedirect: (url) => defaultModuleResolver(url, microAppDOMContainer, document.head)?.url,
+            materializeRedirect: (url) =>
+              microAppDOMContainer ? defaultModuleResolver(url, microAppDOMContainer, document.head)?.url : undefined,
             isLifecycleNamespace: (namespace) =>
               isLifecycleObject(namespace) || isLifecycleObject(namespace.default as ObjectType),
           },
@@ -278,12 +287,14 @@ export default async function loadApp<T extends ObjectType>(
     // Anything thrown between the acquire above and the release wiring below (a sandbox plugin
     // bootstrap error rethrown by createSandbox, the multi-instance chunk-cache sweep) would
     // otherwise leak the hold forever and starve every later acquirer of this container.
+    const activeLoadHold = loadHold;
+    loadHold = undefined;
     try {
       await dispose(error);
     } catch {
       // The original failure is the actionable one and must retain precedence.
     }
-    releaseHold(loadHold);
+    releaseHold(activeLoadHold);
     throw error;
   }
 
@@ -317,7 +328,11 @@ export default async function loadApp<T extends ObjectType>(
       !loadHoldAdoptedByMount &&
       !signal.aborted
     ) {
-      releaseHold(loadHold);
+      if (loadHold) {
+        releaseHold(loadHold);
+        loadHold = undefined;
+      }
+      initialContainer = undefined;
     }
   };
   const markEntryLifecyclesSettled = () => {
@@ -329,7 +344,8 @@ export default async function loadApp<T extends ObjectType>(
     (async () => {
       let lifecyclesPromise: Promise<MicroAppLifeCycles | undefined> | undefined;
       try {
-        lifecyclesPromise = loadEntry<MicroAppLifeCycles>(entry, microAppDOMContainer, {
+        const loadContainer = microAppDOMContainer;
+        lifecyclesPromise = loadEntry<MicroAppLifeCycles>(entry, loadContainer, {
           ...containerOpts,
           onDOMStreamSettled: () => {
             domStreamSettled = true;
@@ -350,7 +366,12 @@ export default async function loadApp<T extends ObjectType>(
           concat((v1 ?? []) as LifeCycleFn<T>, (v2 ?? []) as LifeCycleFn<T>),
         );
         // FIXME Due to the asynchronous execution of loadEntry, the DOM of the sub-app is inserted synchronously through appendChild, and inline scripts are also executed synchronously. Therefore, the beforeLoad may need to rely on transformer configuration to coordinate and ensure the order of asynchronous operations.
-        await execHooksChain(toArray(beforeLoad), app, global, signal);
+        await execHooksChain(
+          toArray(beforeLoad),
+          { name: appName, entry, container: loadContainer, props: initialProps, loader: initialLoader },
+          global,
+          signal,
+        );
 
         const lifecycles = await lifecyclesPromise;
         signal.throwIfAborted();
@@ -396,9 +417,14 @@ export default async function loadApp<T extends ObjectType>(
   });
   const { bootstrap, mount, unmount, update, beforeUnmount, afterUnmount, afterMount, beforeMount } = lifecycleSetup;
 
-  const getParcelConfig = (mountContainer: HTMLElement, mountApp = app): ParcelConfigObject => {
+  const getParcelConfig = (mountContainer: HTMLElement, mountApp?: LoadableApp<ObjectType>): ParcelConfigObject => {
     signal.throwIfAborted();
-    const hookApp = { ...mountApp, container: mountContainer };
+    const mountLoader = mountApp?.loader ?? initialLoader;
+    const hookApp: LoadableApp<T> = (
+      mountApp
+        ? { ...mountApp, container: mountContainer }
+        : { name: appName, entry, container: mountContainer, props: initialProps, loader: initialLoader }
+    ) as LoadableApp<T>;
     // ② mount→unmount occupancy period. Regular release is the clearContainer step at the end of
     // the unmount chain, but single-spa marks an app SKIP_BECAUSE_BROKEN after a mount OR unmount
     // failure and never runs the rest of its chains — without the failure fallback below, the
@@ -452,6 +478,9 @@ export default async function loadApp<T extends ObjectType>(
                 // The hook failure keeps precedence; the teardown is best-effort.
               }
               dropMountHold();
+              if (microAppDOMContainer === mountContainer) {
+                microAppDOMContainer = undefined;
+              }
               throw error;
             }
           }) as F,
@@ -471,7 +500,7 @@ export default async function loadApp<T extends ObjectType>(
         // failing hook instead of leaking it.
         async () => {
           signal.throwIfAborted();
-          loader?.(true);
+          mountLoader?.(true);
         },
         async () => {
           if (process.env.NODE_ENV === 'development') {
@@ -489,9 +518,11 @@ export default async function loadApp<T extends ObjectType>(
           // kept writing; the adoption keeps that shape without weakening cross-app exclusion.
           // Adoption happens at most once: a second getter call must never take over a hold that
           // an earlier mount of this app already owns.
-          if (loadHold.held && !loadHoldAdoptedByMount && mountContainer === container) {
+          if (loadHold?.held && !loadHoldAdoptedByMount && mountContainer === initialContainer) {
             loadHoldAdoptedByMount = true;
             mountHold = loadHold;
+            loadHold = undefined;
+            initialContainer = undefined;
           } else {
             // acquired before the remount reload below — that reload is a DOM write and must sit
             // inside the critical section, or a loadMicroApp cross-app remount would still race
@@ -520,8 +551,16 @@ export default async function loadApp<T extends ObjectType>(
               initToken: containerInitToken,
             });
             if (!sandboxEnabled) mountContainer.dataset.name = appName;
-            // html scripts should be removed to avoid repeatedly execute
-            const htmlString = await getPureHTMLStringWithoutScripts(entry, enhancedFetch);
+            // html scripts should be removed to avoid repeatedly execute; memoize per loadApp so
+            // repeated warm remounts do not re-run DOMParser over the same template HTML.
+            if (!cachedStrippedHtml) {
+              const stripped = getPureHTMLStringWithoutScripts(entry, enhancedFetch);
+              cachedStrippedHtml = stripped;
+              void stripped.catch(() => {
+                if (cachedStrippedHtml === stripped) cachedStrippedHtml = undefined;
+              });
+            }
+            const htmlString = await cachedStrippedHtml;
             const replayDOMStreamSettled = new Deferred<void>();
             await loadEntry(
               { url: entry, res: new Response(htmlString, { status: 200, statusText: 'OK' }) },
@@ -558,7 +597,7 @@ export default async function loadApp<T extends ObjectType>(
         async () => {
           mountTimes++;
         },
-        async () => loader?.(false),
+        async () => mountLoader?.(false),
       ],
 
       unmount: [
@@ -575,6 +614,9 @@ export default async function loadApp<T extends ObjectType>(
           if (mountHold?.held) {
             clearContainer(mountContainer);
             dropMountHold();
+          }
+          if (microAppDOMContainer === mountContainer) {
+            microAppDOMContainer = undefined;
           }
         },
       ],
@@ -661,6 +703,7 @@ function clearContainer(container: HTMLElement): void {
   while (container.firstChild) {
     container.removeChild(container.firstChild);
   }
+  Reflect.deleteProperty(container, '__matched_deps__');
   initializedContainers.delete(container);
 }
 
