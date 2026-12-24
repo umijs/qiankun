@@ -86,7 +86,9 @@ export function transpileModuleScript(
   const { scriptTranspiledDeferred, dynamicScript } = opts;
 
   if (consumedModuleScripts.has(script)) {
-    scriptTranspiledDeferred?.resolve();
+    if (scriptTranspiledDeferred) {
+      scriptTranspiledDeferred.resolve();
+    }
     return script;
   }
 

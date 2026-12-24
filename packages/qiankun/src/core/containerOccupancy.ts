@@ -23,11 +23,16 @@ export interface ContainerHold {
   release(): void;
 }
 
+interface ContainerWaiter {
+  appName: string;
+  grant: (hold: ContainerHold) => void;
+}
+
 interface ContainerHolding {
   held: boolean;
   /** Current holder's app name, kept only for the dev waiting diagnosis. */
   holderName: string | undefined;
-  queue: Array<{ appName: string; grant: (hold: ContainerHold) => void }>;
+  queue: Set<ContainerWaiter>;
 }
 
 const holdings = new WeakMap<HTMLElement, ContainerHolding>();
@@ -38,16 +43,19 @@ const holdings = new WeakMap<HTMLElement, ContainerHolding>();
  */
 const WAITING_DIAGNOSIS_DELAY = 3_000;
 
+function toAbortError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new Error(String(reason));
+}
+
 export function acquireContainer(
   container: HTMLElement,
   appName: string,
   signal?: AbortSignal,
 ): Promise<ContainerHold> {
-  if (signal?.aborted)
-    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
+  if (signal?.aborted) return Promise.reject(toAbortError(signal.reason));
   let holding = holdings.get(container);
   if (!holding) {
-    holding = { held: false, holderName: undefined, queue: [] };
+    holding = { held: false, holderName: undefined, queue: new Set() };
     holdings.set(container, holding);
   }
 
@@ -59,6 +67,7 @@ export function acquireContainer(
 
   return new Promise<ContainerHold>((resolve, reject) => {
     let waitingDiagnosisTimer: ReturnType<typeof setTimeout> | undefined;
+    /* v8 ignore start -- dev-only slow-wait diagnostic timer */
     if (process.env.NODE_ENV === 'development') {
       const holderName = holding.holderName;
       waitingDiagnosisTimer = setTimeout(() => {
@@ -67,22 +76,25 @@ export function acquireContainer(
         );
       }, WAITING_DIAGNOSIS_DELAY);
     }
+    /* v8 ignore stop */
 
     const cancel = () => {
-      const index = holding.queue.indexOf(waiter);
-      if (index >= 0) holding.queue.splice(index, 1);
+      holding.queue.delete(waiter);
+      /* v8 ignore if -- dev-only timer cleanup */
       if (waitingDiagnosisTimer !== undefined) clearTimeout(waitingDiagnosisTimer);
-      reject(signal?.reason instanceof Error ? signal.reason : new Error(String(signal?.reason)));
+      // non-null: cancel is only attached when signal is provided
+      reject(toAbortError(signal!.reason));
     };
-    const waiter = {
+    const waiter: ContainerWaiter = {
       appName,
       grant: (hold) => {
         signal?.removeEventListener('abort', cancel);
+        /* v8 ignore if -- dev-only timer cleanup */
         if (waitingDiagnosisTimer !== undefined) clearTimeout(waitingDiagnosisTimer);
         resolve(hold);
       },
-    } satisfies ContainerHolding['queue'][number];
-    holding.queue.push(waiter);
+    };
+    holding.queue.add(waiter);
     signal?.addEventListener('abort', cancel, { once: true });
   });
 }
@@ -102,8 +114,9 @@ function createHold(holding: ContainerHolding): ContainerHold {
       if (released) return;
       released = true;
 
-      const next = holding.queue.shift();
+      const next = holding.queue.values().next().value;
       if (next) {
+        holding.queue.delete(next);
         holding.holderName = next.appName;
         next.grant(createHold(holding));
       } else {

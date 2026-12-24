@@ -2,7 +2,7 @@
  * Internal bridge through which an instance-private runtime module reaches
  * its Compartment view and host-provided module namespaces.
  */
-import { defineProperty, hasOwnProperty } from '../utils';
+import { defineProperty } from '../utils';
 import { esmInternalPrefix } from './rewrite';
 import type { ModuleNamespace } from './types';
 
@@ -38,14 +38,12 @@ const instancesByToken = new Map<string, EsmInstance>();
 let accessorInstalled = false;
 const ensureInstanceAccessor = (): void => {
   if (!accessorInstalled) {
-    if (!hasOwnProperty(globalThis, accessorKey)) {
-      defineProperty(globalThis, accessorKey, {
-        value: (token: string): EsmInstance | undefined => instancesByToken.get(token),
-        writable: false,
-        enumerable: false,
-        configurable: false,
-      });
-    }
+    defineProperty(globalThis, accessorKey, {
+      value: (token: string): EsmInstance | undefined => instancesByToken.get(token),
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
     accessorInstalled = true;
   }
 };

@@ -57,11 +57,8 @@ function validateReplacements(replacements: TagReplacement[]): void {
  * parser; that protection applies after the structural occurrence consumes its
  * rule. Of the unmatched tail, only a suffix that could be the prefix of a remaining
  * tag is kept pending across chunks.
- *
- * At EOF, complete remaining tags are still replaced, but no suffix is kept pending:
- * an incomplete tag prefix can no longer be completed and is emitted unchanged.
  */
-function transformAvailable(input: string, replacements: TagReplacement[], finalChunk: boolean): TransformedBuffer {
+function transformAvailable(input: string, replacements: TagReplacement[]): TransformedBuffer {
   const remainingReplacements = [...replacements];
   let cursor = 0;
   let output = '';
@@ -88,7 +85,7 @@ function transformAvailable(input: string, replacements: TagReplacement[], final
   const tail = input.slice(cursor);
   // Keep the longest suffix that could prefix an unconsumed tag, such as "<he"
   // followed by "ad>" in the next chunk. Everything before it is safe to emit.
-  const pendingLength = finalChunk ? 0 : findPendingPrefixLength(tail, remainingReplacements);
+  const pendingLength = findPendingPrefixLength(tail, remainingReplacements);
   const readyLength = tail.length - pendingLength;
   return {
     output: output + tail.slice(0, readyLength),
@@ -122,7 +119,7 @@ export function createTagTransformStream(tagReplacements: TagReplacement[]): Tra
         transform(chunk: string, controller: TransformStreamDefaultController<string>) {
           buffer += chunk;
 
-          const transformed = transformAvailable(buffer, remainingReplacements, false);
+          const transformed = transformAvailable(buffer, remainingReplacements);
           buffer = transformed.pending;
           remainingReplacements = transformed.remainingReplacements;
           if (transformed.output) controller.enqueue(transformed.output);
@@ -130,9 +127,9 @@ export function createTagTransformStream(tagReplacements: TagReplacement[]): Tra
 
         flush(controller: TransformStreamDefaultController<string>) {
           if (buffer) {
-            const data = transformAvailable(buffer, remainingReplacements, true).output;
-            if (data) controller.enqueue(data);
-
+            // `buffer` only holds an incomplete prefix of an unconsumed tag (no complete matches remain),
+            // so flushing it at EOF always emits `buffer` verbatim.
+            controller.enqueue(buffer);
             buffer = '';
           }
         },

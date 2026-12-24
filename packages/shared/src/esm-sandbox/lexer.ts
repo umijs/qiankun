@@ -12,4 +12,7 @@ import { parse } from 'es-module-lexer/js';
 const lexerReady = Promise.resolve();
 export const prepareEsmLexer = (): Promise<void> => lexerReady;
 
-export { parse as parseModuleSyntax };
+// Keep an explicit wrapper instead of a direct re-export so ESM and CJS builds emit consistent sourcemap spans.
+export function parseModuleSyntax(source: string, name?: string): ReturnType<typeof parse> {
+  return parse(source, name);
+}

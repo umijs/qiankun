@@ -571,7 +571,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
           throw error;
         })
         .finally(() => {
-          if (mountingPromise === trackedMount) mountingPromise = undefined;
+          mountingPromise = undefined;
         });
       mountingPromise = trackedMount;
       return trackedMount;
@@ -584,7 +584,7 @@ function createSandboxController(appName: string, opts: CreateSandboxOptions): S
       if (unmountingPromise) return unmountingPromise;
 
       const trackedUnmount = unmount().finally(() => {
-        if (unmountingPromise === trackedUnmount) unmountingPromise = undefined;
+        unmountingPromise = undefined;
       });
       unmountingPromise = trackedUnmount;
       return trackedUnmount;

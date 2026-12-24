@@ -15,20 +15,19 @@ const isWeakKey = (value: unknown): value is object =>
 
 const functionBoundedValueMap = new WeakMap<object, WeakMap<object, WeakMap<CallableFunction, CallableFunction>>>();
 
-export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T {
+export function rebindTarget2Fn<T>(target: object, fn: T, receiver: unknown): T {
   if (typeof fn !== 'function') {
     return fn;
   }
 
   const typedValue = fn as CallableFunction;
-  const cacheTarget = isWeakKey(target) ? target : undefined;
-  const receiverKey = cacheTarget ? (isWeakKey(receiver) ? receiver : cacheTarget) : undefined;
+  const receiverKey = isWeakKey(receiver) ? receiver : target;
   const hasPrototype = Boolean(typedValue.prototype);
 
   // Functions without a prototype (e.g. native methods like setTimeout/atob/fetch/createTextNode)
   // cannot become constructable via prototype mutations, so a cache hit can skip isConstructable.
-  if (!hasPrototype && cacheTarget && receiverKey) {
-    const cachedBoundFunction = functionBoundedValueMap.get(cacheTarget)?.get(receiverKey)?.get(typedValue);
+  if (!hasPrototype) {
+    const cachedBoundFunction = functionBoundedValueMap.get(target)?.get(receiverKey)?.get(typedValue);
     if (cachedBoundFunction) {
       return cachedBoundFunction as T;
     }
@@ -40,8 +39,8 @@ export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T
     @warning 这里不要随意替换成别的判断方式，因为可能触发一些 edge case（比如在 lodash.isFunction 在 iframe 上下文中可能由于调用了 top window 对象触发的安全异常）
    */
   if (isCallable(fn) && !isBoundedFunction(fn) && !isConstructable(fn as CallableFunction)) {
-    if (hasPrototype && cacheTarget && receiverKey) {
-      const cachedBoundFunction = functionBoundedValueMap.get(cacheTarget)?.get(receiverKey)?.get(typedValue);
+    if (hasPrototype) {
+      const cachedBoundFunction = functionBoundedValueMap.get(target)?.get(receiverKey)?.get(typedValue);
       if (cachedBoundFunction) {
         return cachedBoundFunction as T;
       }
@@ -77,52 +76,27 @@ export function rebindTarget2Fn<T>(target: unknown, fn: T, receiver: unknown): T
       }
     });
 
-    // copy prototype if bound function not have but target one have
-    if (hasOwnProperty(typedValue, 'prototype') && !hasOwnProperty(boundValue, 'prototype')) {
-      defineProperty(boundValue, 'prototype', {
-        value: typedValue.prototype as unknown,
-        enumerable: false,
+    // preserve custom/native toString behavior relied on by common isNative helpers
+    if (typeof typedValue.toString === 'function' && boundValue.toString === Function.prototype.toString) {
+      defineProperty(boundValue, 'toString', {
+        value: () => typedValue.toString(),
         writable: true,
+        enumerable: false,
+        configurable: true,
       });
     }
 
-    // preserve custom/native toString behavior relied on by common isNative helpers
-    if (typeof typedValue.toString === 'function') {
-      const valueHasInstanceToString =
-        hasOwnProperty(typedValue, 'toString') && !hasOwnProperty(boundValue, 'toString');
-      const boundValueHasPrototypeToString = boundValue.toString === Function.prototype.toString;
-
-      if (valueHasInstanceToString || boundValueHasPrototypeToString) {
-        const originToStringDescriptor = getOwnPropertyDescriptor(
-          valueHasInstanceToString ? fn : Function.prototype,
-          'toString',
-        );
-
-        Object.defineProperty(
-          boundValue,
-          'toString',
-          Object.assign(
-            {},
-            originToStringDescriptor,
-            originToStringDescriptor?.get ? null : { value: () => typedValue.toString() },
-          ),
-        );
-      }
+    let receiverMap = functionBoundedValueMap.get(target);
+    if (!receiverMap) {
+      receiverMap = new WeakMap();
+      functionBoundedValueMap.set(target, receiverMap);
     }
-
-    if (cacheTarget && receiverKey) {
-      let receiverMap = functionBoundedValueMap.get(cacheTarget);
-      if (!receiverMap) {
-        receiverMap = new WeakMap();
-        functionBoundedValueMap.set(cacheTarget, receiverMap);
-      }
-      let fnMap = receiverMap.get(receiverKey);
-      if (!fnMap) {
-        fnMap = new WeakMap();
-        receiverMap.set(receiverKey, fnMap);
-      }
-      fnMap.set(typedValue, boundValue);
+    let fnMap = receiverMap.get(receiverKey);
+    if (!fnMap) {
+      fnMap = new WeakMap();
+      receiverMap.set(receiverKey, fnMap);
     }
+    fnMap.set(typedValue, boundValue);
     return boundValue as T;
   }
 

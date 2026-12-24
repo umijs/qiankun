@@ -10,11 +10,13 @@ export default defineConfig({
     // point directly at workspace built dist & linked peer deps so e2e tests the built packages
     dedupe: ['qiankun', 'react', 'react-dom', 'vue'],
     alias: {
+      '@qiankunjs/loader': fromRepo('packages/loader/dist/esm/index.js'),
       '@qiankunjs/sandbox': fromRepo('packages/sandbox/dist/esm/index.js'),
       '@qiankunjs/shared': fromRepo('packages/shared/dist/esm/index.js'),
       '@qiankunjs/shared-cjs-copy': fromRepo('packages/shared/dist/cjs/index.js'),
       '@qiankunjs/react': fromRepo('packages/ui-bindings/react/dist/esm/index.js'),
       '@qiankunjs/vue': fromRepo('packages/ui-bindings/vue/dist/esm/index.js'),
+      '@qiankunjs/ui-shared': fromRepo('packages/ui-bindings/shared/dist/esm/index.js'),
       '@writable-dom-under-test': fromRepo('packages/loader/src/writable-dom/index.ts'),
       'react/jsx-runtime': fromRepo('packages/ui-bindings/react/node_modules/react/jsx-runtime.js'),
       'react-dom/client': fromRepo('packages/ui-bindings/react/node_modules/react-dom/client.js'),
@@ -45,6 +47,8 @@ export default defineConfig({
         esmRace: fileURLToPath(new URL('esm-race.html', import.meta.url)),
         // standalone sandbox driving dynamic stylesheets across mounts, without a micro app
         sandboxStylesheets: fileURLToPath(new URL('sandbox-stylesheets.html', import.meta.url)),
+        // direct built-package harness for edge-case browser tests
+        coverageHarness: fileURLToPath(new URL('coverage-harness.html', import.meta.url)),
       },
     },
   },

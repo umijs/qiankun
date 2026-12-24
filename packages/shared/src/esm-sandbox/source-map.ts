@@ -38,19 +38,14 @@ const decodeBase64 = (input: string): string => {
   if (typeof fromBase64 === 'function') {
     return utf8Decoder.decode(fromBase64.call(Uint8Array, input));
   }
-  if (typeof atob === 'function') {
-    // atob returns a binary string; decode it as UTF-8 in one native pass (dev source maps can be large)
-    const binary = atob(input);
-    const len = binary.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return utf8Decoder.decode(bytes);
+  // atob returns a binary string; decode it as UTF-8 in one native pass (dev source maps can be large)
+  const binary = atob(input);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
   }
-  const nodeBuffer = (globalThis as { Buffer?: { from(i: string, e: string): { toString(e: string): string } } })
-    .Buffer;
-  return nodeBuffer!.from(input, 'base64').toString('utf-8');
+  return utf8Decoder.decode(bytes);
 };
 
 const encodeBase64 = (input: string): string => {
@@ -58,18 +53,13 @@ const encodeBase64 = (input: string): string => {
   if (typeof bytes.toBase64 === 'function') {
     return bytes.toBase64();
   }
-  if (typeof btoa === 'function') {
-    let binary = '';
-    // chunk to keep String.fromCharCode.apply within the argument-count limit
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize) as unknown as number[]);
-    }
-    return btoa(binary);
+  let binary = '';
+  // chunk to keep String.fromCharCode.apply within the argument-count limit
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize) as unknown as number[]);
   }
-  const nodeBuffer = (globalThis as { Buffer?: { from(i: string, e: string): { toString(e: string): string } } })
-    .Buffer;
-  return nodeBuffer!.from(input, 'utf-8').toString('base64');
+  return btoa(binary);
 };
 
 const absolutizeSource = (source: string | null, sourceRoot: string | undefined, baseUrl: string): string | null => {
@@ -167,23 +157,4 @@ export function prepareInlineSourceMap(dataUrl: string, moduleUrl: string): Prep
   } catch {
     return undefined;
   }
-}
-
-/**
- * Rewrite the trailing sourceMappingURL comment of the transpiled module code.
- */
-export function remapSourceMappingUrl(code: string, moduleUrl: string, injectedLines: number): string {
-  const trailing = findTrailingSourceMappingUrl(code);
-  if (!trailing) return code;
-
-  const replaceComment = (replacement: string): string =>
-    code.slice(0, trailing.start) + replacement + code.slice(trailing.end);
-
-  if (trailing.url.startsWith('data:')) {
-    const prepared = prepareInlineSourceMap(trailing.url, moduleUrl);
-    return prepared ? replaceComment(prepared.render(injectedLines)) : replaceComment('');
-  }
-
-  // external map: line offsets cannot be merged without fetching it, strip to avoid misleading mappings
-  return replaceComment('');
 }

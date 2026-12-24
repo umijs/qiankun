@@ -56,7 +56,16 @@ jobs:
       - name: Lint and format check
         if: matrix.node-version == 'lts/*'
         run: >
-          node scripts/run-parallel.mjs "ESLint=pnpm exec eslint --cache packages/" "Prettier=pnpm exec prettier --cache --cache-location .prettiercache -c ."
+          node scripts/run-parallel.mjs "ESLint=pnpm exec eslint --cache packages/" "Prettier=pnpm exec prettier --cache --cache-location .prettiercache -c ." "CoverageIgnores=pnpm run check:coverage-ignores"
+
+      - name: PR diff guardrails
+        if: matrix.node-version == 'lts/*' && github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -f .git/shallow ]; then git fetch --no-tags --unshallow; fi
+          git fetch --no-tags origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          pnpm run check:guardrails -- --base "origin/${BASE_REF}"
 
   docs-build:
     runs-on: ubuntu-latest

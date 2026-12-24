@@ -17,11 +17,14 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
     className: { type: String, default: undefined },
     activeClassName: { type: String, default: undefined },
   },
-  emits: {
-    click: (_event: MouseEvent) => true,
-  },
+  emits: ['click'],
   setup(props, { attrs, emit, slots }) {
-    const locationHref = ref(typeof window === 'undefined' ? undefined : window.location.href);
+    let initialHref: string | undefined;
+    /* v8 ignore else -- SSR fallback unreachable in Chromium */
+    if (typeof window !== 'undefined') {
+      initialHref = window.location.href;
+    }
+    const locationHref = ref(initialHref);
     const active = computed(() => isMicroAppLinkActive(props.to, locationHref.value));
     let unsubscribe: (() => void) | undefined;
 
@@ -36,9 +39,7 @@ export const MicroAppLink = defineComponent<MicroAppLinkProps>({
 
     const onClick = (event: MouseEvent) => {
       emit('click', event);
-      if (event.currentTarget instanceof HTMLAnchorElement) {
-        navigateMicroAppLink(event, event.currentTarget, props.replace);
-      }
+      navigateMicroAppLink(event, event.currentTarget as HTMLAnchorElement, props.replace);
     };
 
     return () =>

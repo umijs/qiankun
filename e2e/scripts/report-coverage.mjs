@@ -1,13 +1,19 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { mergeProcessCovs } from '@bcoe/v8-coverage';
 import remapping from '@jridgewell/remapping';
 import { parse } from 'acorn';
 import convert from 'ast-v8-to-istanbul';
 import libCoverage from 'istanbul-lib-coverage';
 import libReport from 'istanbul-lib-report';
 import reports from 'istanbul-reports';
+import {
+  COVERAGE_METRICS,
+  normalizeFileCoverage,
+  parseCoverageThreshold,
+  REQUIRED_BROWSER_PACKAGES,
+  validateCoverageResult,
+} from './coverage-gate.mjs';
 
 const e2eRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(e2eRoot, '..');
@@ -50,6 +56,7 @@ function isTrackablePackageSource(filePath) {
   if (!rel.includes('/src/')) return false;
   if (!/\.(?:ts|tsx)$/.test(rel) || rel.endsWith('.d.ts')) return false;
   if (
+    rel.startsWith('packages/single-spa/') ||
     rel.includes('/__tests__/') ||
     rel.includes('/writable-dom/') ||
     rel.includes('/_virtual/') ||
@@ -58,6 +65,33 @@ function isTrackablePackageSource(filePath) {
     return false;
   }
   return existsSync(filePath);
+}
+
+function collectBuiltPackageSources() {
+  const builtSources = new Set();
+  const walkMaps = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkMaps(full);
+      } else if (entry.name.endsWith('.js.map')) {
+        const map = JSON.parse(readFileSync(full, 'utf8'));
+        const sourceRoot = map.sourceRoot ? resolve(dirname(full), map.sourceRoot) : dirname(full);
+        for (const src of map.sources ?? []) {
+          if (!src || src.startsWith('\0')) continue;
+          const abs = src.startsWith('file://') ? fileURLToPath(src) : resolve(sourceRoot, src);
+          if (isTrackablePackageSource(abs)) {
+            builtSources.add(toPosix(relative(repoRoot, abs)));
+          }
+        }
+      }
+    }
+  };
+  for (const pkgPrefix of REQUIRED_BROWSER_PACKAGES) {
+    walkMaps(join(repoRoot, pkgPrefix, 'dist', 'esm'));
+  }
+  return [...builtSources].sort();
 }
 
 function resolveMapSources(map, mapDir) {
@@ -109,12 +143,7 @@ function parseBundleAst(code) {
   }
 }
 
-function remapFileCoveragePath(fileCoverageData, newPath) {
-  return {
-    ...fileCoverageData,
-    path: newPath,
-  };
-}
+const threshold = parseCoverageThreshold(process.env.E2E_COVERAGE_THRESHOLD ?? '100');
 
 if (!existsSync(rawDir)) {
   throw new Error(`No raw E2E coverage directory found at ${rawDir}`);
@@ -126,19 +155,24 @@ if (workerFiles.length === 0) {
 }
 
 const processCovs = workerFiles.map((file) => JSON.parse(readFileSync(join(rawDir, file), 'utf8')));
-const mergedV8 = mergeProcessCovs(processCovs);
 
-// Group scripts by resolved bundle path on disk (query strings or cache busters may vary).
+// Group raw per-page V8 script coverages by resolved bundle path on disk (query strings or cache busters may vary).
+// Converting each page's V8 coverage to Istanbul before merging avoids negative branch counts that occur
+// when @bcoe/v8-coverage merges heterogeneous block-range trees across separate page runs.
 const byBundlePath = new Map();
-for (const script of mergedV8.result) {
-  const bundlePath = resolveBundlePath(script.url);
-  if (!bundlePath) continue;
-  const list = byBundlePath.get(bundlePath) ?? [];
-  list.push({ ...script, url: bundlePath });
-  byBundlePath.set(bundlePath, list);
+for (const cov of processCovs) {
+  for (const script of cov.result ?? []) {
+    const bundlePath = resolveBundlePath(script.url);
+    if (!bundlePath) continue;
+    const list = byBundlePath.get(bundlePath) ?? [];
+    list.push(script);
+    byBundlePath.set(bundlePath, list);
+  }
 }
 
 const coverageMap = libCoverage.createCoverageMap({});
+let totalClampedBranches = 0;
+const clampedByFile = new Map();
 
 for (const [bundlePath, scripts] of byBundlePath) {
   const sourceMap = loadComposedSourceMap(bundlePath);
@@ -148,25 +182,30 @@ for (const [bundlePath, scripts] of byBundlePath) {
   const hasTrackableSource = (sourceMap.sources ?? []).some((src) => src && isTrackablePackageSource(src));
   if (!hasTrackableSource) continue;
 
-  const mergedBundle = mergeProcessCovs([{ result: scripts }]).result[0];
-  if (!mergedBundle) continue;
-
   const code = readFileSync(bundlePath, 'utf8');
-  const ast = parseBundleAst(code);
-  const converted = await convert({
-    code,
-    sourceMap,
-    coverage: { url: pathToFileURL(bundlePath).href, functions: mergedBundle.functions },
-    ast,
-  });
+  const bundleFileUrl = pathToFileURL(bundlePath).href;
 
-  for (const [rawPath, fileCov] of Object.entries(converted)) {
-    const absPath = rawPath.startsWith('file://') ? fileURLToPath(rawPath) : resolve(rawPath);
-    if (!isTrackablePackageSource(absPath)) continue;
+  for (const script of scripts) {
+    const converted = await convert({
+      code,
+      sourceMap,
+      coverage: { url: bundleFileUrl, functions: script.functions },
+      ast: parseBundleAst(code),
+    });
 
-    const repoRelPath = toPosix(relative(repoRoot, absPath));
-    const data = typeof fileCov.toJSON === 'function' ? fileCov.toJSON() : fileCov;
-    coverageMap.merge({ [repoRelPath]: remapFileCoveragePath(data, repoRelPath) });
+    for (const [rawPath, fileCov] of Object.entries(converted)) {
+      const absPath = rawPath.startsWith('file://') ? fileURLToPath(rawPath) : resolve(rawPath);
+      if (!isTrackablePackageSource(absPath)) continue;
+
+      const repoRelPath = toPosix(relative(repoRoot, absPath));
+      const data = typeof fileCov.toJSON === 'function' ? fileCov.toJSON() : fileCov;
+      const normalized = normalizeFileCoverage(data, repoRelPath);
+      if (normalized.clampedBranches > 0) {
+        totalClampedBranches += normalized.clampedBranches;
+        clampedByFile.set(repoRelPath, (clampedByFile.get(repoRelPath) ?? 0) + normalized.clampedBranches);
+      }
+      coverageMap.merge({ [repoRelPath]: normalized.data });
+    }
   }
 }
 
@@ -178,7 +217,46 @@ const reportContext = libReport.createContext({
 reports.create('lcovonly', { file: 'lcov.info' }).execute(reportContext);
 reports.create('text-summary').execute(reportContext);
 
-rmSync(rawDir, { recursive: true, force: true });
+const files = coverageMap.files().sort();
+const builtSources = collectBuiltPackageSources();
 console.log(
-  `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${coverageMap.files().length} files)`,
+  `[e2e-coverage] wrote ${toPosix(relative(repoRoot, join(outputDir, 'lcov.info')))} (${files.length}/${builtSources.length} built runtime sources; excludes vendored single-spa/writable-dom)`,
 );
+if (totalClampedBranches > 0) {
+  console.log(
+    `[e2e-coverage] clamped ${totalClampedBranches} negative V8 implicit-else branch count(s) across ${clampedByFile.size} file(s)`,
+  );
+}
+
+const validation = validateCoverageResult({
+  files,
+  summary: coverageMap.getCoverageSummary(),
+  threshold,
+  builtSources,
+});
+
+if (!validation.ok) {
+  for (const err of validation.errors) {
+    console.error(`[e2e-coverage] ${err}`);
+  }
+  if (validation.metricFailures.length > 0) {
+    console.error(`[e2e-coverage] Coverage fell below ${threshold}% threshold:`);
+    for (const f of validation.metricFailures) {
+      console.error(`  ${f.metric}: ${f.pct}% (${f.covered}/${f.total})`);
+    }
+    for (const file of files) {
+      const fileSummary = coverageMap.fileCoverageFor(file).toSummary();
+      const missed = COVERAGE_METRICS.filter(
+        (metric) => typeof fileSummary[metric].pct !== 'number' || fileSummary[metric].pct < threshold,
+      );
+      if (missed.length > 0) {
+        const detail = missed.map((m) => `${m}=${fileSummary[m].covered}/${fileSummary[m].total}`).join(', ');
+        console.error(`  uncovered ${file}: ${detail}`);
+      }
+    }
+  }
+  console.error(`[e2e-coverage] Raw coverage files preserved at ${rawDir} for debugging.`);
+  process.exit(1);
+}
+
+rmSync(rawDir, { recursive: true, force: true });

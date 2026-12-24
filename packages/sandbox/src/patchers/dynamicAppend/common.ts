@@ -12,6 +12,7 @@ import type { SandboxConfig } from './types';
 const SCRIPT_TAG_NAME = 'SCRIPT';
 const LINK_TAG_NAME = 'LINK';
 const STYLE_TAG_NAME = 'STYLE';
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
 export const styleElementTargetSymbol = Symbol('target');
 export const styleElementRefNodeNo = Symbol('refNodeNo');
@@ -43,12 +44,10 @@ export const getContainerBodyElement = (container: Element): HTMLBodyElement => 
   return container as HTMLBodyElement;
 };
 
-export function isHijackingTag(tagName?: string) {
-  return (
-    tagName?.toUpperCase() === LINK_TAG_NAME ||
-    tagName?.toUpperCase() === STYLE_TAG_NAME ||
-    tagName?.toUpperCase() === SCRIPT_TAG_NAME
-  );
+export function isHijackingElement(node: Node): node is HTMLLinkElement | HTMLStyleElement | HTMLScriptElement {
+  if ((node as Partial<Element>).namespaceURI !== HTML_NAMESPACE) return false;
+  const tagName = (node as Element).tagName.toUpperCase();
+  return tagName === LINK_TAG_NAME || tagName === STYLE_TAG_NAME || tagName === SCRIPT_TAG_NAME;
 }
 
 /**
@@ -97,7 +96,7 @@ export function getStyledElementCSSRules(styledElement: HTMLStyleElement): CSSRu
  * went through the dynamic pipeline (stylesheets are replayed from the ledger, scripts never).
  */
 function isDynamicNode(node: Node, getSandboxConfig: (element: HTMLElement) => SandboxConfig | undefined): boolean {
-  return isHijackingTag((node as Element).tagName) && !!getSandboxConfig(node as HTMLElement);
+  return isHijackingElement(node) && !!getSandboxConfig(node);
 }
 
 /**
@@ -253,7 +252,7 @@ export function getOverwrittenAppendChildOrInsertBefore(
       const fragment = newChild as unknown as DocumentFragment;
       const shouldDecompose =
         !!getSandboxConfig(this) &&
-        Array.from(fragment.children).some((child) => isHijackingTag(child.tagName) && !isNativePassthroughNode(child));
+        Array.from(fragment.children).some((child) => isHijackingElement(child) && !isNativePassthroughNode(child));
       if (shouldDecompose) {
         Array.from(fragment.childNodes).forEach((child) => {
           appendChildInSandbox.call(this, child, refChild, anchorNode);
@@ -268,9 +267,11 @@ export function getOverwrittenAppendChildOrInsertBefore(
     // See docs/rfcs/insertion-point-ownership.md.
     const sandboxConfig = isNativePassthroughNode(element) ? undefined : getSandboxConfig(this);
 
-    if (!isHijackingTag(element.tagName) || !sandboxConfig) {
+    if (!isHijackingElement(element) || !sandboxConfig) {
       return appendChild.call(this, element, refChild) as T;
     }
+
+    const tagName = element.tagName.toUpperCase();
 
     // Register the element under its insertion owner so the patched removeChild and the CSSOM
     // patch can recognize it later — otherwise its ledger entry would replay on every remount.
@@ -278,162 +279,146 @@ export function getOverwrittenAppendChildOrInsertBefore(
     const previousConfig = getSandboxConfig(element);
     if (previousConfig && previousConfig !== sandboxConfig) {
       warn(
-        `Element ${element.tagName.toLowerCase()} previously owned by ${previousConfig.appName} is re-attributed to ${sandboxConfig.appName} as it is inserted into the latter's container`,
+        `Element ${tagName.toLowerCase()} previously owned by ${previousConfig.appName} is re-attributed to ${sandboxConfig.appName} as it is inserted into the latter's container`,
       );
     }
     setSandboxConfig(element, sandboxConfig);
 
-    if (element.tagName) {
-      switch (element.tagName) {
-        case LINK_TAG_NAME:
-        case STYLE_TAG_NAME: {
-          const stylesheetElement = element as HTMLLinkElement | HTMLStyleElement;
+    if (tagName === LINK_TAG_NAME || tagName === STYLE_TAG_NAME) {
+      const stylesheetElement = element as HTMLLinkElement | HTMLStyleElement;
 
-          /*
-           * Only rel=stylesheet links belong to the dynamic-stylesheet ledger that remounts
-           * replay. Hint links (preload/modulepreload/preconnect/icon/…) still run through the
-           * transformer — their URLs must resolve against the app entry and preload requests must
-           * stay matchable by the pipeline fetch — but recording them would re-issue the hints on
-           * every remount, and a hint's own removal could never settle the entry.
-           */
-          if (
-            element.tagName === LINK_TAG_NAME &&
-            !(stylesheetElement as HTMLLinkElement).relList.contains('stylesheet')
-          ) {
-            const { compartment, nodeTransformer, fetch, styleIsolation } = sandboxConfig;
-            const transpiledHintElement = nodeTransformer(stylesheetElement, { compartment, fetch, styleIsolation });
-            return appendChild.call(this, transpiledHintElement, refChild) as T;
-          }
-
-          Object.defineProperty(stylesheetElement, styleElementTargetSymbol, {
-            value: target,
-            writable: true,
-            configurable: true,
-          });
-
-          const referenceNode = this.contains(refChild) ? refChild : null;
-
-          const { compartment, nodeTransformer, fetch, styleIsolation } = sandboxConfig;
-          const transpiledStyleSheetElement = nodeTransformer(stylesheetElement, {
-            compartment,
-            fetch,
-            styleIsolation,
-          });
-
-          if (transpiledStyleSheetElement !== stylesheetElement) {
-            setSandboxConfig(transpiledStyleSheetElement as HTMLElement, sandboxConfig);
-          }
-
-          const stylesheetTargetDetached = !document.contains(this);
-          if (stylesheetTargetDetached) {
-            warn(
-              `Trying to append stylesheet element ${
-                ('href' in transpiledStyleSheetElement && transpiledStyleSheetElement.href) ||
-                transpiledStyleSheetElement.dataset.href
-              } to a detached container which may cause unexpected behaviors!`,
-            );
-          }
-          // FIXME we have to set the target container to global document to trigger style rendering while the real container was detached
-          // An insertion positioned against a node living in the detached container can only land there,
-          // the global document would reject a reference node as it is not its child.
-          const targetContainerDOM =
-            stylesheetTargetDetached && anchorNode?.parentNode !== this ? document[target] : this;
-          const result = appendChild.call(targetContainerDOM, transpiledStyleSheetElement, referenceNode);
-
-          // record the position among the static nodes thus we can keep order while remounting
-          if (referenceNode && transpiledStyleSheetElement.parentNode === this) {
-            defineNonEnumerableProperty(
-              transpiledStyleSheetElement,
-              styleElementRefNodeNo,
-              getStaticNodeNo(transpiledStyleSheetElement, getSandboxConfig),
-            );
-          } else {
-            // a moved element must not keep the position it was recorded at before
-            Reflect.deleteProperty(transpiledStyleSheetElement, styleElementRefNodeNo);
-          }
-          // settle the entry the inserted element was recorded under, so that its previous owner,
-          // which may be another sandbox, no longer replays it at its former position
-          if (previousConfig) {
-            settleDynamicStyleSheetElement(
-              previousConfig.dynamicStyleSheetElements,
-              stylesheetElement,
-              replayedStylesheets,
-            );
-          }
-          // record dynamic style elements after insert succeed
-          recordDynamicStyleSheetElement(
-            sandboxConfig.dynamicStyleSheetElements,
-            transpiledStyleSheetElement,
-            replayedStylesheets,
-          );
-
-          return result as T;
-        }
-
-        case SCRIPT_TAG_NAME: {
-          const scriptElement = element as HTMLScriptElement;
-          const { compartment, dynamicExternalSyncScriptDeferredList, nodeTransformer, fetch } = sandboxConfig;
-
-          const isModuleScript = scriptElement.type.toLowerCase() === 'module';
-          const externalSyncMode =
-            !isModuleScript && scriptElement.hasAttribute('src') && !scriptElement.hasAttribute('async');
-
-          let transformerOpts: AssetsTranspilerOpts = {
-            compartment,
-            fetch,
-            dynamicScript: true,
-          };
-
-          let queueSyncScript: () => void;
-          if (externalSyncMode) {
-            const { deferred, prevDeferred, queue } = prepareDeferredQueue(dynamicExternalSyncScriptDeferredList);
-            transformerOpts = {
-              ...transformerOpts,
-              scriptTranspiledDeferred: deferred,
-              prevScriptTranspiledDeferred: prevDeferred,
-            } as ScriptTranspilerOpts;
-            queueSyncScript = queue;
-          }
-
-          const transpiledScriptElement = nodeTransformer(scriptElement, transformerOpts);
-
-          /*
-            The target container of script element might be removed from current document.
-            For example, the main application clears the DOM first during route switching, and then trigger unmount,
-            at this time, the micro app may still be processing the logic of the route switching, and try to add nodes to the detached container,
-            in this scenario, we have to append the script to global document head to trigger script evaluation
-           */
-          const scriptTargetDetached = !document.contains(this);
-          if (scriptTargetDetached) {
-            warn(
-              `Trying to append script element ${
-                transpiledScriptElement.src || transpiledScriptElement.dataset.src
-              } to a detached container which may cause unexpected behaviors!`,
-            );
-          }
-          /*
-           FIXME we have to set the target container to global document to trigger script evaluation while the real container was detached,
-           as dynamic append script element to detached element will not trigger script evaluation automatically.
-           Unlike a stylesheet, a script stays in the detached container only when its reference node lives there,
-           an insertion merely anchored there (e.g. `afterend` of the last child) still goes to the global document
-           */
-          const targetContainerDOM = scriptTargetDetached && refChild?.parentNode !== this ? document[target] : this;
-          const result = appendChild.call(targetContainerDOM, transpiledScriptElement, refChild) as T;
-
-          // the script have no src attribute after transpile, indicating that the script needs to wait for the src to be filled
-          if (externalSyncMode && !transpiledScriptElement.hasAttribute('src')) {
-            queueSyncScript!();
-          }
-
-          return result;
-        }
-
-        default:
-          break;
+      /*
+       * Only rel=stylesheet links belong to the dynamic-stylesheet ledger that remounts
+       * replay. Hint links (preload/modulepreload/preconnect/icon/…) still run through the
+       * transformer — their URLs must resolve against the app entry and preload requests must
+       * stay matchable by the pipeline fetch — but recording them would re-issue the hints on
+       * every remount, and a hint's own removal could never settle the entry.
+       */
+      if (tagName === LINK_TAG_NAME && !(stylesheetElement as HTMLLinkElement).relList.contains('stylesheet')) {
+        const { compartment, nodeTransformer, fetch, styleIsolation } = sandboxConfig;
+        const transpiledHintElement = nodeTransformer(stylesheetElement, { compartment, fetch, styleIsolation });
+        return appendChild.call(this, transpiledHintElement, refChild) as T;
       }
+
+      Object.defineProperty(stylesheetElement, styleElementTargetSymbol, {
+        value: target,
+        writable: true,
+        configurable: true,
+      });
+
+      const referenceNode = this.contains(refChild) ? refChild : null;
+
+      const { compartment, nodeTransformer, fetch, styleIsolation } = sandboxConfig;
+      const transpiledStyleSheetElement = nodeTransformer(stylesheetElement, {
+        compartment,
+        fetch,
+        styleIsolation,
+      });
+
+      if (transpiledStyleSheetElement !== stylesheetElement) {
+        setSandboxConfig(transpiledStyleSheetElement as HTMLElement, sandboxConfig);
+      }
+
+      const stylesheetTargetDetached = !document.contains(this);
+      if (stylesheetTargetDetached) {
+        warn(
+          `Trying to append stylesheet element ${
+            ('href' in transpiledStyleSheetElement && transpiledStyleSheetElement.href) ||
+            transpiledStyleSheetElement.dataset.href
+          } to a detached container which may cause unexpected behaviors!`,
+        );
+      }
+      // FIXME we have to set the target container to global document to trigger style rendering while the real container was detached
+      // An insertion positioned against a node living in the detached container can only land there,
+      // the global document would reject a reference node as it is not its child.
+      const targetContainerDOM = stylesheetTargetDetached && anchorNode?.parentNode !== this ? document[target] : this;
+      const result = appendChild.call(targetContainerDOM, transpiledStyleSheetElement, referenceNode);
+
+      // record the position among the static nodes thus we can keep order while remounting
+      if (referenceNode && transpiledStyleSheetElement.parentNode === this) {
+        defineNonEnumerableProperty(
+          transpiledStyleSheetElement,
+          styleElementRefNodeNo,
+          getStaticNodeNo(transpiledStyleSheetElement, getSandboxConfig),
+        );
+      } else {
+        // a moved element must not keep the position it was recorded at before
+        Reflect.deleteProperty(transpiledStyleSheetElement, styleElementRefNodeNo);
+      }
+      // settle the entry the inserted element was recorded under, so that its previous owner,
+      // which may be another sandbox, no longer replays it at its former position
+      if (previousConfig) {
+        settleDynamicStyleSheetElement(
+          previousConfig.dynamicStyleSheetElements,
+          stylesheetElement,
+          replayedStylesheets,
+        );
+      }
+      // record dynamic style elements after insert succeed
+      recordDynamicStyleSheetElement(
+        sandboxConfig.dynamicStyleSheetElements,
+        transpiledStyleSheetElement,
+        replayedStylesheets,
+      );
+
+      return result as T;
     }
 
-    return appendChild.call(this, element, refChild) as T;
+    const scriptElement = element as HTMLScriptElement;
+    const { compartment, dynamicExternalSyncScriptDeferredList, nodeTransformer, fetch } = sandboxConfig;
+
+    const isModuleScript = scriptElement.type.toLowerCase() === 'module';
+    const externalSyncMode =
+      !isModuleScript && scriptElement.hasAttribute('src') && !scriptElement.hasAttribute('async');
+
+    let transformerOpts: AssetsTranspilerOpts = {
+      compartment,
+      fetch,
+      dynamicScript: true,
+    };
+
+    let queueSyncScript: () => void;
+    if (externalSyncMode) {
+      const { deferred, prevDeferred, queue } = prepareDeferredQueue(dynamicExternalSyncScriptDeferredList);
+      transformerOpts = {
+        ...transformerOpts,
+        scriptTranspiledDeferred: deferred,
+        prevScriptTranspiledDeferred: prevDeferred,
+      } as ScriptTranspilerOpts;
+      queueSyncScript = queue;
+    }
+
+    const transpiledScriptElement = nodeTransformer(scriptElement, transformerOpts);
+
+    /*
+      The target container of script element might be removed from current document.
+      For example, the main application clears the DOM first during route switching, and then trigger unmount,
+      at this time, the micro app may still be processing the logic of the route switching, and try to add nodes to the detached container,
+      in this scenario, we have to append the script to global document head to trigger script evaluation
+     */
+    const scriptTargetDetached = !document.contains(this);
+    if (scriptTargetDetached) {
+      warn(
+        `Trying to append script element ${
+          transpiledScriptElement.src || transpiledScriptElement.dataset.src
+        } to a detached container which may cause unexpected behaviors!`,
+      );
+    }
+    /*
+     FIXME we have to set the target container to global document to trigger script evaluation while the real container was detached,
+     as dynamic append script element to detached element will not trigger script evaluation automatically.
+     Unlike a stylesheet, a script stays in the detached container only when its reference node lives there,
+     an insertion merely anchored there (e.g. `afterend` of the last child) still goes to the global document
+     */
+    const targetContainerDOM = scriptTargetDetached && refChild?.parentNode !== this ? document[target] : this;
+    const result = appendChild.call(targetContainerDOM, transpiledScriptElement, refChild) as T;
+
+    // the script have no src attribute after transpile, indicating that the script needs to wait for the src to be filled
+    if (externalSyncMode && !transpiledScriptElement.hasAttribute('src')) {
+      queueSyncScript!();
+    }
+
+    return result;
   }
 
   appendChildInSandbox[overwrittenSymbol] = true;
@@ -450,12 +435,13 @@ export function getNewRemoveChild(
     const removeChild = nativeFn;
 
     const childElement = child as unknown as HTMLElement;
-    const { tagName } = childElement;
     const containerConfig = containerConfigGetter(childElement);
 
-    if (!isHijackingTag(tagName) || !containerConfig) {
+    if (!isHijackingElement(childElement) || !containerConfig) {
       return removeChild.call(this, childElement) as T;
     }
+
+    const tagName = childElement.tagName.toUpperCase();
 
     try {
       // container might have been removed while app unmounting if the removeChild action was async

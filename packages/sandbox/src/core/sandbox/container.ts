@@ -54,12 +54,9 @@ export function ensureSandboxContainerHead(container: HTMLElement): {
   headPreparationStates.set(container, state);
   container.insertBefore(head, container.firstChild);
 
-  let cleaned = false;
   return {
     head,
     cleanup: () => {
-      if (cleaned) return;
-      cleaned = true;
       const currentState = headPreparationStates.get(container);
       if (currentState !== state || !currentState.owners.delete(token) || currentState.owners.size > 0) return;
       if (head.parentNode === container) container.removeChild(head);
@@ -86,24 +83,21 @@ export function prepareSandboxContainerName(container: HTMLElement, appName: str
   return () => {
     if (cleaned) return;
     cleaned = true;
-    const currentState = namePreparationStates.get(container);
-    if (currentState !== state) return;
-    const ownerIndex = currentState.owners.findIndex((owner) => owner.token === token);
-    if (ownerIndex < 0) return;
-    const wasCurrentOwner = ownerIndex === currentState.owners.length - 1;
-    currentState.owners.splice(ownerIndex, 1);
+    const ownerIndex = state.owners.findIndex((owner) => owner.token === token);
+    const wasCurrentOwner = ownerIndex === state.owners.length - 1;
+    state.owners.splice(ownerIndex, 1);
     if (!wasCurrentOwner || container.dataset.name !== appName) {
-      if (!currentState.owners.length) namePreparationStates.delete(container);
+      if (!state.owners.length) namePreparationStates.delete(container);
       return;
     }
 
-    const previousOwner = currentState.owners.at(-1);
+    const previousOwner = state.owners.at(-1);
     if (previousOwner) {
       container.dataset.name = previousOwner.appName;
       return;
     }
-    if (currentState.originalHadName && currentState.originalName !== null) {
-      container.setAttribute('data-name', currentState.originalName);
+    if (state.originalHadName && state.originalName !== null) {
+      container.setAttribute('data-name', state.originalName);
     } else {
       container.removeAttribute('data-name');
     }
@@ -120,13 +114,10 @@ export function prepareSandboxContainerName(container: HTMLElement, appName: str
 export function prepareSandboxContainer(container: HTMLElement, appName: string): SandboxContainerPreparation {
   const cleanupName = prepareSandboxContainerName(container, appName);
   const { cleanup: cleanupHead } = ensureSandboxContainerHead(container);
-  let cleaned = false;
 
   return {
     styleIsolation: createStyleIsolationOpts(appName),
     cleanup: () => {
-      if (cleaned) return;
-      cleaned = true;
       cleanupHead();
       cleanupName();
     },

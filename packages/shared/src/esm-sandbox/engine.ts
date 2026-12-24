@@ -650,12 +650,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.assertAlive();
     const source = await this.fetchModuleSource(fullSpecifier, loadContext);
     this.assertAlive();
-    const moduleSource = this.compileModuleSource(
-      this.getModuleCacheKey(fullSpecifier, loadContext),
-      source,
-      fullSpecifier,
-      loadContext.instanceKey,
-    );
+    const moduleSource = this.compileModuleSource(source, fullSpecifier, loadContext.instanceKey);
     return { source: moduleSource };
   };
 
@@ -726,7 +721,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     this.liveBindingRefreshers.add(refresh);
 
     if (!this.unsubscribeGlobalSets) {
-      const subscribe = this.options?.subscribeGlobalSets;
+      const subscribe = this.opts.subscribeGlobalSets;
       if (!subscribe) return;
 
       let unsubscribe: (() => void) | undefined;
@@ -869,14 +864,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
     await prepareEsmLexer();
     this.assertAlive();
-    const source = this.compileModuleSource(
-      this.getModuleCacheKey(fullSpecifier, loadContext),
-      descriptor.source,
-      fullSpecifier,
-      loadContext.instanceKey,
-    );
+    const source = this.compileModuleSource(descriptor.source, fullSpecifier, loadContext.instanceKey);
     const compiledBody = this.compiledBodies.get(source);
-    if (compiledBody) this.compiledBodies.delete(source);
+    this.compiledBodies.delete(source);
     return this.createSourceModule(fullSpecifier, source, loadContext, compiledBody);
   }
 
@@ -884,12 +874,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     return relocateModuleSourceInstanceKey(source, loadContext.instanceKey);
   }
 
-  private compileModuleSource(
-    cacheKey: string,
-    source: string,
-    importMetaUrl: string,
-    instanceKey: string,
-  ): ModuleSource {
+  private compileModuleSource(source: string, importMetaUrl: string, instanceKey: string): ModuleSource {
     const compiled = compileModuleBody({
       source,
       url: importMetaUrl,
@@ -897,14 +882,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       globalsBaseSet: this.globalsBaseSet,
       resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
     });
-    const excluded = this.excludedNames.get(cacheKey);
-    const hasExclusions = excluded !== undefined && excluded.size > 0;
-    const destructured = hasExclusions
-      ? [
-          ...compiled.candidateDestructured.filter((name) => !excluded.has(name)),
-          ...compiled.candidateLiveBindings.filter((name) => !excluded.has(name)),
-        ]
-      : [...compiled.candidateDestructured, ...compiled.candidateLiveBindings];
+    const destructured = [...compiled.candidateDestructured, ...compiled.candidateLiveBindings];
     const moduleSource: ModuleSource = {
       instanceKey,
       source,
@@ -1024,7 +1002,7 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
       module.source.deps.map(async (dep) => {
         const child = await this.ensureModule(dep, [], module.loadContext);
         module.resolvedDeps.set(dep, child);
-        if (!acc.has(child.cacheKey)) await this.collectGraph(child, acc);
+        await this.collectGraph(child, acc);
       }),
     );
     return acc;
@@ -1088,13 +1066,16 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
 
   private rebuildModule(module: Module): void {
     this.assertAlive();
-    const compiled = (module.compiledBody ??= compileModuleBody({
-      source: module.source.source,
-      url: module.source.importMetaUrl,
-      instanceKey: module.loadContext.instanceKey,
-      globalsBaseSet: this.globalsBaseSet,
-      resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
-    }));
+    if (!module.compiledBody) {
+      module.compiledBody = compileModuleBody({
+        source: module.source.source,
+        url: module.source.importMetaUrl,
+        instanceKey: module.loadContext.instanceKey,
+        globalsBaseSet: this.globalsBaseSet,
+        resolveSpecifier: (specifier, referrer) => this.resolveModuleSpecifier(specifier, referrer),
+      });
+    }
+    const compiled = module.compiledBody;
     const { code, deps, typedDeps, destructured } = assembleModuleRewrite(
       compiled,
       this.excludedNames.get(module.cacheKey),
@@ -1110,16 +1091,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
     };
   }
 
-  private assertModuleUrl(module: Module): string {
-    if (module.moduleUrl === undefined) {
-      throw new Error(`[qiankun] module ${module.url} has no finalized module URL`);
-    }
-    return module.moduleUrl;
-  }
-
   private linkAndCreateModuleUrl(module: Module, pendingCycleMappings: Map<string, Module>): void {
     this.assertAlive();
-    if (module.moduleUrl !== undefined) return;
 
     if (module.isNamespaceBridge) {
       module.moduleUrl = this.track(this.createModuleUrl(module.source.code));
@@ -1200,7 +1173,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         module.pendingTypedEntries.clear();
       }
       pendingCycleMappings.forEach((child, specifier) => {
-        importMapEntries[specifier] = this.assertModuleUrl(child);
+        // non-null: SCC post-order linking finalizes every child's moduleUrl before import-map assembly
+        importMapEntries[specifier] = child.moduleUrl!;
       });
     }
 
@@ -1237,7 +1211,8 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
   private async executeModule(module: Module): Promise<ModuleNamespace> {
     this.assertAlive();
     if (module.namespace !== undefined) return module.namespace;
-    const namespace = await this.moduleImporter(this.assertModuleUrl(module));
+    // non-null: prepareModule always finalizes moduleUrl before executeModule is called
+    const namespace = await this.moduleImporter(module.moduleUrl!);
     this.assertAlive();
     return namespace;
   }
@@ -1257,10 +1232,9 @@ export class EsmSandboxEngine implements CompartmentModuleFacade {
         await prepareEsmLexer();
         this.assertAlive();
         const inlineKey = `${baseUrl}#qiankun-inline-module-${this.inlineModuleSeq++}`;
-        const cacheKey = this.getModuleCacheKey(inlineKey, loadContext);
-        const source = this.compileModuleSource(cacheKey, script.code, baseUrl, loadContext.instanceKey);
+        const source = this.compileModuleSource(script.code, baseUrl, loadContext.instanceKey);
         const compiledBody = this.compiledBodies.get(source);
-        if (compiledBody) this.compiledBodies.delete(source);
+        this.compiledBodies.delete(source);
         module = this.createSourceModule(inlineKey, source, loadContext, compiledBody);
         this.inlineModules.push(module);
       }

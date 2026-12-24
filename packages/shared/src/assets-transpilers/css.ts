@@ -81,6 +81,11 @@ function skipString(css: string, start: number, quote: number): number {
   return len;
 }
 
+function skipComment(css: string, start: number, end = css.length): number {
+  const close = css.indexOf('*/', start + 2);
+  return close === -1 || close + 2 > end ? end : close + 2;
+}
+
 function skipTrivia(css: string, start: number, end: number): number {
   let i = start;
   while (i < end) {
@@ -88,9 +93,7 @@ function skipTrivia(css: string, start: number, end: number): number {
     if (isCssWhitespace(code)) {
       i += 1;
     } else if (code === 47 && i + 1 < end && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf('*/', i + 2);
-      if (close === -1 || close + 2 > end) return end;
-      i = close + 2;
+      i = skipComment(css, i, end);
     } else {
       break;
     }
@@ -108,8 +111,7 @@ function findBalancedEnd(css: string, start: number, openCode: number, closeCode
     if (code === 92) {
       i = escapeEnd(css, i);
     } else if (code === 47 && i + 1 < len && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf('*/', i + 2);
-      i = close === -1 ? len : close + 2;
+      i = skipComment(css, i);
     } else if (code === 34 || code === 39) {
       i = skipString(css, i, code);
     } else if (code === openCode) {
@@ -173,7 +175,7 @@ function readIdentEnd(css: string, start: number, end: number): number {
   }
   // An ident immediately followed by '(' is a function token, not a bare ident.
   if (i < end && css.charCodeAt(i) === 40) return -1;
-  return i > end ? end : i;
+  return Math.min(i, end);
 }
 
 function decodeName(name: string): string {
@@ -204,8 +206,7 @@ function tokenize(css: string): Token[] {
       while (index < len && isCssWhitespace(css.charCodeAt(index))) index += 1;
       kind = 'trivia';
     } else if (code === 47 && index + 1 < len && css.charCodeAt(index + 1) === 42) {
-      const end = css.indexOf('*/', index + 2);
-      index = end === -1 ? len : end + 2;
+      index = skipComment(css, index);
       kind = 'trivia';
     } else if (code === 34 || code === 39) {
       index = skipString(css, index, code);
@@ -253,7 +254,7 @@ function tokenize(css: string): Token[] {
     let end = i + (isFunction ? 2 : 1);
     for (; end < tokens.length && depth > 0; end += 1) {
       const cur = tokens[end];
-      if (cur.kind === 'ident' && tokens[end + 1]?.text === '(') {
+      if (cur.kind === 'ident' && end + 1 < tokens.length && tokens[end + 1].text === '(') {
         const curLower = cur.value.toLowerCase();
         if (curLower === 'var' || curLower === 'env') substitution = true;
       }
@@ -363,8 +364,7 @@ export function namespaceAnimations(css: string, appName: string): string {
       continue;
     }
     if (code === 47 && i + 1 < len && css.charCodeAt(i + 1) === 42) {
-      const close = css.indexOf('*/', i + 2);
-      i = close === -1 ? len : close + 2;
+      i = skipComment(css, i);
       continue;
     }
     if (code === 34 || code === 39) {
@@ -496,7 +496,6 @@ function matchesScopeRootSlice(css: string, start: number, end: number, scopeRoo
   if (scopeRoot.charCodeAt(scopeRoot.length - 1) === 92) {
     const selector = tokenize(css.slice(start, end));
     const first = selector.findIndex((part) => part.kind !== 'trivia');
-    if (first === -1) return false;
     let last = selector.length - 1;
     while (last >= first && selector[last].kind === 'trivia') last -= 1;
     return (

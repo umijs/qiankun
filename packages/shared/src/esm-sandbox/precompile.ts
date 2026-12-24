@@ -72,7 +72,7 @@ export function relocateModuleSourceInstanceKey(source: ModuleSource, targetInst
 
   const sourcePrefix = `${source.instanceKey}/`;
   const targetPrefix = `${targetInstanceKey}/`;
-  const [imports] = parseModuleSyntax(source.code, source.importMetaUrl);
+  const imports = parseModuleSyntax(source.code, source.importMetaUrl)[0];
   const relocationOffsets = imports
     .filter((entry) => entry.d === -1 && source.code.slice(entry.s, entry.s + sourcePrefix.length) === sourcePrefix)
     .map((entry) => entry.s)
@@ -102,7 +102,7 @@ export function linkModuleSourceCode(
   resolveDep: (dep: string) => string,
 ): string {
   const sourcePrefix = `${source.instanceKey}/`;
-  const [imports] = parseModuleSyntax(source.code, source.importMetaUrl);
+  const imports = parseModuleSyntax(source.code, source.importMetaUrl)[0];
   const replacements: Array<{ start: number; end: number; value: string }> = [];
 
   for (const entry of imports) {

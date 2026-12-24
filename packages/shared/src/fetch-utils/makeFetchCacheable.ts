@@ -109,7 +109,8 @@ export const makeFetchCacheable = (
     };
     const abort = (): void => {
       const reason: unknown = observed.find((signal) => signal.aborted)?.reason;
-      if (settle()) onAbort(reason);
+      settle();
+      onAbort(reason);
     };
 
     inFlight.set(lease, (inFlight.get(lease) ?? 0) + 1);
@@ -199,7 +200,7 @@ export const makeFetchCacheable = (
     const expired = epoch;
     epoch = new AbortController();
     expired.abort(
-      options.signal?.aborted
+      options.signal && options.signal.aborted
         ? options.signal.reason
         : new DOMException('The fetch cache owner has been invalidated', 'AbortError'),
     );

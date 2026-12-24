@@ -17,9 +17,7 @@ export class LRUCache<K, V> {
   }
 
   set(key: K, value: V): void {
-    if (this.cache.has(key)) {
-      this.cache.delete(key);
-    }
+    this.cache.delete(key);
     this.cache.set(key, value);
     if (this.cache.size > this.capacity) {
       const firstKey = this.cache.keys().next().value as K;

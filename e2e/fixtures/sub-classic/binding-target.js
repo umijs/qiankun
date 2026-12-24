@@ -68,18 +68,23 @@
       if (props && typeof props.onEvent === 'function') {
         props.onEvent('update:a');
       }
+      if (props && typeof props.onUpdate === 'function') {
+        props.onUpdate(props);
+      }
       render(findRoot(props), props);
       return Promise.resolve();
     },
-    unmount: function (props) {
+    unmount: async function (props) {
       unmountCount += 1;
+      if (props && typeof props.unmountGate === 'function') {
+        await props.unmountGate();
+      }
       var root = findRoot(props);
       if (root) root.innerHTML = '';
       document.documentElement.setAttribute('data-binding-a-unmounts', String(unmountCount));
       if (props && typeof props.onEvent === 'function') {
         props.onEvent('unmount:a');
       }
-      return Promise.resolve();
     },
   };
 })(window);
