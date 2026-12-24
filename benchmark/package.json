@@ -37,6 +37,6 @@
     "@typescript/native": "npm:typescript@7.0.2",
     "playwright": "1.61.1",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "vite": "8.1.5"
+    "vite": "8.1.7"
   }
 }
