@@ -1311,6 +1311,7 @@ export { history };`;
     "Cannot declare a class twice: 'history'.",
     "Cannot declare a var variable that shadows a let/const/class variable: 'history'.",
     "Cannot declare a function that shadows a let/const/class/function variable 'history'.",
+    "Cannot declare an async function that shadows a let/const/class/function variable 'history'.",
   ])('extracts collided identifier from engine SyntaxError format: %s', async (errorMessage) => {
     const world = createWorld(
       {

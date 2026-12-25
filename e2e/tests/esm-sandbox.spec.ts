@@ -420,6 +420,18 @@ test.describe('esm sub app under sandbox', () => {
 
   test('skips probing clean modules while safely recovering all top-level collision edge cases', async ({ page }) => {
     await page.goto('/esm-race.html');
+    // `using` declarations are not parsed by every engine yet (WebKit 26.5 throws a
+    // SyntaxError), so that sub-case only asserts where the syntax is supported.
+    // Detect support here rather than trusting the fixture, so a regression on an
+    // engine that does support it (e.g. Chromium) still fails this test.
+    const supportsUsingDeclarations = await page.evaluate(() => {
+      try {
+        new Function('using resource = { [Symbol.dispose]() {} };');
+        return true;
+      } catch {
+        return false;
+      }
+    });
     const result = await page.evaluate(() =>
       (
         window as unknown as {
@@ -450,7 +462,7 @@ test.describe('esm sub app under sandbox', () => {
       cleanProbeCount: 0,
       cleanResult: 'fn-var:fn-const|arrow-var|true',
       cleanMainLeak: undefined,
-      usingResult: 'using-ok:false',
+      usingResult: supportsUsingDeclarations ? 'using-ok:false' : 'using-unsupported',
       destructuringResult: '/destr-ok',
       multilineCommaResult: '1:comma-ok',
       regexDivResult: 're-ok:true:3:0.5',
