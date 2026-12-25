@@ -47,24 +47,25 @@ export function rebindTarget2Fn<T>(target: object, fn: T, receiver: unknown): T 
     }
 
     /* eslint-disable prefer-rest-params */
-    const boundValue = function proxyFunction(): unknown {
+    const boundValue = function proxyFunction(this: unknown): unknown {
+      const boundThis = this == null || this === receiver ? target : this;
       const len = arguments.length;
-      if (len === 0) return fnCall.call(typedValue, target);
+      if (len === 0) return fnCall.call(typedValue, boundThis);
       if (len === 1) {
         const a0: unknown = arguments[0];
-        return fnCall.call(typedValue, target, a0 === receiver ? target : a0);
+        return fnCall.call(typedValue, boundThis, a0 === receiver ? target : a0);
       }
       if (len === 2) {
         const a0: unknown = arguments[0];
         const a1: unknown = arguments[1];
-        return fnCall.call(typedValue, target, a0 === receiver ? target : a0, a1 === receiver ? target : a1);
+        return fnCall.call(typedValue, boundThis, a0 === receiver ? target : a0, a1 === receiver ? target : a1);
       }
       const args = new Array<unknown>(len);
       for (let i = 0; i < len; i++) {
         const arg: unknown = arguments[i];
         args[i] = arg === receiver ? target : arg;
       }
-      return fnApply.call(typedValue, target, args);
+      return fnApply.call(typedValue, boundThis, args);
     };
     /* eslint-enable prefer-rest-params */
 
