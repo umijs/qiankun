@@ -94,12 +94,19 @@ export const microApps: MicroAppMeta[] = [
   },
 ];
 
-/** The other shell. Cross-linked both ways so neither is a dead end for someone browsing the deployed site. */
-export const siblingShell = {
-  label: 'React host',
-  sub: '@qiankunjs/react',
-  href: deployed ? '/' : 'http://localhost:7099',
-};
+/** The other shells. Cross-linked so none of them is a dead end for someone browsing the deployed site. */
+export const siblingShells = [
+  {
+    label: 'React host',
+    sub: '@qiankunjs/react',
+    href: deployed ? '/' : 'http://localhost:7099',
+  },
+  {
+    label: 'Angular host',
+    sub: 'core APIs',
+    href: deployed ? '/angular-host/' : 'http://localhost:7107',
+  },
+];
 
 export function appByPath(pathname: string): MicroAppMeta | undefined {
   return microApps.find((app) => pathname.startsWith(app.path));
