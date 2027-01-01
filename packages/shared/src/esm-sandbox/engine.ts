@@ -129,7 +129,7 @@ const redeclarationPatterns = [
   /Identifier '(.+?)' has already been declared/,
   /redeclaration of (?:\S+ )?['"]?([A-Za-z_$][\w$]*)['"]?/,
   /Cannot declare a (?:(?:lexical|const|let) variable|class) twice: '(.+?)'/,
-  /Cannot declare a (?:var variable|function) that shadows .+?:? '(.+?)'/,
+  /Cannot declare an? (?:var variable|(?:async )?function) that shadows .+?:? '(.+?)'/,
 ];
 
 const extractRedeclaredIdentifier = (error: unknown): string | undefined => {
