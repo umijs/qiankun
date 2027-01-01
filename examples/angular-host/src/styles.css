@@ -46,9 +46,3 @@ body {
     transform: translateY(0);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .stage {
-    animation: none;
-  }
-}

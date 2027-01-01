@@ -1,11 +1,12 @@
 # qiankun examples
 
-Two identical shells hosting the same five independent micro apps, every one running with the JS
-sandbox and runtime style isolation (`@scope`) explicitly enabled. Both mount them with `<MicroApp />` from our own
-UI bindings, dogfooded rather than bypassed: `main` is the React shell (`@qiankunjs/react`) and
-`vue-host` is the Vue one (`@qiankunjs/vue`). A third shell, `angular-host`, hosts the same apps
-from an Angular main application through the core `loadMicroApp` API, because no Angular binding
-is published; it is the reference wiring for an Angular host. See [DESIGN.md](./DESIGN.md) for the shared design language.
+Three identical shells hosting the same five independent micro apps, every one running with the JS
+sandbox and runtime style isolation (`@scope`) explicitly enabled. Two mount them with `<MicroApp />`
+from our own UI bindings, dogfooded rather than bypassed: `main` is the React shell
+(`@qiankunjs/react`) and `vue-host` is the Vue one (`@qiankunjs/vue`). The third shell,
+`angular-host`, hosts the same apps from an Angular main application through the core
+`loadMicroApp` API, because no Angular binding is published; it is the reference wiring for an
+Angular host. See [DESIGN.md](./DESIGN.md) for the shared design language.
 
 They are deployed from `next` to **https://examples.qiankunjs.com** — see [Deployment](#deployment).
 
@@ -85,14 +86,15 @@ Each app owns its own translations — micro apps are independent deployables an
 the shell's table. The no-build app has no framework to diff with, so its `update` repaints wholesale
 and keeps its probe state in module scope to survive that.
 
-The two shells are deliberately **the same application twice**: same dashboard, same sidebar, same
-sandbox stage down to the trigram and the viewfinder ticks — the only difference is which binding does
-the mounting. That is what makes them a fair comparison; anything that looks different between them is
-a bug in one of the bindings or in one of the shells, not a design choice.
+The three shells are deliberately **the same application three times**: same dashboard, same sidebar,
+same sandbox stage down to the trigram and the viewfinder ticks — the only difference is whether a
+binding or the core API does the mounting. That is what makes them a fair comparison; anything that
+looks different between them is a bug in one of the bindings or in one of the shells, not a design
+choice.
 
-Both therefore carry the whole demo surface: the app registry and host-realm check on the dashboard,
+All three therefore carry the whole demo surface: the app registry and host-realm check on the dashboard,
 the `appProps` toolbar, `data-mount-times` read off the live container (which is how you see a remount
-take qiankun's warm path), and a "Missing app" route whose entry 404s on purpose so the error slot has
+take qiankun's warm path), and a "Missing app" route whose entry 404s on purpose so the error panel has
 something to render.
 
 `standalone-sandbox` is intentionally not a micro app. It imports only `@qiankunjs/sandbox`, evaluates a local third-party classic script, and demonstrates DOM/style containment plus timer and listener cleanup without `qiankun` or `@qiankunjs/loader`.

@@ -37,8 +37,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     clearInterval(this.timer);
   }
 
-  protected navigate(event: Event, path: string): void {
-    event.preventDefault();
-    this.router.navigate(path);
+  protected navigate(event: MouseEvent, path: string): void {
+    this.router.handleLinkClick(event, path);
   }
 }

@@ -34,9 +34,8 @@ export class AppComponent {
 
   protected readonly activeApp = computed(() => appByPath(this.router.path()));
 
-  protected navigate(event: Event, path: string): void {
-    event.preventDefault();
-    this.router.navigate(path);
+  protected navigate(event: MouseEvent, path: string): void {
+    this.router.handleLinkClick(event, path);
   }
 
   protected toggleLocale(): void {

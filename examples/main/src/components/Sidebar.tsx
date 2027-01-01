@@ -1,5 +1,5 @@
 import { MicroAppLink } from '@qiankunjs/react';
-import { microApps, siblingShell } from '../apps';
+import { microApps, siblingShells } from '../apps';
 import { useLocale, useMessages } from '../i18n';
 import Seal from './Seal';
 
@@ -50,12 +50,15 @@ export default function Sidebar({ activePath }: SidebarProps) {
       </nav>
 
       <footer className="flex flex-col gap-2 border-t border-hairline px-5 py-4">
-        <a
-          href={siblingShell.href}
-          className="font-mono text-[11px] text-ink-soft transition-colors duration-150 hover:text-primary"
-        >
-          {siblingShell.label} · {siblingShell.sub} ↗
-        </a>
+        {siblingShells.map((shell) => (
+          <a
+            key={shell.href}
+            href={shell.href}
+            className="font-mono text-[11px] text-ink-soft transition-colors duration-150 hover:text-primary"
+          >
+            {shell.label} · {shell.sub} ↗
+          </a>
+        ))}
         <a
           href="https://github.com/umijs/qiankun"
           target="_blank"

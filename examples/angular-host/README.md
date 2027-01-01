@@ -6,17 +6,19 @@ there is no `@qiankunjs/angular` binding to mount them with, so it drives qianku
 framework-agnostic core APIs directly. That is the point of the example: everything a binding
 would do for you is spelled out once, in `src/app/stage.component.ts`.
 
-- Mounting: the stage component calls `loadMicroApp` in `ngAfterViewInit` (and again whenever
-  its `app` input changes, after unmounting the previous handle), with
+- Mounting: the stage component runs an effect watching its `app` input and container element,
+  calling `loadMicroApp` after unmounting any previous handle, with
   `{ sandbox: { styleIsolation: true } }`. The container is an element the component owns and
   hands to qiankun as-is. `ngOnDestroy` unmounts the current handle, so leaving a route
   releases the app and reclaims its timers, listeners and globals.
-- Loading and failure: there are no slots to dress, so the `loader` callback of `loadMicroApp`
-  drives the veil (or the corner tag for the streamed app), and a rejected `mountPromise`
-  renders the mount-failed panel. Both are plain signals the template reads.
-- Props: the `appProps` toggle and the shell locale are sent through `handle.update(...)` once
-  the app is mounted, which is the same `update` lifecycle channel the bindings expose. The
-  Vue micro app echoes what it receives in its footer, so the round trip is visible.
+- Loading and failure: there are no slots to dress, so `load()` flips the loading signal on
+  and `handle.mountPromise` clears it (or surfaces errors in the mount-failed panel). Avoiding
+  a per-mount `loader` callback also stays clear of cached generations retaining the first
+  load's `loader` on warm remounts.
+- Props: the `appProps` toggle and the shell locale are serialized through `handle.update(...)`
+  chained off `handle.mountPromise`, so changes made while an app is still mounting (such as
+  the streamed example) and back-to-back toggles are delivered in order rather than dropped.
+  The Vue micro app echoes what it receives in its footer, so the round trip is visible.
 - Routing: `src/router.ts` is a small injectable that holds the current path in a signal. Links
   call `navigateToUrl` from qiankun, and the signal syncs from `popstate` and
   `single-spa:routing-event`. `src/main.ts` calls `start()` before bootstrapping so those

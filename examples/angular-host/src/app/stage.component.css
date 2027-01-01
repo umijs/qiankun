@@ -222,6 +222,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .stage,
   .veil,
   .corner-tag {
     animation: none;

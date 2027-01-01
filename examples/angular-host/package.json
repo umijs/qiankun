@@ -14,6 +14,7 @@
     "@angular/core": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "qiankun": "workspace:*",
+    "rxjs": "^7.8.2",
     "tslib": "^2.9.1"
   },
   "devDependencies": {

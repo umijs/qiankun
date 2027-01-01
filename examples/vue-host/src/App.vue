@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { MicroAppLink } from '@qiankunjs/vue';
 import { computed } from 'vue';
-import { appByPath, microApps, siblingShell } from './apps';
+import { appByPath, microApps, siblingShells } from './apps';
 import { locale, t, toggleLocale } from './i18n';
 import { currentPath } from './router';
 import Dashboard from './Dashboard.vue';
@@ -57,7 +57,7 @@ const loadingTag = { 'esm sandbox': 'esm', classic: 'classic', streamed: 'stream
       </nav>
 
       <footer class="mono">
-        <a :href="siblingShell.href">{{ siblingShell.label }} · {{ siblingShell.sub }} ↗</a>
+        <a v-for="shell in siblingShells" :key="shell.href" :href="shell.href">{{ shell.label }} · {{ shell.sub }} ↗</a>
         <a href="https://github.com/umijs/qiankun" target="_blank" rel="noreferrer">umijs/qiankun ↗</a>
       </footer>
     </aside>

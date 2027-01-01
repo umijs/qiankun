@@ -2,9 +2,10 @@
 
 The examples share one visual system, "a universe in every sleeve" (袖里乾坤): each host is a
 porcelain-and-ink shell, every micro app is an independent small universe rendered inside a
-visible sandbox boundary. The React and Vue shells implement this system identically — same
-dashboard, same sidebar, same stage — so that the only variable between them is the binding.
-Keep this file in sync when you touch the examples' UI.
+visible sandbox boundary. The React, Vue, and Angular shells implement this system identically —
+same dashboard, same sidebar, same stage — so that the only variable between them is how they
+mount qiankun (framework binding vs core APIs). Keep this file in sync when you touch the
+examples' UI.
 
 ## Tokens
 
@@ -54,9 +55,9 @@ the stage frame: `0 1px 2px rgb(28 32 38 / 4%), 0 8px 24px rgb(28 32 38 / 6%)`.
 Motion: 160ms ease-out on hover states; one orchestrated moment only — the stage frame
 fades/lifts 8px on mount. Always honor `prefers-reduced-motion`.
 
-## Signature elements (both shells)
+## Signature elements (all shells)
 
-The two shells render the same chrome; a difference between them is a bug, not a variation.
+The shells render the same chrome; a difference between them is a bug, not a variation.
 
 1. **The sandbox stage**: the micro-app container is wrapped in a "boundary frame" with
    corner ticks (viewfinder style), a header strip reading `data-name` / `data-version`
@@ -71,7 +72,7 @@ The two shells render the same chrome; a difference between them is a bug, not a
 
 ## Copy register
 
-English and 简体中文, switchable from the toolbar in either shell. Sentence case, plain verbs,
+English and 简体中文, switchable from the toolbar in every shell. Sentence case, plain verbs,
 no emoji, no exclamation marks. Data in mono. The demo explains itself: every probe states what
 it proves in one line.
 

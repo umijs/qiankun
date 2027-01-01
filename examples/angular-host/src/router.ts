@@ -32,4 +32,20 @@ export class ShellRouter {
   navigate(url: string): void {
     navigateToUrl(url);
   }
+
+  /** Preserve native browser behaviors (Cmd/Ctrl+click, Shift+click, etc.) on plain anchor links. */
+  handleLinkClick(event: MouseEvent, url: string): void {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    this.navigate(url);
+  }
 }
